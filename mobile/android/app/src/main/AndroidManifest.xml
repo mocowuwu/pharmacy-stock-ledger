@@ -38,6 +38,15 @@
 
         <!-- Confi-D: while someone is checked in, reports where they are every
              few minutes, with a notification that says so for as long as it runs. -->
+        <!-- Says "updated" after the app replaced itself; see UpdatedReceiver. -->
+        <receiver
+            android:name=".UpdatedReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <service
             android:name=".DutyService"
             android:foregroundServiceType="location"

@@ -26,6 +26,33 @@ import { StartScreen } from "./StartScreen";
 import { TillScreen } from "./TillScreen";
 import { AttendanceApp } from "../attendance/AttendanceApp";
 import { forgetAttendance, readAttendance } from "../attendance/store";
+import { Toast } from "./components";
+
+const LAST_VERSION_KEY = "confid:lastVersion";
+
+/**
+ * The version this app was last opened as, swapped for the current one. An
+ * update replaces the app and often closes Android's "installed" screen with
+ * it, so the first screen after an update says it happened.
+ */
+function takeUpdatedVersion(): string | null {
+  const current = String(native().appVersion());
+  let previous: string | null = null;
+  try {
+    previous = localStorage.getItem(LAST_VERSION_KEY);
+    localStorage.setItem(LAST_VERSION_KEY, current);
+  } catch {
+    return null;
+  }
+  return previous && previous !== current ? current : null;
+}
+
+/** Read once per page load: a render must not swap the stored version twice. */
+let updatedOnLoad: string | null | undefined;
+function updatedVersionOnce(): string | null {
+  if (updatedOnLoad === undefined) updatedOnLoad = takeUpdatedVersion();
+  return updatedOnLoad;
+}
 
 /** While the shell is open the server is pinged this often; offline, it is how the till notices the server is back. */
 const PING_EVERY_MS = 15_000;
@@ -65,6 +92,8 @@ export function App() {
   const [reachable, setReachable] = useState<boolean | null>(null);
   const [revision, setRevision] = useState(0);
   const [serverBack, setServerBack] = useState(false);
+  const [updatedTo, setUpdatedTo] = useState<string | null>(updatedVersionOnce);
+  const clearUpdated = useCallback(() => setUpdatedTo(null), []);
   const wasReachable = useRef<boolean | null>(null);
 
   useEffect(() => {
@@ -236,14 +265,20 @@ export function App() {
   // Confi-D attendance is a mode of its own: an attendee's phone never sees
   // the till, and it is chosen on the setup screen or kept from last time.
   const attendance = route.path === "/attendance" || (readAttendance() !== null && route.path !== "/setup");
+  const updatedNotice = (
+    <Toast message={updatedTo ? t("app.updated", { version: updatedTo }) : null} onDone={clearUpdated} />
+  );
   if (attendance) {
     return (
-      <AttendanceApp
-        base={value}
-        onLeave={() => {
-          if (forgetAttendance()) go("/setup", { replace: true });
-        }}
-      />
+      <>
+        <AttendanceApp
+          base={value}
+          onLeave={() => {
+            if (forgetAttendance()) go("/setup", { replace: true });
+          }}
+        />
+        {updatedNotice}
+      </>
     );
   }
 
@@ -282,5 +317,10 @@ export function App() {
     }
   }
 
-  return <AppContext.Provider value={value}>{screen}</AppContext.Provider>;
+  return (
+    <AppContext.Provider value={value}>
+      {screen}
+      {updatedNotice}
+    </AppContext.Provider>
+  );
 }

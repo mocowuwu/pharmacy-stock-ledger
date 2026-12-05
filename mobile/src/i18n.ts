@@ -12,6 +12,7 @@ export type Locale = "id" | "en";
 
 export const id = {
   "app.name": "Confi-D",
+  "app.updated": "Confi-D sudah diperbarui ke versi {version}.",
   "common.back": "Kembali",
   "common.retry": "Coba lagi",
   "common.cancel": "Batal",
@@ -390,6 +391,7 @@ export type MessageKey = keyof typeof id;
 
 export const en: Record<MessageKey, string> = {
   "app.name": "Confi-D",
+  "app.updated": "Confi-D has been updated to version {version}.",
   "common.back": "Back",
   "common.retry": "Try again",
   "common.cancel": "Cancel",
