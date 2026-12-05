@@ -3,6 +3,8 @@ package id.cuanison.pharmacyledger;
 import android.Manifest;
 import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
@@ -295,5 +297,50 @@ public class NativeBridge {
     @JavascriptInterface
     public boolean dutyRunning() {
         return DutyService.active(context);
+    }
+
+    // ---- The app before registration -----------------------------------------
+
+    /**
+     * The package the app had before it was registered with Google (see
+     * applicationId in build.gradle). Android treats the two as different
+     * apps, so the old one stays installed beside this one -- holding any
+     * offline sales or check-ins it has not sent -- until the person removes
+     * it. The setup screen asks them to open it once online, then remove it.
+     */
+    private static final String LEGACY_PACKAGE = "id.cuanison.pharmacyledger";
+
+    @JavascriptInterface
+    public boolean legacyAppInstalled() {
+        if (!ownPage() || LEGACY_PACKAGE.equals(context.getPackageName())) return false;
+        try {
+            context.getPackageManager().getPackageInfo(LEGACY_PACKAGE, 0);
+            return true;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
+    }
+
+    @JavascriptInterface
+    public boolean openLegacyApp() {
+        if (!ownPage()) return false;
+        Intent launch = context.getPackageManager().getLaunchIntentForPackage(LEGACY_PACKAGE);
+        return launch != null && start(launch);
+    }
+
+    /** Its App info screen, where Android offers Uninstall. */
+    @JavascriptInterface
+    public boolean showLegacyAppInfo() {
+        if (!ownPage()) return false;
+        return start(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + LEGACY_PACKAGE)));
+    }
+
+    private boolean start(Intent intent) {
+        try {
+            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 }

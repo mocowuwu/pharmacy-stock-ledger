@@ -43,6 +43,13 @@ export interface PharmacyNative {
   startDuty(json: string): boolean;
   stopDuty(): void;
   dutyRunning(): boolean;
+
+  // The app under its package name before registration with Google, which
+  // Android keeps installed beside this one until the person removes it.
+  legacyAppInstalled(): boolean;
+  openLegacyApp(): boolean;
+  /** Its App info screen, where Android offers Uninstall. */
+  showLegacyAppInfo(): boolean;
 }
 
 /** One reading from `requestLocation`. Clock values as in `elapsedRealtime`/`bootCount`/`Date.now`, at the reading. */
@@ -135,6 +142,13 @@ function browserStandIn(): PharmacyNative {
     },
     stopDuty: () => sessionStorage.removeItem(`${prefix}duty`),
     dutyRunning: () => sessionStorage.getItem(`${prefix}duty`) === "1",
+    // Set "pharmacy-native:legacy" to "1" in localStorage to see the notice.
+    legacyAppInstalled: () => localStorage.getItem(`${prefix}legacy`) === "1",
+    openLegacyApp: () => false,
+    showLegacyAppInfo: () => {
+      localStorage.removeItem(`${prefix}legacy`);
+      return false;
+    },
   };
 }
 

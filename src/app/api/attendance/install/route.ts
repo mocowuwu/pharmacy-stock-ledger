@@ -60,6 +60,7 @@ export async function GET(request: Request) {
         .join("\n      ")}
     </ol>
   </div>
+  <p class="muted">${escape(t("stuck"))}</p>
   <p class="muted">${escape(t("privacy"))}</p>
 </main></body>
 </html>`;

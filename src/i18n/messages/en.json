@@ -3408,6 +3408,7 @@
         "4": "Sign in with the username and password you were given.",
         "5": "Wait for approval: your phone shows a code. The owner approves it once, then you can check in."
       },
+      "stuck": "Stuck on \"Installing…\" for more than a minute? Close it and look for Confi-D in your apps. If it isn't there, ask the owner to authorise your phone for Confi-D, then try again.",
       "privacy": "While you are checked in, the app reports your phone's location every few minutes and shows a notification the whole time. It stops when you check out."
     },
     "errors": {

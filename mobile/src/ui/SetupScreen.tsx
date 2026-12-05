@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { DeviceRole } from "@/lib/offline/contract";
 import { normaliseServerUrl, ping } from "../lib/api";
 import { randomId } from "../lib/id";
 import { readDevice, readQueue } from "../lib/store";
+import { native } from "../native";
 import { Alert, Bar, Spinner } from "./components";
 import { useApp } from "./context";
 import { Icon } from "./icons";
@@ -28,6 +29,18 @@ export function SetupScreen() {
   const [error, setError] = useState<string | null>(null);
 
   const pending = readQueue().sales.length;
+
+  // The app as it was before it was registered with Google is a different
+  // app to Android and stays installed beside this one. Whatever it has not
+  // sent is lost when it is removed, so it is opened once online first.
+  const [legacy, setLegacy] = useState(() => native().legacyAppInstalled());
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible") setLegacy(native().legacyAppInstalled());
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, []);
 
   async function check() {
     setError(null);
@@ -87,6 +100,21 @@ export function SetupScreen() {
       <Bar title={t("setup.title")} status={false} onBack={existing ? () => go("/home") : undefined} />
       <main>
         <p className="lead">{t("setup.intro")}</p>
+
+        {legacy ? (
+          <Alert tone="warning">
+            <strong>{t("setup.legacyTitle")}</strong>
+            <p>{t("setup.legacyBody")}</p>
+            <div className="row">
+              <button className="soft grow" onClick={() => native().openLegacyApp()}>
+                {t("setup.legacyOpen")}
+              </button>
+              <button className="soft grow" onClick={() => native().showLegacyAppInfo()}>
+                {t("setup.legacyRemove")}
+              </button>
+            </div>
+          </Alert>
+        ) : null}
 
         {existing ? null : (
           <button className="choice block" style={{ marginBottom: 16 }} onClick={() => go("/attendance")}>

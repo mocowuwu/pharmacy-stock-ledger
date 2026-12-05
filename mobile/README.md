@@ -78,9 +78,41 @@ confirmation next time.
 
 The long wait before "Install" is Google Play Protect scanning a sideloaded
 app it has never seen (every release is new to it); the app cannot shorten
-that. Android developer verification (enforced in Indonesia from 30 Sep 2026)
-covers installs from participating stores only for now; direct installs are
-expected to need a registered developer from 2027.
+that.
+
+## Registered with Google
+
+Google's Android developer verification (Indonesia from 30 Sep 2026) does
+check direct installs, whatever its FAQ says about stores: the "Android
+Developer Verifier" app runs on each sideloaded install. On a Galaxy Note10
+(Android 12) every install of the unregistered app opened from Chrome stayed
+on "Installing…" for good -- Android neither finished nor failed it, so the
+screen had nothing to confirm -- once after the verifier allowed it and once
+after it timed out and refused it. The same file through `adb install`, the
+route Google exempts, installed in 26 seconds.
+
+So the app is registered, under the owner's free **limited distribution**
+account in the [Android Developer Console](https://android.google.com/developerconsole/developers):
+
+- **Package** `id.cuanison.confid` (`applicationId`; the Java namespace and
+  sources keep `id.cuanison.pharmacyledger`). A limited account registers only
+  names Android has never seen, and the first package had been on phones.
+- **Key** the release key's certificate, SHA-256
+  `4E:8F:FF:E5:14:83:78:C2:98:CA:4A:F3:7D:E2:4B:4D:6D:72:1D:20:D6:8F:5C:8B:C4:33:30:00:BC:BA:3F:B9`.
+- **Phones** at most 50 at a time. Each is added on the console's Devices
+  page and authorised from the phone with a QR code or a link (valid 7 days).
+  A phone that is not authorised cannot install or update the app at all, and
+  removing one from the list cannot be undone -- it has to be authorised
+  again.
+
+Android treats `id.cuanison.confid` and the old package as two apps, so a
+phone that had the old one ends up with both. The new one starts empty: the
+till is set up again, and the attendee signs in again and waits for the owner
+to approve the phone once more (a new install is a new device to the server;
+`ANDROID_ID` depends on the signing key, not the package, so it is still
+recognised as the same person's phone).
+Its setup screen finds the old app and asks for it to be opened once online,
+so its offline sales and check-ins are sent, then removed.
 
 ## Which phones
 

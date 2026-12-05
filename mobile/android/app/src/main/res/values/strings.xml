@@ -2,8 +2,8 @@
 <resources>
     <string name="app_name">Confi-D</string>
     <string name="title_activity_main">Confi-D</string>
-    <string name="package_name">id.cuanison.pharmacyledger</string>
-    <string name="custom_url_scheme">id.cuanison.pharmacyledger</string>
+    <string name="package_name">id.cuanison.confid</string>
+    <string name="custom_url_scheme">id.cuanison.confid</string>
     <!-- The phone's own messages, in the pharmacy's default language: they
          appear before anyone has signed in, when no language is chosen yet. -->
     <string name="download_started">Mengunduh %1$s…</string>
