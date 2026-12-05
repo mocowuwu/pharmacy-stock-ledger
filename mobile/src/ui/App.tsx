@@ -24,6 +24,8 @@ import { ReceiptScreen } from "./ReceiptScreen";
 import { SetupScreen } from "./SetupScreen";
 import { StartScreen } from "./StartScreen";
 import { TillScreen } from "./TillScreen";
+import { AttendanceApp } from "../attendance/AttendanceApp";
+import { forgetAttendance, readAttendance } from "../attendance/store";
 
 /** While the shell is open the server is pinged this often; offline, it is how the till notices the server is back. */
 const PING_EVERY_MS = 15_000;
@@ -230,6 +232,20 @@ export function App() {
     go,
     leaveFor,
   };
+
+  // Confi-D attendance is a mode of its own: an attendee's phone never sees
+  // the till, and it is chosen on the setup screen or kept from last time.
+  const attendance = route.path === "/attendance" || (readAttendance() !== null && route.path !== "/setup");
+  if (attendance) {
+    return (
+      <AttendanceApp
+        base={value}
+        onLeave={() => {
+          if (forgetAttendance()) go("/setup", { replace: true });
+        }}
+      />
+    );
+  }
 
   let screen;
   if (!device && route.path !== "/setup") {

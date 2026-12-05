@@ -63,6 +63,18 @@ const T = {
    * the terminal; the owner reads this page, and a technical sentence in the
    * wrong language at the moment something has failed is no help at all.
    */
+  attendanceOn: "Absensi Confi-D (publik, hanya absensi):",
+  attendanceErrors: {
+    "attendance-funnel-consent":
+      "Absensi Confi-D belum terbuka: Tailscale perlu izin Funnel sekali. " +
+      "Buka tautan ini, klik Enable, lalu klik tombol akses jarak jauh lagi:",
+    "attendance-funnel-failed":
+      "Absensi Confi-D belum terbuka: Tailscale Funnel gagal. Apotek tetap " +
+      "berjalan; coba tombol akses jarak jauh lagi.",
+    "attendance-needs-https":
+      "Absensi Confi-D belum terbuka: aktifkan HTTPS Certificates di konsol " +
+      "Tailscale, lalu klik tombol akses jarak jauh lagi.",
+  },
   remoteErrors: {
     "tailscale-missing":
       "Tailscale belum terpasang di komputer ini. Ikuti Panduan Tailscale di " +
@@ -971,7 +983,14 @@ export function page(folders, needsAdministrator, controlPath) {
             : T.upToDate + " (" + result.current + ")";
         }
         else if (result.message) say(T.remoteNoHttps, true);
-        else if (result.address) say(result.address, true);
+        else if (result.address) {
+          // Confi-D attendance is published (or not) alongside: one line each.
+          const att = result.attendance;
+          const line = !att ? ""
+            : att.ok ? T.attendanceOn + " " + att.address
+            : (T.attendanceErrors[att.code] || T.attendanceErrors["attendance-funnel-failed"]) + (att.url ? " " + att.url : "");
+          say(result.address + (line ? "\\n\\n" + line : ""), true);
+        }
         else if (result.file) say(T.backupDone + " " + result.file, true);
         else if (result.startedDatabase) say(T.backupStarted, true);
         else $("message").className = "";
@@ -1571,6 +1590,9 @@ async function main() {
           status: restarted.status,
           message: result.note,
           address: result.address,
+          attendance: result.attendance
+            ? { ok: result.attendance.ok, address: result.attendance.address, code: result.attendance.code, url: result.attendance.url }
+            : undefined,
         });
       }
 

@@ -519,3 +519,22 @@ button.list-row:active:not(:disabled) { transform: none; background: var(--surfa
   .card.receipt { border: 0; padding: 0; margin: 0; box-shadow: none; }
   .receipt, .receipt .lot { color: #000; }
 }
+
+/* ------------------------------------------------------------ Confi-D attendance */
+
+.att-kv { display: flex; justify-content: space-between; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--rule); }
+.att-kv:first-child { border-top: 0; }
+.att-kv strong { font-size: 14px; text-align: right; word-break: break-all; margin-left: 12px; }
+.att-points p { margin: 0 0 10px; line-height: 1.5; }
+.att-points p:last-child { margin-bottom: 0; }
+.att-tick { display: flex; align-items: flex-start; margin: 14px 2px; font-size: 15px; line-height: 1.45; }
+.att-tick input { width: 24px; height: 24px; min-height: 0; flex: none; margin: 0 12px 0 0; }
+.att-today .att-big { font-size: 26px; font-weight: 800; letter-spacing: -0.01em; margin: 2px 0 10px; font-variant-numeric: tabular-nums; }
+.att-state { display: flex; align-items: center; font-weight: 650; color: var(--muted); }
+.att-state.on { color: var(--ok); }
+.att-state svg { margin-right: 6px; }
+.att-late { color: var(--warning-ink); font-weight: 600; }
+.att-main { min-height: 64px; font-size: 19px; margin: 4px 0 6px; }
+.att-main svg { margin-right: 8px; }
+.att-main.out { background: var(--chrome); border-color: var(--chrome); color: var(--chrome-ink); }
+textarea.att-reason { min-height: 88px; resize: vertical; margin-bottom: 10px; }

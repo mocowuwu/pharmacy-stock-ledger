@@ -1,8 +1,11 @@
 package id.cuanison.pharmacyledger;
 
+import android.Manifest;
+import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.Uri;
+import android.os.Build;
 import android.os.SystemClock;
 import android.print.PrintAttributes;
 import android.print.PrintDocumentAdapter;
@@ -16,7 +19,12 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.regex.Pattern;
+import org.json.JSONException;
+import org.json.JSONObject;
+import androidx.core.app.ActivityCompat;
 
 /**
  * window.PharmacyNative: what the app's pages need from the phone and a
@@ -28,6 +36,9 @@ import java.util.regex.Pattern;
  *    before its receipt is shown, and a phone that dies mid-write keeps the
  *    previous file whole.
  *  - Printing, which a WebView otherwise ignores.
+ *  - For Confi-D attendance: what the phone is (model, Android ID), its
+ *    position, and the on-shift service that reports it every few minutes.
+ *    Location is offered to the app's own pages only, never to the website.
  *
  * Only two origins may use the files: the app's own pages (https://localhost)
  * and the pharmacy server the app was set up with. The WebView loads nothing
@@ -171,5 +182,118 @@ public class NativeBridge {
             PrintDocumentAdapter adapter = webView.createPrintDocumentAdapter(job);
             manager.print(job, adapter, new PrintAttributes.Builder().build());
         });
+    }
+
+    // ---- Confi-D attendance -------------------------------------------------
+
+    /** The app's own pages, never the website: only they may read the position. */
+    private boolean ownPage() {
+        return APP_ORIGIN.equals(currentOrigin);
+    }
+
+    /** Android's per-app device ID: what the owner sees to tell two phones apart. */
+    @JavascriptInterface
+    public String hardwareId() {
+        if (!ownPage()) return null;
+        String id = Settings.Secure.getString(context.getContentResolver(), Settings.Secure.ANDROID_ID);
+        return id == null ? "" : id;
+    }
+
+    @JavascriptInterface
+    public String deviceModel() {
+        String maker = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER;
+        String model = Build.MODEL == null ? "" : Build.MODEL;
+        if (!maker.isEmpty() && !model.toLowerCase().startsWith(maker.toLowerCase())) {
+            model = maker.substring(0, 1).toUpperCase() + maker.substring(1) + " " + model;
+        }
+        return model.trim();
+    }
+
+    /** "granted", or "denied" (including never asked). */
+    @JavascriptInterface
+    public String locationPermission() {
+        return LocationReader.permitted(context) ? "granted" : "denied";
+    }
+
+    /**
+     * Shows Android's own question. The answer is not returned: the page asks
+     * locationPermission() again once the person has answered.
+     */
+    @JavascriptInterface
+    public void requestLocationPermission() {
+        if (!ownPage()) return;
+        final Context activity = webView.getContext();
+        if (!(activity instanceof Activity)) return;
+        final List<String> wanted = new ArrayList<>();
+        wanted.add(Manifest.permission.ACCESS_FINE_LOCATION);
+        wanted.add(Manifest.permission.ACCESS_COARSE_LOCATION);
+        // The on-shift notification is how the person knows they are being located.
+        if (Build.VERSION.SDK_INT >= 33) wanted.add(Manifest.permission.POST_NOTIFICATIONS);
+        webView.post(() -> ActivityCompat.requestPermissions((Activity) activity, wanted.toArray(new String[0]), 7301));
+    }
+
+    /**
+     * Reads the position once. The answer arrives as
+     * window.__confidLocation(id, result), where result is
+     * {ok, latitude, longitude, accuracy, mock, elapsed, boot, wall} or
+     * {ok:false, error:"permission"|"disabled"|"timeout"}.
+     */
+    @JavascriptInterface
+    public void requestLocation(final String id, final int timeoutMs) {
+        if (!ownPage() || id == null || !id.matches("^[A-Za-z0-9_-]{1,40}$")) return;
+        final long timeout = Math.max(5000, Math.min(60000, timeoutMs));
+        webView.post(() -> LocationReader.read(context, timeout, (result) -> {
+            String script = "window.__confidLocation && window.__confidLocation(" + JSONObject.quote(id) + "," + result.toString() + ")";
+            webView.post(() -> webView.evaluateJavascript(script, null));
+        }));
+    }
+
+    /**
+     * Starts the on-shift service: a notification that stays while the person
+     * is checked in, and a position sent every `pingMinutes`. The token goes
+     * only to the server the app was set up with.
+     */
+    @JavascriptInterface
+    public boolean startDuty(String json) {
+        if (!ownPage() || json == null) return false;
+        try {
+            JSONObject o = new JSONObject(json);
+            String server = originOf(o.getString("server"));
+            if (server == null || !server.equals(originOf(serverAttendanceOrigin(o.getString("server"))))) return false;
+            DutyService.start(
+                context,
+                o.getString("server"),
+                o.getString("token"),
+                o.optInt("pingMinutes", 10),
+                o.optString("title", "Confi-D"),
+                o.optString("text", "")
+            );
+            return true;
+        } catch (JSONException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** The attendance server is the set-up server, possibly on its Funnel port. */
+    private String serverAttendanceOrigin(String url) {
+        String set = serverOrigin();
+        String given = originOf(url);
+        if (set == null || given == null) return null;
+        Uri a = Uri.parse(set);
+        Uri b = Uri.parse(given);
+        if (a.getHost() == null || !a.getHost().equalsIgnoreCase(b.getHost())) return null;
+        if (!"https".equals(b.getScheme()) && !"http".equals(b.getScheme())) return null;
+        return given;
+    }
+
+    @JavascriptInterface
+    public void stopDuty() {
+        if (!ownPage()) return;
+        DutyService.stop(context);
+    }
+
+    @JavascriptInterface
+    public boolean dutyRunning() {
+        return DutyService.active(context);
     }
 }

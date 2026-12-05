@@ -17,7 +17,7 @@ import pkg from "../package.json";
  */
 const config: CapacitorConfig = {
   appId: "id.cuanison.pharmacyledger",
-  appName: "Apotek",
+  appName: "Confi-D",
   webDir: "dist",
   server: {
     androidScheme: "https",

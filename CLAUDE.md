@@ -273,6 +273,29 @@ relax one without saying so explicitly.
   (`src/lib/auth/sign-in.ts`), the same rate limits and locks as the website's
   form -- the app is not a second door with weaker locks.
 
+- **Confi-D attendance is a separate kind of account, not a role.** An
+  `attendee` (`users.kind`) holds no permission at all: `assertPermission`
+  refuses them, `requireSession` sends them to `/settings/app`, and the till's
+  `/api/device/login` refuses them (`attendance_only`). They reach the server
+  only through `/api/attendance/*`, the one path the installer publishes with
+  Tailscale Funnel (port 8443) -- everything else stays tailnet-only. The rule
+  that the owner never learns a working password is relaxed **for attendee
+  accounts only**, at mo's request: the owner may set an attendee's password
+  (with an optional "must change"). Staff accounts are unchanged.
+- **Attendance is a record, never rewritten.** A check-in needs a position
+  inside the clinic's circle *and* the person's confirmation on screen;
+  checking out anywhere is allowed and flagged. Overtime counts only once
+  approved, nobody decides their own, and a decision is final. Flags are
+  reviewed with a note, never deleted. The server dates every event on its own
+  clock from the phone's monotonic one (`dateMoment` in
+  `src/lib/attendance/service.ts`); the phone's wall clock is a fallback that
+  gets the event flagged. Location is recorded only while a stretch is open,
+  and the person is told so before their first check-in.
+- **One approved phone per person, one person per phone**
+  (`attendance_devices_one_phone_per_person` / `..._one_person_per_phone`).
+  Approving a new phone retires the old one; that is what stops a colleague
+  checking in for someone else.
+
 ## Conventions
 
 **Authorization lives in the DAL** (`src/lib/dal/`), next to the data. Hiding a

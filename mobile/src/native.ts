@@ -28,11 +28,41 @@ export interface PharmacyNative {
   ready(): void;
   /** Tells the native side which origin may stay in the WebView. Only from https://localhost. */
   setServerOrigin(origin: string): boolean;
+
+  // Confi-D attendance. Location is given to the app's own pages only.
+  /** Android's ANDROID_ID: per app and per phone, what the owner sees to tell phones apart. */
+  hardwareId(): string | null;
+  /** "Samsung SM-A125F". */
+  deviceModel(): string;
+  locationPermission(): "granted" | "denied";
+  /** Shows Android's question; ask locationPermission() again for the answer. */
+  requestLocationPermission(): void;
+  /** Answers through window.__confidLocation(id, result). */
+  requestLocation(id: string, timeoutMs: number): void;
+  /** Starts the on-shift notification and the position sent every few minutes. */
+  startDuty(json: string): boolean;
+  stopDuty(): void;
+  dutyRunning(): boolean;
 }
+
+/** One reading from `requestLocation`. Clock values as in `elapsedRealtime`/`bootCount`/`Date.now`, at the reading. */
+export type NativeLocation =
+  | {
+      ok: true;
+      latitude: number;
+      longitude: number;
+      accuracy: number;
+      mock: boolean;
+      elapsed: number;
+      boot: number;
+      wall: number;
+    }
+  | { ok: false; error: "permission" | "disabled" | "timeout" };
 
 declare global {
   interface Window {
     PharmacyNative?: PharmacyNative;
+    __confidLocation?: (id: string, result: NativeLocation) => void;
   }
 }
 
@@ -63,6 +93,48 @@ function browserStandIn(): PharmacyNative {
     appVersion: () => "dev",
     ready: () => undefined,
     setServerOrigin: () => true,
+    hardwareId: () => {
+      let id = localStorage.getItem(`${prefix}hardware`);
+      if (!id) {
+        id = Math.random().toString(16).slice(2, 18).padEnd(16, "0");
+        localStorage.setItem(`${prefix}hardware`, id);
+      }
+      return id;
+    },
+    deviceModel: () => "Browser",
+    locationPermission: () => "granted",
+    requestLocationPermission: () => undefined,
+    // The browser's own geolocation, answered the way the phone answers.
+    requestLocation: (id, timeoutMs) => {
+      const answer = (result: unknown) => window.__confidLocation?.(id, result as never);
+      if (!navigator.geolocation) {
+        answer({ ok: false, error: "disabled" });
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        (p) => {
+          const now = Date.now();
+          answer({
+            ok: true,
+            latitude: p.coords.latitude,
+            longitude: p.coords.longitude,
+            accuracy: p.coords.accuracy,
+            mock: false,
+            elapsed: now - origin,
+            boot,
+            wall: now,
+          });
+        },
+        (e) => answer({ ok: false, error: e.code === 1 ? "permission" : "timeout" }),
+        { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 0 },
+      );
+    },
+    startDuty: () => {
+      sessionStorage.setItem(`${prefix}duty`, "1");
+      return true;
+    },
+    stopDuty: () => sessionStorage.removeItem(`${prefix}duty`),
+    dutyRunning: () => sessionStorage.getItem(`${prefix}duty`) === "1",
   };
 }
 

@@ -1,4 +1,4 @@
-# Apotek — the Android app
+# Confi-D — the Android app
 
 A phone window onto the pharmacy website, and -- on the one phone set up as
 the **till** -- the till itself, which keeps selling when the pharmacy server
@@ -21,6 +21,32 @@ cannot be reached.
 Tailscale is the network security: only devices on the pharmacy's tailnet can
 reach the server. The app adds no login of its own beyond the normal staff
 username and password.
+
+## Attendance mode (Confi-D)
+
+The third choice on the setup screen. An attendee account has no pharmacy
+access at all: the phone talks only to `/api/attendance/*`, which the
+installer publishes with Tailscale Funnel on port 8443, so attendees at other
+clinics need no Tailscale. Everything lives in `src/attendance/` and one file,
+`attendance.json` -- the till's files are never written on such a phone.
+
+- Signing in sends the phone's name, model and Android ID with a fresh install
+  id; the owner approves the phone under Attendance -> To review. One approved
+  phone per person, one person per phone.
+- Before the first check-in the person reads and ticks a notice that their
+  location is recorded while on shift.
+- Check-in and check-out take a position (`LocationReader.java`, Android's own
+  LocationManager, no Play services) *and* a confirmation on screen. The server
+  judges the position again and refuses a check-in outside the clinic's circle.
+- While checked in, `DutyService.java` -- a foreground service of type
+  `location`, with a notification that says so -- sends a position every few
+  minutes (the clinic's setting). It is started and stopped by the app as the
+  server reports the stretch open or closed; there is no background-location
+  permission and no boot receiver. Phones that kill background apps
+  aggressively (some Xiaomi, Oppo, Vivo) may need Confi-D exempted from battery
+  optimisation, or the owner will see "no signal" flags.
+- A check-in or check-out that cannot reach the server is queued in
+  `attendance.json` and sent later, dated by `elapsedRealtime` on the same boot.
 
 ## Which phones
 

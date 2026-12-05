@@ -2872,7 +2872,7 @@
   "androidApp": {
     "title": "Aplikasi Android",
     "subtitle": "Pasang aplikasi apotek di HP atau tablet",
-    "appName": "Apotek untuk Android",
+    "appName": "Confi-D untuk Android",
     "version": "Versi {version}, untuk Android 7 ke atas",
     "download": "Unduh aplikasi",
     "what": "Seluruh sistem apotek di HP. Di HP yang disiapkan sebagai kasir, penjualan tetap bisa jalan saat server tidak terjangkau, dan dikirim begitu server kembali.",
@@ -2895,7 +2895,8 @@
     "errors": {
       "not_published": "Aplikasi untuk versi {version} belum diterbitkan. Aplikasi dilampirkan di setiap rilis setelah pemilik menyiapkan kunci penandatanganan; lihat mobile/README.md.",
       "unreachable": "Server ini tidak bisa mengambil aplikasi dari rilis. Pastikan server tersambung ke internet, lalu coba lagi."
-    }
+    },
+    "attendee": "Akun Anda hanya untuk absensi Confi-D. Pasang aplikasinya dari {link}, lalu di layar pertama ketuk \"Saya karyawan: absensi\"."
   },
   "panel": {
     "title": "Panel Apotek",
@@ -3117,7 +3118,7 @@
     "pickDay": "Tanggal",
     "show": "Tampilkan",
     "today": "Hari ini",
-    "waitingBanner": "{count} hal menunggu keputusan Anda: ponsel, lembur, atau tanda.",
+    "waitingBanner": "{count, plural, other {# hal}} menunggu keputusan Anda: ponsel, lembur, atau tanda.",
     "noClinics": "Belum ada klinik",
     "noClinicsBody": "Tambahkan klinik, tentukan batas lokasinya dan jadwal mingguannya, lalu tambahkan orang yang bekerja di sana.",
     "totals": {
@@ -3130,7 +3131,7 @@
     "clinicPresent": "{present} dari {scheduled} hadir",
     "clinicLate": "{count} terlambat",
     "clinicMissing": "{count} belum masuk",
-    "clinicFlags": "{count} tanda",
+    "clinicFlags": "{count, plural, other {# tanda}}",
     "clinicWorked": "Jam kerja",
     "clinicEmpty": "Belum ada yang bekerja di sini.",
     "addPerson": "Tambah orang",
@@ -3144,8 +3145,8 @@
     "outsideNow": "Di luar area",
     "lastContact": "Laporan terakhir {time}",
     "overtimeApproved": "Lembur",
-    "overtimePending": "{count} permintaan lembur",
-    "flags": "{count} tanda",
+    "overtimePending": "{count, plural, other {# permintaan lembur}}",
+    "flags": "{count, plural, other {# tanda}}",
     "noPhone": "Belum ada ponsel",
     "phoneWaiting": "Ponsel menunggu",
     "suspended": "Dinonaktifkan",
@@ -3259,7 +3260,7 @@
       "subtitle": "Tempat orang absen, seberapa besar areanya, dan jadwal mingguan tiap klinik.",
       "add": "Tambah klinik",
       "archived": "Diarsipkan",
-      "people": "{count} orang",
+      "people": "{count, plural, other {# orang}}",
       "graceShort": "toleransi {minutes} mnt",
       "showArchived": "Tampilkan klinik yang diarsipkan",
       "hideArchived": "Sembunyikan klinik yang diarsipkan",
@@ -3402,7 +3403,7 @@
       "download": "Unduh aplikasi",
       "steps": {
         "1": "Ketuk Unduh aplikasi. Jika Android bertanya, izinkan memasang aplikasi dari browser, lalu buka file yang diunduh.",
-        "2": "Buka Confi-D dan pilih Absensi.",
+        "2": "Buka Confi-D dan ketuk \"Saya karyawan: absensi (Confi-D)\".",
         "3": "Saat diminta alamat server, ketik:",
         "4": "Masuk dengan nama pengguna dan kata sandi yang diberikan kepada Anda.",
         "5": "Tunggu persetujuan: ponsel Anda menunjukkan sebuah kode. Pemilik menyetujuinya sekali, lalu Anda bisa absen."

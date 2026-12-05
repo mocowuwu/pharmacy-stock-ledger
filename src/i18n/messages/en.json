@@ -2872,7 +2872,7 @@
   "androidApp": {
     "title": "Android app",
     "subtitle": "Put the pharmacy on a phone or tablet",
-    "appName": "Apotek for Android",
+    "appName": "Confi-D for Android",
     "version": "Version {version}, for Android 7 and newer",
     "download": "Download the app",
     "what": "The whole pharmacy system on a phone. On the phone set up as the till it keeps selling when the server cannot be reached, and sends those sales as soon as it is back.",
@@ -2895,7 +2895,8 @@
     "errors": {
       "not_published": "The app for version {version} has not been published yet. It is attached to each release once the owner has set up app signing; see mobile/README.md.",
       "unreachable": "This server could not fetch the app from the release. Check that it is connected to the internet, and try again."
-    }
+    },
+    "attendee": "Your account is for Confi-D attendance only. Install the app from {link} and, on its first screen, tap \"I'm staff: attendance\"."
   },
   "panel": {
     "title": "Panel Apotek",
@@ -3402,7 +3403,7 @@
       "download": "Download the app",
       "steps": {
         "1": "Tap Download the app. When Android asks, allow installing apps from your browser, then open the downloaded file.",
-        "2": "Open Confi-D and choose Attendance.",
+        "2": "Open Confi-D and tap \"I'm staff: attendance (Confi-D)\".",
         "3": "When it asks for the server address, type:",
         "4": "Sign in with the username and password you were given.",
         "5": "Wait for approval: your phone shows a code. The owner approves it once, then you can check in."
