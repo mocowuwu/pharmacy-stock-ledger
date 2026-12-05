@@ -133,12 +133,15 @@ export function TillScreen({ readOnly }: { readOnly: boolean }) {
   const items = snapshot?.data.items ?? NO_ITEMS;
   const byId = snapshot ? itemIndex(snapshot) : NO_INDEX;
   const queue = readQueue();
-  // Both are cached reads, so these only recompute when a file changes.
+  // Both are cached reads, so these only recompute when a file changes. The
+  // app is not built with the React Compiler; these memos are the manual kind.
+  /* eslint-disable react-hooks/preserve-manual-memoization */
   const used = useMemo(
     () => (snapshot ? usedByBatch(snapshot, state.usage, queue) : NO_USED),
     [snapshot, state.usage, queue],
   );
   const results = useMemo(() => searchItems(items, shownQuery), [items, shownQuery]);
+  /* eslint-enable react-hooks/preserve-manual-memoization */
   const clearToast = useCallback(() => setToast(null), []);
   useBackHandler(paying, () => setPaying(false));
   useBackHandler(scanning, () => setScanning(false));
