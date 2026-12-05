@@ -12,6 +12,10 @@
     <string name="download_started_apk">Mengunduh pembaruan Confi-D. Android akan meminta izin memasang setelah selesai.</string>
     <string name="install_starting">Memasang pembaruan… Aplikasi akan tertutup sendiri saat diganti; itu tanda pemasangan selesai. Buka lagi Confi-D dari layar utama.</string>
     <string name="install_failed">Pembaruan tidak terpasang. Coba lagi.</string>
+    <string name="install_fallback">Memakai layar pemasang Android…</string>
+    <string name="install_in_progress">Pembaruan sedang dipasang. Tunggu sebentar.</string>
+    <string name="install_ready_title">Pembaruan Confi-D siap dipasang</string>
+    <string name="install_ready_text">Ketuk untuk memasang</string>
     <string name="update_installed_title">Confi-D diperbarui</string>
     <string name="update_installed_text">Versi %1$s sudah terpasang. Ketuk untuk membuka.</string>
 </resources>

@@ -53,16 +53,34 @@ clinics need no Tailscale. Everything lives in `src/attendance/` and one file,
 The app updates itself by downloading the APK and installing it through a
 `PackageInstaller` session (`ApkInstaller.java`). It used to hand the file to
 the installer screen (`ACTION_VIEW`), and phones were left on "Installing…"
-after Play Protect's scan; a session leaves no screen waiting on the app that
-is being replaced, and on Android 12+ an app that installed itself this way
-updates without a confirmation next time. Replacing an app stops it, and on many phones the installer's
-"App installed" screen closes along with it -- the update is done, but nothing
-said so. `UpdatedReceiver.java` listens for `MY_PACKAGE_REPLACED` and posts an
-"updated to vX" notification, and the app's first screen after an update says
-it again (`confid:lastVersion` in localStorage). The long "Installing…" wait
-itself is mostly Google Play Protect scanning a sideloaded app before Android
-installs it (Indonesia has Play Protect's stricter real-time scanning); the app
-cannot shorten that.
+after Play Protect's scan: that screen waits on a result, and the app that
+opened it is the one being replaced. A session leaves no screen waiting, and
+on Android 12+ an app that installed itself this way updates without a
+confirmation next time.
+
+- **Confirmation while the person is elsewhere.** Android 10+ silently refuses
+  to open a screen from the background, so when Android asks for confirmation
+  it is also posted as a notification, "Pembaruan Confi-D siap dipasang --
+  Ketuk untuk memasang". Without notification permission only the direct
+  screen is tried.
+- **Fallback.** If the confirmation screen cannot be opened, or the session
+  fails for any reason other than the person saying no, the session is
+  abandoned and the same file goes to the old installer screen.
+- **One at a time.** A second tap while an update is under way is refused, and
+  sessions left behind by an attempt that died are abandoned first.
+- **Done.** Replacing an app stops it. `UpdatedReceiver.java` listens for
+  `MY_PACKAGE_REPLACED`, clears the "ready to install" notification and posts
+  "updated to vX", and the app's first screen after an update says it again
+  (`confid:lastVersion` in localStorage).
+- **The old path still applies once.** A phone installs an update with the
+  code of the version it is running, so a phone on 1.0.4 installs 1.0.5
+  through the old screen; the session path applies from the update after.
+
+The long wait before "Install" is Google Play Protect scanning a sideloaded
+app it has never seen (every release is new to it); the app cannot shorten
+that. Android developer verification (enforced in Indonesia from 30 Sep 2026)
+covers installs from participating stores only for now; direct installs are
+expected to need a registered developer from 2027.
 
 ## Which phones
 
