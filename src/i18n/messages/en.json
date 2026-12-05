@@ -3408,6 +3408,7 @@
         "4": "Sign in with the username and password you were given.",
         "5": "Wait for approval: your phone shows a code. The owner approves it once, then you can check in."
       },
+      "stuck": "Stuck on \"Installing…\" after the Play Protect scan? Close it and open the downloaded file again: the second time usually installs within seconds.",
       "privacy": "While you are checked in, the app reports your phone's location every few minutes and shows a notification the whole time. It stops when you check out."
     },
     "errors": {

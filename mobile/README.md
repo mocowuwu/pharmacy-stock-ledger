@@ -50,37 +50,72 @@ clinics need no Tailscale. Everything lives in `src/attendance/` and one file,
 
 ## Updating the app on a phone
 
+Why installs hung, as measured on a Galaxy Note10 (Android 12, One UI 4.1)
+with full logs, December 2026:
+
+- Before Android installs a sideloaded app it asks Play Protect, and waits
+  **17 s** for the answer (`verifier_timeout`).
+- Play Protect checks the APK **on the phone**, and that check scales with the
+  code size. The unshrunk 3.3 MB build (7 MB `classes.dex`) took 15-45 s and
+  never answered in time; shrunk to about 1.1 MB it answers in 1-3 s. The
+  release build is therefore shrunk (`build.gradle`, `proguard-rules.pro`) and
+  must stay so.
+- The **first** time Google sees a file that asks for sensitive permissions
+  (ours does: location in the background, installing updates) it offers to
+  scan it on its side ("Scan app"). That took about 30 s -- always past the
+  limit. Once scanned, the same file passes in seconds, on a retry.
+- Past the limit, Android logs "Verification timed out... Continuing with
+  installation" -- and on that Samsung an install started through the
+  installer screen (from Chrome, My Files, or our old fallback) **never
+  resumes**: no result, no failure, "Installing..." for good. The same file
+  pushed with adb installs after the same timeout. Integrity checks, Samsung's
+  own checker and Google's developer verification all passed; none of them
+  was the cause. An earlier note here blamed the installer screen waiting on
+  the app it replaces; that was wrong.
+
+So: keep the APK small, and when an install goes quiet, try the same file
+again.
+
 The app updates itself by downloading the APK and installing it through a
-`PackageInstaller` session (`ApkInstaller.java`). It used to hand the file to
-the installer screen (`ACTION_VIEW`), and phones were left on "Installing…"
-after Play Protect's scan: that screen waits on a result, and the app that
-opened it is the one being replaced. A session leaves no screen waiting, and
-on Android 12+ an app that installed itself this way updates without a
-confirmation next time.
+`PackageInstaller` session (`ApkInstaller.java`). On Android 12+ an app that
+installed itself this way updates without a confirmation next time.
 
 - **Confirmation while the person is elsewhere.** Android 10+ silently refuses
   to open a screen from the background, so when Android asks for confirmation
   it is also posted as a notification, "Pembaruan Confi-D siap dipasang --
   Ketuk untuk memasang". Without notification permission only the direct
   screen is tried.
+- **Retry.** If the app is still running a minute after the commit (or after
+  the confirmation was shown), it has not been replaced, so the install went
+  quiet: a notification "Pemasangan belum selesai? -- Ketuk untuk mencoba
+  lagi" commits the same file in a new session. The stuck session is left
+  alone: it may still finish, and it does not block a new one. The retry's
+  confirmation opens in a task of its own (`FLAG_ACTIVITY_MULTIPLE_TASK`):
+  every confirmation intent looks alike to Android, and without it the stuck
+  installer screen came back to the front and the new one never showed. At
+  most two retries per download. Without notification permission (Android
+  13+) the offer is a toast, and the person opens the download again.
 - **Fallback.** If the confirmation screen cannot be opened, or the session
   fails for any reason other than the person saying no, the session is
   abandoned and the same file goes to the old installer screen.
 - **One at a time.** A second tap while an update is under way is refused, and
-  sessions left behind by an attempt that died are abandoned first.
+  sessions left behind by an attempt that died are abandoned first -- never a
+  committed one, which Android would abandon even while it waits for the
+  person's confirmation.
 - **Done.** Replacing an app stops it. `UpdatedReceiver.java` listens for
-  `MY_PACKAGE_REPLACED`, clears the "ready to install" notification and posts
-  "updated to vX", and the app's first screen after an update says it again
-  (`confid:lastVersion` in localStorage).
+  `MY_PACKAGE_REPLACED`, clears the "ready to install" and retry
+  notifications and posts "updated to vX", and the app's first screen after an
+  update says it again (`confid:lastVersion` in localStorage).
 - **The old path still applies once.** A phone installs an update with the
   code of the version it is running, so a phone on 1.0.4 installs 1.0.5
   through the old screen; the session path applies from the update after.
+- **First install.** The server's install page says the same thing to someone
+  installing from the browser: stuck after the scan, close it and open the
+  downloaded file again.
 
-The long wait before "Install" is Google Play Protect scanning a sideloaded
-app it has never seen (every release is new to it); the app cannot shorten
-that. Android developer verification (enforced in Indonesia from 30 Sep 2026)
-covers installs from participating stores only for now; direct installs are
-expected to need a registered developer from 2027.
+Android developer verification is already running on that Note10 for
+sideloaded apps (Google's "Android Developer Verifier"); it passed the app
+every time in about 3 s.
 
 ## Which phones
 
