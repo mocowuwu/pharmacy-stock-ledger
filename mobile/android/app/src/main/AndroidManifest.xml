@@ -55,7 +55,7 @@
          allow it once. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Confi-D attendance: checking in and out happens at the clinic, so the
-         app reads the phone's position -- only while the person is on shift,
+         app reads the phone's position, only while the person is on shift,
          and they are told so before the first check-in. No background
          location permission: the on-shift service is started from the app. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
