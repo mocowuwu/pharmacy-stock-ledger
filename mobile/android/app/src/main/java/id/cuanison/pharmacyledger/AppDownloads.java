@@ -93,13 +93,18 @@ final class AppDownloads implements DownloadListener {
         Uri uri = manager.getUriForDownloadedFile(id);
         String type = manager.getMimeTypeForDownloadedFile(id);
         if (uri == null) return;
+        if (APK.equals(type != null ? type : APK)) {
+            // Installing replaces this app, which stops it. Through a session
+            // there is no installer screen left waiting on a result that never
+            // comes (see ApkInstaller); UpdatedReceiver confirms once the new
+            // version is in.
+            Toast.makeText(activity, R.string.install_starting, Toast.LENGTH_LONG).show();
+            ApkInstaller.install(activity, uri);
+            return;
+        }
         Intent view = new Intent(Intent.ACTION_VIEW)
-            .setDataAndType(uri, type != null ? type : APK)
+            .setDataAndType(uri, type)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-        // Installing replaces this app, which stops it; on many phones the
-        // installer's "installed" screen closes with it. Say so up front, and
-        // UpdatedReceiver confirms once the new version is in.
-        if (APK.equals(view.getType())) Toast.makeText(activity, R.string.install_starting, Toast.LENGTH_LONG).show();
         try {
             activity.startActivity(view);
         } catch (ActivityNotFoundException e) {

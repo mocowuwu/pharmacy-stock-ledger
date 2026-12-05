@@ -38,6 +38,11 @@
 
         <!-- Confi-D: while someone is checked in, reports where they are every
              few minutes, with a notification that says so for as long as it runs. -->
+        <!-- Hears how an update handed to Android's installer went; see ApkInstaller. -->
+        <receiver
+            android:name=".ApkInstaller"
+            android:exported="false" />
+
         <!-- Says "updated" after the app replaced itself; see UpdatedReceiver. -->
         <receiver
             android:name=".UpdatedReceiver"
@@ -63,6 +68,9 @@
          is handed straight to the installer. Android still asks the person to
          allow it once. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Android 12+: once the app has installed itself, later updates of
+         itself need no confirmation. -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <!-- Confi-D attendance: checking in and out happens at the clinic, so the
          app reads the phone's position, only while the person is on shift,
          and they are told so before the first check-in. No background
