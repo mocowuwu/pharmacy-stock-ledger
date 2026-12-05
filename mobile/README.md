@@ -50,8 +50,12 @@ clinics need no Tailscale. Everything lives in `src/attendance/` and one file,
 
 ## Updating the app on a phone
 
-The app updates itself by downloading the APK and handing it to Android's
-installer. Replacing an app stops it, and on many phones the installer's
+The app updates itself by downloading the APK and installing it through a
+`PackageInstaller` session (`ApkInstaller.java`). It used to hand the file to
+the installer screen (`ACTION_VIEW`), and phones were left on "Installing…"
+after Play Protect's scan; a session leaves no screen waiting on the app that
+is being replaced, and on Android 12+ an app that installed itself this way
+updates without a confirmation next time. Replacing an app stops it, and on many phones the installer's
 "App installed" screen closes along with it -- the update is done, but nothing
 said so. `UpdatedReceiver.java` listens for `MY_PACKAGE_REPLACED` and posts an
 "updated to vX" notification, and the app's first screen after an update says
