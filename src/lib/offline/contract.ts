@@ -46,6 +46,7 @@ export type ApiError = {
     | "invalid" // wrong username or password
     | "locked" // too many attempts; see `minutes`
     | "suspended"
+    | "attendance_only" // an attendee account: it signs in to the app's attendance mode only
     | "device_revoked" // the owner removed this device; set it up again
     | "unauthorized" // missing or unknown device token
     | "not_till" // a management device asked for till data

@@ -21,7 +21,8 @@ import { verifyMail } from "@/lib/digest/send";
  * asks twice to one query.
  */
 export const getSettings = cache(async () => {
-  await requireSession();
+  // The frame around the attendee's install page reads the pharmacy's name.
+  await requireSession({ allowAttendee: true });
   const db = await getDb();
   const [row] = await db.select().from(settings).where(eq(settings.id, 1));
   adoptPharmacyTimezone(row?.timezone);

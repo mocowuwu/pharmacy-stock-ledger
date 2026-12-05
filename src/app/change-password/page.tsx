@@ -3,7 +3,7 @@ import { requireSession } from "@/lib/dal/session";
 import { ChangePasswordForm } from "./ChangePasswordForm";
 
 export default async function ChangePasswordPage() {
-  const session = await requireSession({ allowPendingPasswordChange: true });
+  const session = await requireSession({ allowPendingPasswordChange: true, allowAttendee: true });
   const t = await getTranslations("auth");
 
   return (

@@ -1,0 +1,185 @@
+"use client";
+
+import Link from "next/link";
+import { useActionState, useEffect, useRef, useState } from "react";
+import { useTranslations } from "next-intl";
+import { Alert, Card, Field, SectionHeading, buttonPrimary, buttonPrimaryLarge, inputClass } from "@/components/ui";
+import {
+  createAttendeeAction,
+  setPasswordAction,
+  updateAttendeeAction,
+  type AttendanceFormState,
+} from "./actions";
+import { WeekEditor, type WeekDay } from "./WeekEditor";
+
+export type AttendeeValues = {
+  id: string | null;
+  username: string;
+  fullName: string;
+  locale: "id" | "en";
+  clinicId: string;
+  graceMinutes: string;
+};
+
+type Clinic = { id: string; name: string; week: Record<number, string> };
+
+/** A password shown once: made by the system, so nobody else knows it. */
+function OneTimePassword({ password }: { password: string }) {
+  const t = useTranslations("attendance.people");
+  return (
+    <div className="rounded-xl border border-accent/40 bg-accent-soft px-5 py-4 text-center">
+      <p className="text-sm text-muted">{t("generatedPassword")}</p>
+      <p className="mt-1 font-mono text-2xl font-semibold tracking-wide text-accent select-all">{password}</p>
+      <p className="mt-2 text-xs text-muted">{t("generatedPasswordHelp")}</p>
+    </div>
+  );
+}
+
+/** The password fields: blank makes one; typed, the owner chooses and may ask for it to be changed. */
+function PasswordFields() {
+  const t = useTranslations("attendance.people");
+  const [typed, setTyped] = useState("");
+  return (
+    <>
+      <Field label={t("password")} hint={t("passwordHint")}>
+        <input
+          name="password"
+          type="text"
+          autoComplete="off"
+          value={typed}
+          onChange={(e) => setTyped(e.target.value)}
+          className={`${inputClass} font-mono`}
+          maxLength={200}
+        />
+      </Field>
+      {typed && (
+        <label className="flex min-h-11 items-center gap-3 text-sm">
+          <input type="checkbox" name="mustChange" className="h-5 w-5" />
+          {t("mustChange")}
+        </label>
+      )}
+    </>
+  );
+}
+
+export function AttendeeForm({
+  values,
+  clinics,
+  week,
+}: {
+  values: AttendeeValues;
+  clinics: Clinic[];
+  /** Only when editing: their own days over the clinic's. */
+  week?: WeekDay[];
+}) {
+  const t = useTranslations("attendance");
+  const editing = values.id !== null;
+  const [state, action, pending] = useActionState<AttendanceFormState, FormData>(
+    editing ? updateAttendeeAction : createAttendeeAction,
+    {},
+  );
+  const [clinicId, setClinicId] = useState(values.clinicId);
+  const top = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (state.error || state.saved) top.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [state]);
+
+  const err = (name: string) => (state.field === name && state.error ? t(`errors.${state.error as "unknown"}`) : null);
+
+  if (!editing && state.saved && state.userId) {
+    return (
+      <Card className="flex flex-col gap-4 p-6">
+        <p className="font-medium">{t("people.created")}</p>
+        {state.temporaryPassword ? <OneTimePassword password={state.temporaryPassword} /> : <p className="text-sm text-muted">{t("people.createdOwnPassword")}</p>}
+        <p className="text-sm text-muted">{t("people.nextSteps")}</p>
+        <Link href={`/attendance/people/${state.userId}`} className={buttonPrimary}>
+          {t("people.open")}
+        </Link>
+      </Card>
+    );
+  }
+
+  return (
+    <form action={action} className="flex flex-col gap-5 pb-24">
+      <div ref={top} />
+      {values.id && <input type="hidden" name="id" value={values.id} />}
+      {state.error && <Alert>{state.field ? t("errors.checkFields") : t(`errors.${state.error as "unknown"}`)}</Alert>}
+      {editing && state.saved && <Alert tone="notice">{t("people.saved")}</Alert>}
+
+      <Card className="flex flex-col gap-4 p-5">
+        <Field label={t("people.fullName")} required error={err("fullName")}>
+          <input name="fullName" defaultValue={values.fullName} className={inputClass} required maxLength={100} />
+        </Field>
+        <Field label={t("people.username")} required hint={t("people.usernameHint")} error={err("username")}>
+          <input
+            name="username"
+            defaultValue={values.username}
+            className={inputClass}
+            required
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+          />
+        </Field>
+        <Field label={t("people.clinic")} required error={err("clinicId")}>
+          <select name="clinicId" value={clinicId} onChange={(e) => setClinicId(e.target.value)} className={inputClass} required>
+            <option value="">{t("people.chooseClinic")}</option>
+            {clinics.map((clinic) => (
+              <option key={clinic.id} value={clinic.id}>
+                {clinic.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label={t("people.locale")}>
+          <select name="locale" defaultValue={values.locale} className={inputClass}>
+            <option value="id">Bahasa Indonesia</option>
+            <option value="en">English</option>
+          </select>
+        </Field>
+        <Field label={t("people.grace")} hint={t("people.graceHint")} error={err("graceMinutes")}>
+          <input name="graceMinutes" defaultValue={values.graceMinutes} inputMode="numeric" className={inputClass} />
+        </Field>
+        {!editing && <PasswordFields />}
+        {!editing && err("password") && <Alert>{err("password")}</Alert>}
+      </Card>
+
+      {editing && week && (
+        <Card className="flex flex-col gap-4 p-5">
+          <SectionHeading>{t("people.week")}</SectionHeading>
+          <p className="-mt-2 text-sm text-muted">{t("people.weekHelp")}</p>
+          <WeekEditor
+            initial={week}
+            allowInherit
+            clinicWeek={clinics.find((c) => c.id === clinicId)?.week}
+          />
+        </Card>
+      )}
+
+      <div className="sticky bottom-0 z-10 -mx-1 bg-background/90 px-1 py-3 backdrop-blur">
+        <button type="submit" className={buttonPrimaryLarge} disabled={pending}>
+          {pending ? t("saving") : editing ? t("people.save") : t("people.create")}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** Setting a new password: typed by the owner, or made and shown once. */
+export function PasswordForm({ id }: { id: string }) {
+  const t = useTranslations("attendance");
+  const [state, action, pending] = useActionState<AttendanceFormState, FormData>(setPasswordAction, {});
+  return (
+    <form action={action} className="flex flex-col gap-4">
+      <input type="hidden" name="id" value={id} />
+      {state.error && <Alert>{t(`errors.${state.error as "unknown"}`)}</Alert>}
+      {state.saved && (state.temporaryPassword ? <OneTimePassword password={state.temporaryPassword} /> : <Alert tone="notice">{t("people.passwordSet")}</Alert>)}
+      <PasswordFields />
+      <div>
+        <button type="submit" className={buttonPrimary} disabled={pending}>
+          {t("people.setPassword")}
+        </button>
+      </div>
+    </form>
+  );
+}

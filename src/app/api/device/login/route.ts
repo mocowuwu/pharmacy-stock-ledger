@@ -43,6 +43,9 @@ export async function POST(request: Request) {
     return fail(request, status, result.error, result.minutes);
   }
   const { user } = result;
+  // Attendee accounts exist for the attendance mode alone; the pharmacy's
+  // devices are not theirs to register.
+  if (user.kind === "attendee") return fail(request, 403, "attendance_only");
 
   const db = await getDb();
   const registered = await registerDevice(db, {

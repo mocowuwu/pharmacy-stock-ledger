@@ -83,10 +83,12 @@ export function cleanPermissions(input: readonly string[]): Permission[] {
  * set could be edited, and it cannot.
  */
 export function permissionsToStore(
-  target: { isOwner: boolean },
+  target: { isOwner: boolean; kind?: "staff" | "attendee" },
   requested: readonly string[],
 ): Permission[] {
-  return target.isOwner ? [] : cleanPermissions(requested);
+  // An attendee's account is for the attendance app and holds nothing here,
+  // whatever a form posts.
+  return target.isOwner || target.kind === "attendee" ? [] : cleanPermissions(requested);
 }
 
 export type SettingsRefusal = "digest_email_required" | "name_required";

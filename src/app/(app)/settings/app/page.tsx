@@ -25,7 +25,7 @@ async function serverAddress(): Promise<string> {
 }
 
 export default async function AndroidAppPage({ searchParams }: PageProps<"/settings/app">) {
-  const session = await requireSession();
+  const session = await requireSession({ allowAttendee: true });
   const t = await getTranslations("androidApp");
   const query = await searchParams;
   const address = await serverAddress();

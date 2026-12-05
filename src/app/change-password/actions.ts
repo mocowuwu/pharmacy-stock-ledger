@@ -22,7 +22,7 @@ export async function changePassword(
   _prev: ChangePasswordState,
   formData: FormData,
 ): Promise<ChangePasswordState> {
-  const session = await assertSession({ allowPendingPasswordChange: true });
+  const session = await assertSession({ allowPendingPasswordChange: true, allowAttendee: true });
 
   const current = String(formData.get("currentPassword") ?? "");
   const next = String(formData.get("newPassword") ?? "");

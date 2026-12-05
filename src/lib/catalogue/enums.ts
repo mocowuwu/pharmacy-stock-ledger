@@ -126,3 +126,48 @@ export const RESTRICTED_DRUG_CLASSES = [
 
 /** Classes that will require SIPNAP register reporting once stocked. */
 export const REGISTER_DRUG_CLASSES = ["psikotropika", "narkotika"] as const;
+
+/**
+ * What an account is for. `staff` work in the pharmacy and hold permissions;
+ * an `attendee` only records their attendance on the Confi-D app and can never
+ * hold a pharmacy permission -- the website shows them nothing but the page
+ * that installs the app.
+ */
+export const ACCOUNT_KINDS = ["staff", "attendee"] as const;
+
+/**
+ * Where an attendee's phone stands. Every phone an attendee signs in on waits
+ * for someone holding `attendance.approve`; a rejected or revoked phone is
+ * refused everything and kept, never deleted.
+ */
+export const ATTENDANCE_DEVICE_STATUSES = ["pending", "approved", "rejected", "revoked"] as const;
+
+/**
+ * Overtime an attendee asks for. `early`: arrived before the shift and worked;
+ * `late`: stayed past its end; `unscheduled`: worked on a day with no shift.
+ */
+export const OVERTIME_KINDS = ["early", "late", "unscheduled"] as const;
+
+export const OVERTIME_STATUSES = ["pending", "approved", "rejected"] as const;
+
+/**
+ * What the owner is asked to look at.
+ *
+ * - `checkout_outside`: checked out away from the clinic.
+ * - `outside_too_long`: on shift but outside the perimeter longer than the
+ *   clinic allows (an hour unless the owner changed it).
+ * - `no_signal`: on shift and the phone went silent for as long.
+ * - `mock_location`: Android reported the position as coming from a
+ *   location-faking app.
+ * - `sent_late`: the phone could not reach the server at the time and sent the
+ *   check-in or check-out afterwards.
+ * - `no_checkout`: never checked out; closed when they next checked in.
+ */
+export const ATTENDANCE_FLAG_KINDS = [
+  "checkout_outside",
+  "outside_too_long",
+  "no_signal",
+  "mock_location",
+  "sent_late",
+  "no_checkout",
+] as const;
