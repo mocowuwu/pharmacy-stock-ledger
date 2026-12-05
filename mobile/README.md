@@ -89,13 +89,19 @@ installed itself this way updates without a confirmation next time.
   the confirmation was shown), it has not been replaced, so the install went
   quiet: a notification "Pemasangan belum selesai? -- Ketuk untuk mencoba
   lagi" commits the same file in a new session. The stuck session is left
-  alone; a committed session cannot be abandoned, and it does not block a new
-  one. At most two retries per download.
+  alone: it may still finish, and it does not block a new one. The retry's
+  confirmation opens in a task of its own (`FLAG_ACTIVITY_MULTIPLE_TASK`):
+  every confirmation intent looks alike to Android, and without it the stuck
+  installer screen came back to the front and the new one never showed. At
+  most two retries per download. Without notification permission (Android
+  13+) the offer is a toast, and the person opens the download again.
 - **Fallback.** If the confirmation screen cannot be opened, or the session
   fails for any reason other than the person saying no, the session is
   abandoned and the same file goes to the old installer screen.
 - **One at a time.** A second tap while an update is under way is refused, and
-  sessions left behind by an attempt that died are abandoned first.
+  sessions left behind by an attempt that died are abandoned first -- never a
+  committed one, which Android would abandon even while it waits for the
+  person's confirmation.
 - **Done.** Replacing an app stops it. `UpdatedReceiver.java` listens for
   `MY_PACKAGE_REPLACED`, clears the "ready to install" and retry
   notifications and posts "updated to vX", and the app's first screen after an

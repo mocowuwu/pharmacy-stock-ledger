@@ -37,7 +37,7 @@ import java.io.OutputStream;
  * version is in. From Android 12, once the app has installed itself this way,
  * later updates need no confirmation at all.
  *
- * Three ways this could still leave someone waiting, each handled here:
+ * Four ways this could still leave someone waiting, each handled here:
  * - The confirmation arrives while the person is in another app. Android 10+
  *   silently refuses to open a screen from the background, so the
  *   confirmation is also posted as a notification ("Pembaruan Confi-D siap
@@ -56,9 +56,13 @@ import java.io.OutputStream;
  *   running a minute after the commit, it has not been replaced, so a
  *   notification offers to try again ("Pemasangan belum selesai?"). Tapping it
  *   commits the same file in a new session; by then Google knows the file and
- *   answers in seconds. The stuck session is left alone -- it cannot be
- *   abandoned once committed, and it does not block a new one. At most two
- *   retries per download.
+ *   answers in seconds. The stuck session is left alone: it may still
+ *   finish, and it does not block a new one. (On the Note10 it belongs to the
+ *   system installer by then, beyond this app's reach anyway.) The retry's
+ *   confirmation opens in a task of its own, or Android would only bring the
+ *   stuck installer screen back to the front. At most two retries per
+ *   download; without notification permission (Android 13+) the offer is a
+ *   toast.
  */
 public final class ApkInstaller extends BroadcastReceiver {
 
@@ -105,13 +109,20 @@ public final class ApkInstaller extends BroadcastReceiver {
 
     private static void commit(Context context, PackageInstaller installer, Uri uri, int attempt) throws Exception {
         // A session from an attempt that died part-way holds the file's space
-        // until someone abandons it. One already committed cannot be, and is
-        // skipped.
-        for (PackageInstaller.SessionInfo stale : installer.getMySessions()) {
-            try {
-                installer.abandonSession(stale.getSessionId());
-            } catch (RuntimeException ignored) {
-                // Already finished, or committed.
+        // until someone abandons it. A committed one is left alone: Android
+        // will abandon one still waiting for the person's confirmation, and a
+        // retry is offered precisely while that session may yet finish -- the
+        // person answers whichever screen is in front of them. Before Android
+        // 12 there is no telling which are committed, so a retry abandons
+        // nothing at all.
+        if (attempt == 0) {
+            for (PackageInstaller.SessionInfo stale : installer.getMySessions()) {
+                if (Build.VERSION.SDK_INT >= 31 && stale.isCommitted()) continue;
+                try {
+                    installer.abandonSession(stale.getSessionId());
+                } catch (RuntimeException ignored) {
+                    // Already finished, or committed.
+                }
             }
         }
 
@@ -188,8 +199,14 @@ public final class ApkInstaller extends BroadcastReceiver {
                 return;
             }
             confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            int attempt = intent.getIntExtra(EXTRA_ATTEMPT, 0);
+            // Every confirmation intent looks alike to Android, so a retry's
+            // would only bring the earlier attempt's installer screen to the
+            // front -- the stuck one -- and never show its own. In a task of
+            // its own it is the screen the person sees.
+            if (attempt > 0) confirm.addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
             // The minute starts again: the person has a confirmation to answer.
-            watchForStall(context, apk, intent.getIntExtra(EXTRA_ATTEMPT, 0));
+            watchForStall(context, apk, attempt);
             try {
                 present(context, confirm, context.getString(R.string.install_ready_text));
             } catch (Exception e) {
