@@ -665,9 +665,11 @@ function Home({
           <div className="card att-points">
             <p>{t("att.consent.pings", { minutes: status.clinic.pingMinutes })}</p>
             <p>{t("att.consent.offShift")}</p>
-            <p className="muted small-text">
-              {t("att.consent.acceptedAt", { when: new Date(file.consent[status.user.id] ?? Date.now()).toLocaleString(locale === "id" ? "id-ID" : "en-GB") })}
-            </p>
+            {file.consent[status.user.id] != null ? (
+              <p className="muted small-text">
+                {t("att.consent.acceptedAt", { when: new Date(file.consent[status.user.id]).toLocaleString(locale === "id" ? "id-ID" : "en-GB") })}
+              </p>
+            ) : null}
           </div>
           <button className="block" onClick={() => setView("password")}>
             <Icon name="lock" /> {t("att.password.title")}
@@ -859,6 +861,8 @@ function CheckSheet({
   }, [t]);
 
   useEffect(() => {
+    // Reading the position once on opening is the point of this screen.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void locate();
   }, [locate]);
 
