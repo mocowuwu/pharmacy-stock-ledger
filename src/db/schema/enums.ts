@@ -1,6 +1,9 @@
 import { pgEnum } from "drizzle-orm/pg-core";
 import {
+  ACCOUNT_KINDS,
   ALERT_SEVERITIES,
+  ATTENDANCE_DEVICE_STATUSES,
+  ATTENDANCE_FLAG_KINDS,
   ALERT_TYPES,
   BATCH_STATUSES,
   DEVICE_ROLES,
@@ -9,6 +12,8 @@ import {
   HISTORY_IMPORT_STATUSES,
   MOVEMENT_TYPES,
   OFFLINE_REVIEW_KINDS,
+  OVERTIME_KINDS,
+  OVERTIME_STATUSES,
   PANEL_STATUSES,
   PAYMENT_METHODS,
 } from "@/lib/catalogue/enums";
@@ -88,3 +93,13 @@ export const countStatus = pgEnum("count_status", [
 export const deviceRole = pgEnum("device_role", DEVICE_ROLES);
 
 export const offlineReviewKind = pgEnum("offline_review_kind", OFFLINE_REVIEW_KINDS);
+
+export const accountKind = pgEnum("account_kind", ACCOUNT_KINDS);
+
+export const attendanceDeviceStatus = pgEnum("attendance_device_status", ATTENDANCE_DEVICE_STATUSES);
+
+export const overtimeKind = pgEnum("overtime_kind", OVERTIME_KINDS);
+
+export const overtimeStatus = pgEnum("overtime_status", OVERTIME_STATUSES);
+
+export const attendanceFlagKind = pgEnum("attendance_flag_kind", ATTENDANCE_FLAG_KINDS);

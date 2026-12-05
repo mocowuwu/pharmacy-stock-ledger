@@ -45,6 +45,8 @@ const NAV: Array<{
   // be able to see what sold without being able to see what it cost.
   { key: "reports", href: "/reports", group: "records", permissions: ["reports.sales", "reports.financial"] },
   { key: "suppliers", href: "/suppliers", group: "records", permissions: ["items.view"] },
+  // Staff attendance from the Confi-D app: every clinic on one board.
+  { key: "attendance", href: "/attendance", group: "records", permissions: ["attendance.view"] },
   { key: "categories", href: "/categories", group: "records", permissions: ["items.view"] },
   { key: "users", href: "/users", group: "admin", permissions: ["users.manage"] },
   { key: "settings", href: "/settings", group: "admin", permissions: ["settings.manage"] },
@@ -59,7 +61,7 @@ const NAV: Array<{
 ];
 
 export default async function AppLayout({ children }: LayoutProps<"/">) {
-  const session = await requireSession();
+  const session = await requireSession({ allowAttendee: true });
   const t = await getTranslations();
 
   // Two filters, and they are not the same kind of thing. Permissions decide
@@ -74,8 +76,11 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
       .flatMap((module) => MODULE_NAV[module] ?? []),
   );
 
+  // An attendee's account is for the Confi-D app: the website offers them the
+  // app and nothing else.
   const entries: NavEntry[] = NAV.filter(
     (entry) =>
+      (session.user.kind !== "attendee" || entry.key === "app") &&
       (!entry.ownerOnly || session.user.isOwner) &&
       (entry.permissions.length === 0 || canAny(session.grant, entry.permissions)) &&
       !hidden.has(entry.key),

@@ -46,7 +46,17 @@ type RequireOptions = {
    * still holds a temporary password is sent there and nothing else loads.
    */
   allowPendingPasswordChange?: boolean;
+  /**
+   * Set by the few places an attendee may reach on the website: the page that
+   * installs the app, changing their password, and the frame around them.
+   * Everywhere else an attendee is sent to the install page -- their account
+   * exists for the Confi-D app, not the pharmacy.
+   */
+  allowAttendee?: boolean;
 };
+
+/** Where an attendee who opens the website lands. */
+export const ATTENDEE_HOME = "/settings/app";
 
 /** For pages: redirects rather than throwing, so the user lands somewhere useful. */
 export async function requireSession(
@@ -61,6 +71,7 @@ export async function requireSession(
   if (session.user.mustChangePassword && !options.allowPendingPasswordChange) {
     redirect("/change-password");
   }
+  if (session.user.kind === "attendee" && !options.allowAttendee) redirect(ATTENDEE_HOME);
   return session;
 }
 
@@ -88,6 +99,7 @@ export async function assertPermission(
   if (session.user.mustChangePassword && !options.allowPendingPasswordChange) {
     throw new AuthenticationError();
   }
+  if (session.user.kind === "attendee") throw new PermissionError(permission);
   if (!can(session.grant, permission)) throw new PermissionError(permission);
   return session;
 }
@@ -100,5 +112,6 @@ export async function assertSession(
   if (session.user.mustChangePassword && !options.allowPendingPasswordChange) {
     throw new AuthenticationError();
   }
+  if (session.user.kind === "attendee" && !options.allowAttendee) throw new AuthenticationError();
   return session;
 }

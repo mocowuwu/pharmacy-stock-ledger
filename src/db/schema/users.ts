@@ -1,6 +1,7 @@
 import { relations, sql } from "drizzle-orm";
 import {
   boolean,
+  check,
   index,
   integer,
   pgTable,
@@ -9,7 +10,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import { locale, userStatus } from "./enums";
+import { accountKind, locale, userStatus } from "./enums";
 import { ts } from "./columns";
 
 export const users = pgTable(
@@ -27,6 +28,14 @@ export const users = pgTable(
      * access layer, which refuses to suspend or demote the last one.
      */
     isOwner: boolean("is_owner").notNull().default(false),
+
+    /**
+     * `attendee` accounts exist only for the Confi-D attendance app. They hold
+     * no permissions -- `user_permissions` refuses nothing by itself, so the
+     * DAL refuses to write any and the session reads none -- and the website
+     * shows them only the page that installs the app.
+     */
+    kind: accountKind("kind").notNull().default("staff"),
 
     /**
      * Set when an account is created or its password is reset. While true, no
@@ -69,6 +78,8 @@ export const users = pgTable(
     // both exist and be mistaken for each other in the audit log.
     uniqueIndex("users_username_lower_idx").on(sql`lower(${t.username})`),
     index("users_status_idx").on(t.status),
+    // The owner is the pharmacy's, and is never an attendee.
+    check("users_owner_is_staff", sql`not ${t.isOwner} or ${t.kind} = 'staff'`),
   ],
 );
 

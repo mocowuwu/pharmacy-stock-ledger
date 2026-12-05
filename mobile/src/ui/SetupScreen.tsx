@@ -88,6 +88,15 @@ export function SetupScreen() {
       <main>
         <p className="lead">{t("setup.intro")}</p>
 
+        {existing ? null : (
+          <button className="choice block" style={{ marginBottom: 16 }} onClick={() => go("/attendance")}>
+            <strong>
+              <Icon name="clock" /> {t("setup.attendance")}
+            </strong>
+            <span>{t("setup.attendanceHelp")}</span>
+          </button>
+        )}
+
         <div className="card">
           <label htmlFor="server">{t("setup.server")}</label>
           <div className="row">

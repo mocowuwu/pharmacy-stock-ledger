@@ -4,6 +4,7 @@ import { getTranslations } from "next-intl/server";
 import { requireSession } from "@/lib/dal/session";
 import { can } from "@/lib/auth/permissions";
 import { APP_VERSION } from "@/lib/app-download";
+import { attendanceInstallLink } from "@/lib/attendance/address";
 import { APP_USER_AGENT_MARK } from "@/lib/offline/contract";
 import { Alert, Card, PageHeader, SectionHeading, buttonPrimaryLarge, buttonSecondary } from "@/components/ui";
 
@@ -25,7 +26,7 @@ async function serverAddress(): Promise<string> {
 }
 
 export default async function AndroidAppPage({ searchParams }: PageProps<"/settings/app">) {
-  const session = await requireSession();
+  const session = await requireSession({ allowAttendee: true });
   const t = await getTranslations("androidApp");
   const query = await searchParams;
   const address = await serverAddress();
@@ -40,6 +41,9 @@ export default async function AndroidAppPage({ searchParams }: PageProps<"/setti
       <PageHeader title={t("title")} subtitle={t("subtitle")} />
 
       <div className="flex flex-col gap-5">
+        {session.user.kind === "attendee" && (
+          <Alert tone="notice">{t("attendee", { link: attendanceInstallLink(await headers()) })}</Alert>
+        )}
         {typeof query.error === "string" && (
           <Alert tone="warning">
             {query.error === "not_published"

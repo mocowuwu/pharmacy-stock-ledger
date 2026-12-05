@@ -46,7 +46,7 @@ export function normaliseServerUrl(input: string): string | null {
   }
 }
 
-async function request<T>(
+export async function request<T>(
   server: string,
   path: string,
   init: {

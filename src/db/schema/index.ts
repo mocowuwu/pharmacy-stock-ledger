@@ -11,3 +11,4 @@ export * from "./audit";
 export * from "./settings";
 export * from "./panel";
 export * from "./dashboard";
+export * from "./attendance";

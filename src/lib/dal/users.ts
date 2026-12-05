@@ -84,6 +84,8 @@ export async function listUsers() {
       )`,
     })
     .from(users)
+    // Attendees are the attendance screens' to manage; they hold no permissions.
+    .where(eq(users.kind, "staff"))
     // The owner first, then everyone else by name: the list reads as the
     // pharmacy is organised rather than by whenever an account was made.
     .orderBy(sql`${users.isOwner} desc`, asc(users.fullName));
@@ -410,6 +412,7 @@ async function requireTarget(id: string) {
       fullName: users.fullName,
       status: users.status,
       isOwner: users.isOwner,
+      kind: users.kind,
     })
     .from(users)
     .where(eq(users.id, id))

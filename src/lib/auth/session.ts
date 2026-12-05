@@ -47,6 +47,8 @@ export type SessionUser = {
   username: string;
   fullName: string;
   isOwner: boolean;
+  /** `attendee` accounts use the Confi-D app only; on the website they see the install page. */
+  kind: "staff" | "attendee";
   isPharmacist: boolean;
   mustChangePassword: boolean;
   locale: "id" | "en";
@@ -101,6 +103,7 @@ export async function resolveSession(token: string): Promise<ActiveSession | nul
       username: users.username,
       fullName: users.fullName,
       isOwner: users.isOwner,
+      kind: users.kind,
       isPharmacist: users.isPharmacist,
       mustChangePassword: users.mustChangePassword,
       locale: users.locale,
@@ -125,10 +128,15 @@ export async function resolveSession(token: string): Promise<ActiveSession | nul
   // backstop: a suspended user must never resolve, whatever the session says.
   if (row.status !== "active") return null;
 
-  const granted = await db
-    .select({ permission: userPermissions.permission })
-    .from(userPermissions)
-    .where(eq(userPermissions.userId, row.userId));
+  // An attendee holds nothing, whatever a row says: the DAL never writes one,
+  // and this is the backstop if one was ever written by hand.
+  const granted =
+    row.kind === "attendee"
+      ? []
+      : await db
+          .select({ permission: userPermissions.permission })
+          .from(userPermissions)
+          .where(eq(userPermissions.userId, row.userId));
 
   if (now.getTime() - row.lastSeenAt.getTime() > TOUCH_INTERVAL_MS) {
     await db
@@ -144,6 +152,7 @@ export async function resolveSession(token: string): Promise<ActiveSession | nul
       username: row.username,
       fullName: row.fullName,
       isOwner: row.isOwner,
+      kind: row.kind,
       isPharmacist: row.isPharmacist,
       mustChangePassword: row.mustChangePassword,
       locale: row.locale,

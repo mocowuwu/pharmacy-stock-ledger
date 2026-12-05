@@ -39,6 +39,9 @@ export const PERMISSION_GROUPS = {
     "sales.import_history",
   ],
   alerts: ["alerts.view", "alerts.manage", "alerts.configure"],
+  // Staff attendance (the Confi-D app). Seeing who is in; setting up clinics,
+  // shifts and attendee accounts; deciding phones, overtime and flags.
+  attendance: ["attendance.view", "attendance.manage", "attendance.approve"],
   administration: [
     "reports.sales",
     "reports.financial",
@@ -89,6 +92,10 @@ export const SENSITIVE_PERMISSIONS: readonly Permission[] = [
   // Whoever sets what counts as urgent decides what everyone else is told to
   // look at; a rule switched off is a warning nobody receives.
   "alerts.configure",
+  // Sets attendee passwords and where their perimeter is drawn.
+  "attendance.manage",
+  // Lets a phone check in for someone, and decides whose overtime is paid.
+  "attendance.approve",
 ];
 
 /**

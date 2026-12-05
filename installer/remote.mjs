@@ -196,16 +196,32 @@ export async function enableRemote(paths, config) {
     ? `https://${tailscale.name}`
     : `http://${tailscale.ip}:${config.appPort}`;
 
+  // Confi-D attendance is the one part published beyond the tailnet. Its
+  // failure is reported, never fatal: the pharmacy itself is up either way.
+  const attendance = https
+    ? await publishAttendance(tailscale, config)
+    : { ok: false, code: "attendance-needs-https", reason: "Attendance needs HTTPS certificates on the tailnet." };
+
   // Loopback only. With Tailscale in front there is no reason for the clinic
   // network to see this at all, and every reason for it not to.
-  const updated = { ...config, remote: true, bind: "127.0.0.1", remoteAddress: address };
+  const updated = {
+    ...config,
+    remote: true,
+    bind: "127.0.0.1",
+    remoteAddress: address,
+    attendanceAddress: attendance.ok ? attendance.address : null,
+  };
   await writeFile(paths.config, JSON.stringify(updated, null, 2), { mode: 0o600 });
-  await updateEnv(join(paths.app, ".env.local"), { COOKIE_SECURE: String(https) });
+  await updateEnv(join(paths.app, ".env.local"), {
+    COOKIE_SECURE: String(https),
+    ATTENDANCE_PUBLIC_URL: attendance.ok ? attendance.address : "",
+  });
 
   return {
     ok: true,
     https,
     address,
+    attendance,
     config: updated,
     note: https
       ? undefined
@@ -216,11 +232,65 @@ export async function enableRemote(paths, config) {
   };
 }
 
+/* ----------------------------------------------------------- attendance */
+
+/** Funnel's ports are 443, 8443 and 10000; 443 is the tailnet-only pharmacy. */
+export const ATTENDANCE_PORT = 8443;
+export const ATTENDANCE_PATH = "/api/attendance";
+
+/**
+ * Publishes Confi-D attendance -- and nothing else -- to the internet with
+ * Tailscale Funnel, so attendees at other clinics need no Tailscale on their
+ * phones. Only the `/api/attendance` path is mounted on the Funnel port: a
+ * request for any other path on it is answered by Tailscale with a 404 and
+ * never reaches the pharmacy. The website, the till API and every other
+ * route stay on 443, tailnet only.
+ *
+ * Funnel needs the `funnel` node attribute in the tailnet's policy. Like
+ * Serve's HTTPS, a tailnet that has not allowed it prints a
+ * login.tailscale.com link and waits; that link travels as the remedy.
+ */
+export async function publishAttendance(tailscale, config) {
+  const target = `http://127.0.0.1:${config.appPort}${ATTENDANCE_PATH}`;
+  try {
+    await run(
+      tailscale.binary,
+      ["funnel", "--bg", `--https=${ATTENDANCE_PORT}`, `--set-path=${ATTENDANCE_PATH}`, target],
+      { timeoutMs: 20_000 },
+    );
+  } catch (error) {
+    const consent = /https:\/\/login\.tailscale\.com\/f\/[^\s"']+/u.exec(error.output ?? "")?.[0];
+    if (consent) {
+      return {
+        ok: false,
+        code: "attendance-funnel-consent",
+        url: consent,
+        reason: "Tailscale needs Funnel enabled for this machine before attendance can be published.",
+        remedy: `Open ${consent}, approve it, and turn remote access on again.`,
+      };
+    }
+    return {
+      ok: false,
+      code: "attendance-funnel-failed",
+      reason: `Tailscale could not publish attendance: ${error.message}`,
+      remedy: "Check `tailscale funnel status` and turn remote access on again.",
+    };
+  }
+  return { ok: true, address: `https://${tailscale.name}:${ATTENDANCE_PORT}` };
+}
+
+async function unpublishAttendance(tailscale) {
+  await run(tailscale.binary, ["funnel", `--https=${ATTENDANCE_PORT}`, `--set-path=${ATTENDANCE_PATH}`, "off"], {
+    timeoutMs: 10_000,
+  }).catch(() => {});
+}
+
 /* ------------------------------------------------------------------ off */
 
 export async function disableRemote(paths, config) {
   const tailscale = await tailscaleState();
   if (tailscale.state === "running") {
+    await unpublishAttendance(tailscale);
     await run(tailscale.binary, ["serve", "--https=443", "off"], { timeoutMs: 10_000 }).catch(
       () => {},
     );
@@ -228,8 +298,9 @@ export async function disableRemote(paths, config) {
 
   const updated = { ...config, remote: false, bind: "0.0.0.0" };
   delete updated.remoteAddress;
+  delete updated.attendanceAddress;
   await writeFile(paths.config, JSON.stringify(updated, null, 2), { mode: 0o600 });
-  await updateEnv(join(paths.app, ".env.local"), { COOKIE_SECURE: "false" });
+  await updateEnv(join(paths.app, ".env.local"), { COOKIE_SECURE: "false", ATTENDANCE_PUBLIC_URL: "" });
 
   return { ok: true, config: updated };
 }

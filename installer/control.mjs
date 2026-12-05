@@ -154,6 +154,14 @@ const commands = {
     ui.blank();
     ui.info(`Open this from the till:  ${result.address}`);
     ui.detail("every till needs Tailscale installed and signed in");
+    ui.blank();
+    if (result.attendance?.ok) {
+      ui.info(`Confi-D attendance (public, attendance only):  ${result.attendance.address}`);
+      ui.detail("attendees install the app from that address; no Tailscale on their phones");
+    } else if (result.attendance) {
+      ui.warn(`Confi-D attendance is not published: ${result.attendance.reason}`);
+      if (result.attendance.remedy) ui.detail(result.attendance.remedy);
+    }
   },
 
   /**

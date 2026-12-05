@@ -106,6 +106,13 @@
       "when": 1794814909999,
       "tag": "0014_alert_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1796463747328,
+      "tag": "0015_attendance",
+      "breakpoints": true
     }
   ]
 }
