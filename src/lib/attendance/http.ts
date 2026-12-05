@@ -17,9 +17,21 @@ import { AttendanceRefusal, deviceForToken, placementOf, type DeviceContext, typ
  * address.
  */
 
+/**
+ * In development only, the app's screens served by `npm run dev` in mobile/
+ * (http://localhost:5173) may call in too, so attendance can be tried in a
+ * desktop browser. A production build never answers that origin.
+ */
+const DEV_APP_ORIGIN = /^http:\/\/localhost:\d+$/u;
+
+function allowedOrigin(origin: string): boolean {
+  if ((APP_ORIGINS as readonly string[]).includes(origin)) return true;
+  return process.env.NODE_ENV === "development" && DEV_APP_ORIGIN.test(origin);
+}
+
 function cors(request: Request): Record<string, string> {
   const origin = request.headers.get("origin");
-  if (!origin || !(APP_ORIGINS as readonly string[]).includes(origin)) return {};
+  if (!origin || !allowedOrigin(origin)) return {};
   return {
     "Access-Control-Allow-Origin": origin,
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
