@@ -48,6 +48,18 @@ clinics need no Tailscale. Everything lives in `src/attendance/` and one file,
 - A check-in or check-out that cannot reach the server is queued in
   `attendance.json` and sent later, dated by `elapsedRealtime` on the same boot.
 
+## Updating the app on a phone
+
+The app updates itself by downloading the APK and handing it to Android's
+installer. Replacing an app stops it, and on many phones the installer's
+"App installed" screen closes along with it -- the update is done, but nothing
+said so. `UpdatedReceiver.java` listens for `MY_PACKAGE_REPLACED` and posts an
+"updated to vX" notification, and the app's first screen after an update says
+it again (`confid:lastVersion` in localStorage). The long "Installing…" wait
+itself is mostly Google Play Protect scanning a sideloaded app before Android
+installs it (Indonesia has Play Protect's stricter real-time scanning); the app
+cannot shorten that.
+
 ## Which phones
 
 Android 7.0 and later. The app runs inside the phone's WebView, which on

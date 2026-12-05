@@ -9,4 +9,8 @@
     <string name="download_started">Mengunduh %1$s…</string>
     <string name="download_failed">Unduhan gagal. Coba lagi.</string>
     <string name="download_no_viewer">Tidak ada aplikasi di HP ini yang bisa membuka file tersebut.</string>
+    <string name="download_started_apk">Mengunduh pembaruan Confi-D. Android akan meminta izin memasang setelah selesai.</string>
+    <string name="install_starting">Memasang… Layar ini bisa tertutup sendiri saat aplikasi diganti; itu tanda pemasangan selesai. Buka lagi Confi-D dari layar utama.</string>
+    <string name="update_installed_title">Confi-D diperbarui</string>
+    <string name="update_installed_text">Versi %1$s sudah terpasang. Ketuk untuk membuka.</string>
 </resources>

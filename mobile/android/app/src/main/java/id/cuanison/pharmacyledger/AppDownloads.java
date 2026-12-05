@@ -73,7 +73,12 @@ final class AppDownloads implements DownloadListener {
         request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
         request.setDestinationInExternalFilesDir(activity, Environment.DIRECTORY_DOWNLOADS, name);
         pending.add(manager.enqueue(request));
-        Toast.makeText(activity, activity.getString(R.string.download_started, name), Toast.LENGTH_SHORT).show();
+        boolean apk = APK.equals(mimeType) || name.endsWith(".apk");
+        Toast.makeText(
+            activity,
+            apk ? activity.getString(R.string.download_started_apk) : activity.getString(R.string.download_started, name),
+            apk ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT
+        ).show();
     }
 
     private void open(long id) {
@@ -91,6 +96,10 @@ final class AppDownloads implements DownloadListener {
         Intent view = new Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, type != null ? type : APK)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+        // Installing replaces this app, which stops it; on many phones the
+        // installer's "installed" screen closes with it. Say so up front, and
+        // UpdatedReceiver confirms once the new version is in.
+        if (APK.equals(view.getType())) Toast.makeText(activity, R.string.install_starting, Toast.LENGTH_LONG).show();
         try {
             activity.startActivity(view);
         } catch (ActivityNotFoundException e) {
