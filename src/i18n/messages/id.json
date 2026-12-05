@@ -3408,6 +3408,7 @@
         "4": "Masuk dengan nama pengguna dan kata sandi yang diberikan kepada Anda.",
         "5": "Tunggu persetujuan: ponsel Anda menunjukkan sebuah kode. Pemilik menyetujuinya sekali, lalu Anda bisa absen."
       },
+      "stuck": "Tertahan di \"Menginstal…\" lebih dari satu menit? Tutup layar itu dan cari Confi-D di daftar aplikasi. Jika belum ada, minta pemilik mengizinkan ponsel Anda untuk Confi-D, lalu coba lagi.",
       "privacy": "Selama Anda bertugas, aplikasi melaporkan lokasi ponsel setiap beberapa menit dan menampilkan notifikasi selama itu. Berhenti saat Anda absen pulang."
     },
     "errors": {

@@ -58,6 +58,13 @@
             android:exported="false" />
     </application>
 
+    <!-- The app as it was before it was registered with Google, under its old
+         package name: the setup screen looks for it, so the person can send
+         what it holds and then remove it (NativeBridge.legacyAppInstalled). -->
+    <queries>
+        <package android:name="id.cuanison.pharmacyledger" />
+    </queries>
+
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />

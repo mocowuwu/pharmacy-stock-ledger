@@ -18,7 +18,18 @@ android {
     }
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "id.cuanison.pharmacyledger"
+        // The package name Android and Google know the app by -- not the Java
+        // namespace above, which stays as it was. It is registered with
+        // Google's Android developer verification (a limited distribution
+        // account: only devices the owner authorised can install or update),
+        // and Google's check now runs on phones in Indonesia: on a Galaxy
+        // Note10 every install of the unregistered app opened from the
+        // browser hung on "Installing..." for good. The first package,
+        // id.cuanison.pharmacyledger, had been on phones before registration
+        // and a limited account takes only names never seen on Android.
+        // Changing this, or the signing key, means registering again and
+        // every phone installing a new app.
+        applicationId "id.cuanison.confid"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode releaseCode

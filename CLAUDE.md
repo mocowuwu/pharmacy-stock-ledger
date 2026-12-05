@@ -265,6 +265,21 @@ relax one without saying so explicitly.
   release workflow as secrets; without them the workflow skips the APK rather
   than signing it with a throwaway key. The app's version code is derived
   from the release version, so each release installs as an update.
+- **The app's package name is registered with Google, and only authorised
+  phones may install it.** Google's Android developer verification checks
+  sideloaded installs on phones in Indonesia, and on a Galaxy Note10 every
+  install of the unregistered app opened from the browser hung on
+  "Installing…" for good, while `adb install` went through. The app is
+  `id.cuanison.confid` (`applicationId` in `mobile/android/app/build.gradle`;
+  the Java namespace stays `id.cuanison.pharmacyledger`), registered with the
+  key's SHA-256 under the owner's free limited distribution account: at most
+  50 phones at a time, each authorised in the Android Developer Console with a
+  QR code or link before it can install or update. That account takes only
+  names Android has never seen, which is why the first package was left
+  behind. Android treats the two as different apps: the setup screen finds the
+  old one (`legacyAppInstalled`) and asks for it to be opened once online,
+  then removed. Changing the package name or the key means registering again
+  and every phone installing a new app.
 - **Anyone signed in may download the app** (`/settings/app`). It grants
   nothing their account does not already have; `/settings` itself stays
   `settings.manage`. The server fetches the APK of its own version from the

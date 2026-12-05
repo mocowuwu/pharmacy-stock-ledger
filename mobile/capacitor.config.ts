@@ -16,7 +16,8 @@ import pkg from "../package.json";
  * Serve answers 502 when the pharmacy server is stopped) to the offline screen.
  */
 const config: CapacitorConfig = {
-  appId: "id.cuanison.pharmacyledger",
+  // Registered with Google; see applicationId in android/app/build.gradle.
+  appId: "id.cuanison.confid",
   appName: "Confi-D",
   webDir: "dist",
   server: {

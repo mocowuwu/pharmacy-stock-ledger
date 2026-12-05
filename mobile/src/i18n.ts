@@ -385,6 +385,10 @@ export const id = {
   "att.error.already_requested": "Lembur ini sudah diajukan.",
   "setup.attendance": "Saya karyawan: absensi (Confi-D)",
   "setup.attendanceHelp": "Untuk absen masuk dan pulang. Tidak memakai Tailscale dan tidak membuka data apotek.",
+  "setup.legacyTitle": "Confi-D versi lama masih ada di ponsel ini",
+  "setup.legacyBody": "Buka sekali saat online supaya semua yang belum terkirim (penjualan offline, absensi) terkirim, lalu hapus. Aplikasi ini menggantikannya.",
+  "setup.legacyOpen": "Buka yang lama",
+  "setup.legacyRemove": "Hapus yang lama",
 } as const;
 
 export type MessageKey = keyof typeof id;
@@ -764,6 +768,10 @@ export const en: Record<MessageKey, string> = {
   "att.error.already_requested": "This overtime has already been requested.",
   "setup.attendance": "I'm staff: attendance (Confi-D)",
   "setup.attendanceHelp": "For checking in and out. Needs no Tailscale and opens no pharmacy data.",
+  "setup.legacyTitle": "The old Confi-D is still on this phone",
+  "setup.legacyBody": "Open it once while online so anything it hasn't sent (offline sales, attendance) goes through, then remove it. This app replaces it.",
+  "setup.legacyOpen": "Open the old one",
+  "setup.legacyRemove": "Remove the old one",
 };
 
 export const messages: Record<Locale, Record<MessageKey, string>> = { id, en };
