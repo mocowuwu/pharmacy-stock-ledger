@@ -3408,6 +3408,7 @@
         "4": "Masuk dengan nama pengguna dan kata sandi yang diberikan kepada Anda.",
         "5": "Tunggu persetujuan: ponsel Anda menunjukkan sebuah kode. Pemilik menyetujuinya sekali, lalu Anda bisa absen."
       },
+      "stuck": "Tertahan di \"Menginstal…\" setelah pemindaian Play Protect? Tutup layar itu dan buka lagi file yang sudah diunduh: percobaan kedua biasanya terpasang dalam beberapa detik.",
       "privacy": "Selama Anda bertugas, aplikasi melaporkan lokasi ponsel setiap beberapa menit dan menampilkan notifikasi selama itu. Berhenti saat Anda absen pulang."
     },
     "errors": {
