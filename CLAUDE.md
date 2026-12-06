@@ -258,6 +258,16 @@ relax one without saying so explicitly.
   `src/lib/stock/totals.ts` is what `commitSale` charges and what the app
   bundles; `src/lib/offline/contract.ts` is the API both compile against.
   Neither may grow a second copy.
+- **The release APK is shrunk, and stays shrunk.** Before Android installs a
+  sideloaded app it waits 17 s for Play Protect, whose check on the phone
+  scales with the code: the unshrunk 3.3 MB build never answered in time on
+  a Galaxy Note10, and an install started from the browser then sat on
+  "Installing..." for good. Shrunk (about 1.1 MB) it answers in 1-3 s.
+  `minifyEnabled` and `proguard-rules.pro` keep what is reached by name -- the
+  JavaScript interface, the Capacitor plugin, the manifest's components. The
+  first install of a new release can still stick while Google scans it on its
+  side; the same file passes on a second try, which is why `ApkInstaller`
+  offers a retry and the install page says so (`mobile/README.md`).
 - **Every release of the app is signed with the same key, or not published.**
   Android installs an update only over an app signed by the one before, and
   uninstalling to get round it deletes unsent offline sales. The key lives

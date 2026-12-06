@@ -48,8 +48,19 @@ android {
     }
     buildTypes {
         release {
-            minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            // Shrunk, and it must stay shrunk. Before Android lets an app
+            // install, Play Protect checks the APK on the phone, and that check
+            // takes longer the bigger the code is. Android waits 17 s for its
+            // answer. The unshrunk 3.3 MB build (7 MB of code) never answered
+            // in time on a Galaxy Note10 (Android 12), and an install opened
+            // from the browser or a file manager then never finished: it sat on
+            // "Installing..." for good. Shrunk to about 1.1 MB, the check
+            // answers in 1-3 s. proguard-rules.pro keeps what is reached by
+            // name -- the JavaScript interface, the Capacitor plugin, the
+            // manifest's components.
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             if (System.getenv("APOTEK_KEYSTORE")) signingConfig signingConfigs.release
         }
     }
