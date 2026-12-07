@@ -15,7 +15,7 @@ export async function AttendanceNav({
   waiting,
 }: {
   grant: Grant;
-  current: "board" | "review" | "report" | "clinics" | "people";
+  current: "board" | "review" | "report" | "clinics";
   waiting?: number;
 }) {
   const t = await getTranslations("attendance.nav");
@@ -23,7 +23,6 @@ export async function AttendanceNav({
     { key: "board", href: "/attendance", show: true },
     { key: "review", href: "/attendance/review", show: can(grant, "attendance.approve") },
     { key: "report", href: "/attendance/report", show: true },
-    { key: "people", href: "/attendance/people", show: true },
     { key: "clinics", href: "/attendance/clinics", show: true },
   ] as const;
   return (
@@ -72,5 +71,62 @@ export async function Hours({ minutes }: { minutes: number }) {
     <span className="tabular" title={t("hoursTitle", { hours: Math.floor(minutes / 60), minutes: minutes % 60 })}>
       {formatMinutes(minutes)}
     </span>
+  );
+}
+
+/**
+ * The four things between nothing and a working attendance system, in order,
+ * each ticked off as it happens. Shown until a phone is approved: a screen
+ * that opens on emptiness teaches nobody what to do next.
+ */
+export async function SetupGuide({
+  done,
+}: {
+  done: { clinic: boolean; people: boolean; invited: boolean; approved: boolean };
+}) {
+  const t = await getTranslations("attendance.setup");
+  const steps = [
+    { key: "clinic", href: "/attendance/clinics/new", done: done.clinic },
+    { key: "people", href: "/attendance/people/new", done: done.people },
+    { key: "invite", href: "/attendance/clinics#invite", done: done.invited },
+    { key: "approve", href: "/attendance/review", done: done.approved },
+  ] as const;
+  const next = steps.find((s) => !s.done)?.key;
+  return (
+    <section aria-labelledby="setup" className="mb-6 rounded-2xl border border-accent/30 bg-accent-soft/50 p-5 sm:p-6">
+      <h2 id="setup" className="text-base font-semibold">
+        {t("title")}
+      </h2>
+      <p className="mt-1 text-sm text-muted">{t("body")}</p>
+      <ol className="mt-4 grid gap-2 sm:grid-cols-2">
+        {steps.map((step, i) => (
+          <li key={step.key}>
+            <Link
+              href={step.href}
+              className={`flex h-full min-h-14 items-start gap-3 rounded-xl border p-3.5 transition-colors ${
+                step.key === next
+                  ? "border-accent bg-surface shadow-[var(--shadow-card)]"
+                  : "border-transparent bg-surface/60 hover:border-rule"
+              }`}
+            >
+              <span
+                aria-hidden
+                className={`mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                  step.done ? "bg-accent text-accent-contrast" : step.key === next ? "border-2 border-accent text-accent" : "border border-rule text-faint"
+                }`}
+              >
+                {step.done ? "✓" : i + 1}
+              </span>
+              <span className="min-w-0">
+                <span className={`block text-sm font-medium ${step.done ? "text-muted line-through decoration-faint" : ""}`}>
+                  {t(`${step.key}.title`)}
+                </span>
+                {!step.done && <span className="mt-0.5 block text-xs text-muted">{t(`${step.key}.body`)}</span>}
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ol>
+    </section>
   );
 }

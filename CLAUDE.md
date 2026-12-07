@@ -302,7 +302,7 @@ relax one without saying so explicitly.
   inside the clinic's circle *and* the person's confirmation on screen;
   checking out anywhere is allowed and flagged. Overtime counts only once
   approved, nobody decides their own, and a decision is final. Flags are
-  reviewed with a note, never deleted. The server dates every event on its own
+  reviewed (a note is optional, on refusals too), never deleted. The server dates every event on its own
   clock from the phone's monotonic one (`dateMoment` in
   `src/lib/attendance/service.ts`); the phone's wall clock is a fallback that
   gets the event flagged. Location is recorded only while a stretch is open,
@@ -446,6 +446,17 @@ yesterday" compares the till by the same time of day (`tillTakingsOn` with
 `until`) -- against a whole day, every morning looks like a collapse. The
 expiry calendar's bands are the alert rules' own windows and colours, and its
 neutral band is `--mark-quiet`, validated against the notice blue in both themes.
+
+**Attendance is organised by clinic.** People are listed and added under
+their clinic (`/attendance/clinics`; "add a person" carries `?clinic=`), and
+`/attendance/people` only redirects there. A person still belongs to one
+clinic and can be moved, or given their own week, on
+`/attendance/people/[id]/settings`; their main page is a record (the last two
+weeks, the month, a day in detail), never a form. Day bars are
+`_ui/ShiftTimeline`, and rows on one list share one `sharedRange` so they line
+up. In a drizzle `sql` subquery over a single-table select, write the outer
+table's columns out by hand (`users.id`): interpolated columns lose their table
+name there, and the subquery silently compares a column with itself.
 
 ## Visual language
 

@@ -1,21 +1,45 @@
 import Link from "next/link";
+import { headers } from "next/headers";
 import { getTranslations } from "next-intl/server";
 import { can } from "@/lib/auth/permissions";
-import { listClinics, reviewCount } from "@/lib/dal/attendance";
+import { listAttendees, listClinics, reviewCount } from "@/lib/dal/attendance";
 import { requirePermission } from "@/lib/dal/session";
-import { Card, Chip, EmptyState, PageHeader, buttonPrimary } from "@/components/ui";
+import { attendanceInstallLink } from "@/lib/attendance/address";
+import { Card, Chip, EmptyState, PageHeader, buttonSecondary, inputClass } from "@/components/ui";
 import { AttendanceNav } from "../parts";
+import { Avatar, CopyField } from "../_ui/bits";
+import { weekSummary } from "../_ui/week-summary";
 
+type Person = Awaited<ReturnType<typeof listAttendees>>[number];
+
+/**
+ * The team, the way the pharmacy thinks of it: clinic by clinic, each with
+ * its hours and the people who work there, and a button that adds someone
+ * straight to that clinic. A person still belongs to exactly one clinic and
+ * can be moved, or given their own week, from their settings.
+ */
 export default async function ClinicsPage({ searchParams }: PageProps<"/attendance/clinics">) {
   const session = await requirePermission("attendance.view");
   const t = await getTranslations("attendance");
   const query = await searchParams;
   const showArchived = query.archived === "1";
   const canManage = can(session.grant, "attendance.manage");
-  const [clinics, waiting] = await Promise.all([
+  const [clinics, people, waiting] = await Promise.all([
     listClinics({ includeArchived: showArchived }),
+    listAttendees(),
     can(session.grant, "attendance.approve") ? reviewCount() : Promise.resolve(0),
   ]);
+  const installLink = attendanceInstallLink(await headers());
+
+  const q = typeof query.q === "string" ? query.q.trim() : "";
+  const needle = q.toLocaleLowerCase();
+  const matches = (p: Person) =>
+    !needle || p.fullName.toLocaleLowerCase().includes(needle) || p.username.toLocaleLowerCase().includes(needle);
+  const shown = people.filter(matches);
+  const inClinic = (id: string | null) => shown.filter((p) => p.clinicId === id);
+  const known = new Set(clinics.map((c) => c.id));
+  const unassigned = shown.filter((p) => !p.clinicId || !known.has(p.clinicId));
+  const dayName = (d: number) => t(`week.short${d}` as "week.short1");
 
   return (
     <>
@@ -24,42 +48,142 @@ export default async function ClinicsPage({ searchParams }: PageProps<"/attendan
         subtitle={t("clinics.subtitle")}
         actions={
           canManage && (
-            <Link href="/attendance/clinics/new" className={buttonPrimary}>
-              {t("clinics.add")}
+            <Link href="/attendance/clinics/new" className={`${buttonSecondary} min-h-11`}>
+              + {t("clinics.add")}
             </Link>
           )
         }
       />
       <AttendanceNav grant={session.grant} current="clinics" waiting={waiting} />
+
       {clinics.length === 0 ? (
         <EmptyState title={t("noClinics")} body={t("noClinicsBody")} />
       ) : (
-        <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {clinics.map((clinic) => (
-            <li key={clinic.id}>
-              <Link href={`/attendance/clinics/${clinic.id}`} className="block h-full">
-                <Card className="h-full p-5 transition-colors hover:border-accent/50">
-                  <div className="flex items-start justify-between gap-2">
-                    <p className="font-medium">{clinic.name}</p>
-                    {clinic.archivedAt && <Chip>{t("clinics.archived")}</Chip>}
+        <>
+          {people.length > 6 && (
+            <form action="/attendance/clinics" className="mb-5" role="search">
+              {showArchived && <input type="hidden" name="archived" value="1" />}
+              <input type="search" name="q" defaultValue={q} placeholder={t("people.search")} aria-label={t("people.search")} className={inputClass} />
+            </form>
+          )}
+
+          <div className="flex flex-col gap-5">
+            {clinics.map((clinic) => {
+              const staff = inClinic(clinic.id);
+              if (needle && staff.length === 0) return null;
+              const hours = weekSummary(clinic.week, dayName);
+              return (
+                <div key={clinic.id} id={`clinic-${clinic.id}`} className="scroll-mt-6">
+                <Card className="overflow-hidden">
+                  <div className="flex flex-wrap items-start gap-3 border-b border-rule px-5 py-4">
+                    <div className="min-w-0 flex-1">
+                      <h2 className="flex flex-wrap items-center gap-2 text-lg font-semibold">
+                        <Link href={`/attendance/clinics/${clinic.id}`} className="hover:text-accent">
+                          {clinic.name}
+                        </Link>
+                        {clinic.archivedAt && <Chip>{t("clinics.archived")}</Chip>}
+                      </h2>
+                      <p className="mt-0.5 text-sm text-muted">
+                        {hours.length > 0 ? hours.join(" · ") : t("clinics.noHours")}
+                      </p>
+                      <p className="mt-0.5 text-xs text-faint">
+                        {t("clinics.people", { count: clinic.people })} · {t("clinics.radiusShort", { m: clinic.radiusM })}
+                      </p>
+                    </div>
+                    <Link
+                      href={`/attendance/clinics/${clinic.id}`}
+                      className="inline-flex min-h-11 items-center rounded-full px-3 text-sm text-muted hover:text-accent"
+                    >
+                      {canManage ? t("clinics.settings") : t("clinics.details")} ›
+                    </Link>
                   </div>
-                  {clinic.address && <p className="mt-1 text-sm text-muted">{clinic.address}</p>}
-                  <div className="mt-3 flex flex-wrap gap-1.5">
-                    <Chip tone="accent">{t("clinics.people", { count: clinic.people })}</Chip>
-                    <Chip>{t("metres", { m: clinic.radiusM })}</Chip>
-                    <Chip>{t("clinics.graceShort", { minutes: clinic.graceMinutes })}</Chip>
-                  </div>
+                  {staff.length > 0 && (
+                    <ul className="divide-y divide-rule">
+                      {staff.map((person) => (
+                        <PersonRow key={person.id} person={person} t={t} />
+                      ))}
+                    </ul>
+                  )}
+                  {staff.length === 0 && !needle && (
+                    <p className="px-5 py-4 text-sm text-muted">{t("clinics.nobodyYet")}</p>
+                  )}
+                  {canManage && !clinic.archivedAt && (
+                    <div className="border-t border-rule px-5 py-3">
+                      <Link
+                        href={`/attendance/people/new?clinic=${clinic.id}`}
+                        className="inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-accent"
+                      >
+                        + {t("clinics.addPerson", { clinic: clinic.name })}
+                      </Link>
+                    </div>
+                  )}
                 </Card>
-              </Link>
-            </li>
-          ))}
-        </ul>
+                </div>
+              );
+            })}
+
+            {unassigned.length > 0 && (
+              <Card className="overflow-hidden border-dashed">
+                <div className="border-b border-rule px-5 py-4">
+                  <h2 className="text-lg font-semibold">{t("people.noClinic")}</h2>
+                  <p className="mt-0.5 text-sm text-muted">{t("clinics.unassignedHelp")}</p>
+                </div>
+                <ul className="divide-y divide-rule">
+                  {unassigned.map((person) => (
+                    <PersonRow key={person.id} person={person} t={t} />
+                  ))}
+                </ul>
+              </Card>
+            )}
+
+            {needle && shown.length === 0 && (
+              <p className="rounded-2xl border border-dashed border-rule px-5 py-8 text-center text-sm text-muted">{t("people.noMatch")}</p>
+            )}
+          </div>
+        </>
       )}
+
+      <section id="invite" className="mt-8 scroll-mt-6 rounded-2xl border border-accent/30 bg-accent-soft/50 p-5">
+        <h2 className="font-semibold">{t("people.installTitle")}</h2>
+        <p className="mt-1 mb-3 text-sm text-muted">{t("people.installHelp")}</p>
+        <CopyField value={installLink} copyLabel={t("people.copy")} copiedLabel={t("people.copied")} />
+      </section>
+
       <p className="mt-6 text-sm">
         <Link href={showArchived ? "/attendance/clinics" : "/attendance/clinics?archived=1"} className="text-accent underline underline-offset-2">
           {showArchived ? t("clinics.hideArchived") : t("clinics.showArchived")}
         </Link>
       </p>
     </>
+  );
+}
+
+function PersonRow({ person, t }: { person: Person; t: Awaited<ReturnType<typeof getTranslations<"attendance">>> }) {
+  return (
+    <li>
+      <Link href={`/attendance/people/${person.id}`} className="flex min-h-16 items-center gap-3 px-5 py-3 hover:bg-surface-2/60">
+        <Avatar name={person.fullName} muted={person.status === "suspended"} />
+        <div className="min-w-0 flex-1">
+          <p className={`truncate font-medium ${person.status === "suspended" ? "text-muted" : ""}`}>{person.fullName}</p>
+          <p className="truncate text-xs text-faint">
+            @{person.username}
+            {person.phone && ` · ${person.phone}`}
+          </p>
+        </div>
+        <div className="flex flex-wrap justify-end gap-1.5">
+          {person.status === "suspended" ? (
+            <Chip>{t("suspended")}</Chip>
+          ) : person.waiting > 0 ? (
+            <Chip tone="warning">{t("phoneWaiting")}</Chip>
+          ) : !person.phone ? (
+            <Chip>{t("noPhone")}</Chip>
+          ) : null}
+          {person.mustChangePassword && <Chip>{t("people.mustChangeChip")}</Chip>}
+        </div>
+        <span aria-hidden className="text-faint">
+          ›
+        </span>
+      </Link>
+    </li>
   );
 }

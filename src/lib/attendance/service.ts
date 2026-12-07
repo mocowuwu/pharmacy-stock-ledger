@@ -48,7 +48,6 @@ export type AttendanceAdminCode =
   | "not_found"
   | "not_pending"
   | "phone_taken"
-  | "note_required"
   | "already_reviewed";
 
 export type ClinicRow = typeof attendanceClinics.$inferSelect;
@@ -249,8 +248,6 @@ export async function decideDevice(
           and(eq(attendanceDevices.userId, device.userId), eq(attendanceDevices.status, "approved")),
         )
         .returning();
-    } else if (!note.trim()) {
-      throw new AttendanceRefusal("note_required");
     }
 
     const [decided] = await tx
@@ -960,7 +957,6 @@ export async function decideOvertime(
   decision: "approve" | "reject",
   note: string,
 ) {
-  if (decision === "reject" && !note.trim()) throw new AttendanceRefusal("note_required");
   const [decided] = await db
     .update(attendanceOvertime)
     .set({
@@ -981,12 +977,11 @@ export async function decideOvertime(
   return decided;
 }
 
-/** Marks a flag as looked at, with what was found. */
+/** Marks a flag as looked at, with what was found if there is anything to say. */
 export async function reviewFlag(db: Database, actorId: string, flagId: string, note: string) {
-  if (!note.trim()) throw new AttendanceRefusal("note_required");
   const [reviewed] = await db
     .update(attendanceFlags)
-    .set({ reviewedAt: new Date(), reviewedBy: actorId, reviewNote: note.trim().slice(0, 500) })
+    .set({ reviewedAt: new Date(), reviewedBy: actorId, reviewNote: note.trim().slice(0, 500) || null })
     .where(and(eq(attendanceFlags.id, flagId), isNull(attendanceFlags.reviewedAt)))
     .returning();
   if (!reviewed) throw new AttendanceRefusal("already_reviewed");

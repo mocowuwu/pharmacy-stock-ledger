@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray, isNull, lte } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import {
   attendanceClinics,
@@ -40,9 +40,13 @@ export type BoardPerson = {
   suspended: boolean;
   device: { status: string; code: string; name: string } | null;
   shift: Shift | null;
+  /** Minutes after the shift's start that still count as on time: theirs, or the clinic's. */
+  graceMinutes: number;
   status: PersonStatus;
   firstIn: Date | null;
   lastOut: Date | null;
+  /** Each stretch between a check-in and its check-out (null while still in), oldest first. */
+  spans: Array<{ start: Date; end: Date | null }>;
   /** Live: where the newest report placed them. Null when not on shift. */
   insideNow: boolean | null;
   lastContactAt: Date | null;
@@ -153,6 +157,36 @@ function statusFor(
 }
 
 /** Every clinic, and everyone at it, on one day. */
+/**
+ * The clinics, each with how many active attendees work there and its own
+ * week (the clinic's schedule rows, not anyone's own days).
+ *
+ * The count is a correlated subquery written out with aliases. On a select
+ * from one table drizzle drops the table name from an interpolated column,
+ * so `${attendanceClinics.id}` inside the subquery rendered as a bare "id"
+ * -- which Postgres read as users.id, and every clinic counted nobody.
+ */
+export async function clinicsWithHeadcount(db: Database, options: { includeArchived?: boolean } = {}) {
+  const rows = await db
+    .select({
+      clinic: attendanceClinics,
+      people: sql<number>`(
+        select count(*)::int from attendance_profiles p
+        inner join users u on u.id = p.user_id
+        where p.clinic_id = attendance_clinics.id and u.status = 'active' and u.kind = 'attendee'
+      )`,
+    })
+    .from(attendanceClinics)
+    .where(options.includeArchived ? undefined : isNull(attendanceClinics.archivedAt))
+    .orderBy(asc(attendanceClinics.name));
+  const schedules = await db.select().from(attendanceSchedules).where(isNull(attendanceSchedules.userId));
+  return rows.map((row) => ({
+    ...row.clinic,
+    people: row.people,
+    week: schedules.filter((s) => s.clinicId === row.clinic.id),
+  }));
+}
+
 export async function dayBoard(db: Database, day: string, now: Date = new Date()): Promise<BoardClinic[]> {
   const clinics = await db
     .select()
@@ -199,9 +233,11 @@ export async function dayBoard(db: Database, day: string, now: Date = new Date()
           suspended: person.status !== "active",
           device: device ? { status: device.status, code: device.code, name: device.name } : null,
           shift,
+          graceMinutes: grace,
           status: statusFor(shift, grace, mine, now),
           firstIn: mine[0]?.checkInAt ?? null,
           lastOut: open ? null : (closed[closed.length - 1]?.checkOutAt ?? null),
+          spans: mine.map((s) => ({ start: s.checkInAt, end: s.checkOutAt })),
           insideNow: open ? open.lastInsideAt.getTime() >= open.lastContactAt.getTime() : null,
           lastContactAt: open?.lastContactAt ?? null,
           summary: addSummaries(parts),
@@ -252,6 +288,8 @@ export type PeriodRow = {
   daysWorked: number;
   daysScheduled: number;
   daysAbsent: number;
+  /** Every day in the period that had a shift, worked or not. */
+  scheduledDays: string[];
   totals: ReturnType<typeof addSummaries>;
   days: Array<{
     workDate: string;
@@ -290,6 +328,7 @@ export async function periodReport(
     const mine = sessions.filter((s) => s.userId === person.userId);
     const week = roster.weeks.get(person.userId) ?? {};
     const days: PeriodRow["days"] = [];
+    const scheduledDays: string[] = [];
     let scheduled = 0;
     let absent = 0;
     for (let day = from; day <= to; day = addDay(day, 1)) {
@@ -297,6 +336,7 @@ export async function periodReport(
       const onDay = mine.filter((s) => s.workDate === day);
       if (shift) {
         scheduled += 1;
+        scheduledDays.push(day);
         if (onDay.length === 0 && day < today) absent += 1;
       }
       if (onDay.length === 0) continue;
@@ -337,6 +377,7 @@ export async function periodReport(
       daysWorked: days.length,
       daysScheduled: scheduled,
       daysAbsent: absent,
+      scheduledDays,
       totals,
       days,
     });

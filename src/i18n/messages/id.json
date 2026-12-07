@@ -3166,8 +3166,7 @@
       "board": "Hari ini",
       "review": "Perlu ditinjau",
       "report": "Laporan",
-      "people": "Orang",
-      "clinics": "Klinik"
+      "clinics": "Klinik & orang"
     },
     "overtimeKind": {
       "early": "Datang lebih awal",
@@ -3221,7 +3220,23 @@
       "start": "Mulai",
       "end": "Selesai",
       "overnight": "selesai keesokan hari",
-      "offHint": "Tidak ada shift"
+      "offHint": "Tidak ada shift",
+      "short1": "Sen",
+      "short2": "Sel",
+      "short3": "Rab",
+      "short4": "Kam",
+      "short5": "Jum",
+      "short6": "Sab",
+      "short7": "Min",
+      "workingDays": "Buka pada",
+      "hours": "Jam buka",
+      "perDay": "Jam berbeda di beberapa hari",
+      "sameHours": "Pakai jam yang sama setiap hari",
+      "follow": "Ikut jadwal klinik",
+      "followHelp": "Bekerja setiap klinik buka, pada jam klinik.",
+      "own": "Jadwal sendiri",
+      "ownHelp": "Ada hari yang berbeda: jam lain, atau libur saat klinik buka.",
+      "noWorkDays": "Belum ada hari yang dipilih: tidak ada yang diharapkan hadir di sini."
     },
     "review": {
       "title": "Perlu ditinjau",
@@ -3232,7 +3247,7 @@
       "noClinic": "Tanpa klinik",
       "phoneCheck": "Setujui hanya jika orangnya memegang ponsel ini dan layarnya menunjukkan kode yang sama. Menyetujui ini mencabut ponsel lain miliknya.",
       "phoneTaken": "Ponsel ini sudah disetujui untuk {name}. Satu ponsel untuk satu orang: cabut dulu di sana jika memang sudah berpindah tangan.",
-      "notePlaceholder": "Catatan (wajib untuk menolak)",
+      "notePlaceholder": "Catatan (opsional)",
       "approve": "Setujui",
       "reject": "Tolak",
       "overtime": "Permintaan lembur ({count})",
@@ -3244,7 +3259,7 @@
       "ongoing": "masih berlangsung",
       "duration": "Lamanya",
       "distance": "Jarak dari klinik",
-      "flagNotePlaceholder": "Apa yang Anda temukan (wajib)",
+      "flagNotePlaceholder": "Apa yang Anda temukan (opsional)",
       "markReviewed": "Tandai sudah ditinjau",
       "done": {
         "device_approved": "Ponsel disetujui. Sekarang bisa absen.",
@@ -3253,11 +3268,33 @@
         "overtime_approved": "Lembur disetujui dan sekarang dihitung.",
         "overtime_rejected": "Lembur ditolak.",
         "flag_reviewed": "Tanda sudah ditinjau."
+      },
+      "tabs": {
+        "phones": "Ponsel",
+        "overtime": "Lembur",
+        "flags": "Tanda"
+      },
+      "phonesTitle": "Ponsel baru",
+      "overtimeTitle": "Pengajuan lembur",
+      "flagsTitle": "Tanda",
+      "flagsHelp": "Hal yang dicatat aplikasi dan perlu dilihat seseorang. Tandai sudah ditinjau, dengan catatan bila perlu; catatannya sendiri tetap seperti adanya.",
+      "requested": "Diajukan {when}",
+      "overtimeWindow": "Lembur {from}–{to}",
+      "whatIsThis": "Apa ini?",
+      "presets": {
+        "notTheirs": "Bukan ponselnya",
+        "codeMismatch": "Kode tidak cocok",
+        "noPatients": "Tidak ada pasien yang membutuhkan",
+        "notAgreed": "Tidak disepakati sebelumnya",
+        "confirmed": "Sudah dikonfirmasi dengannya",
+        "gps": "GPS mati",
+        "errand": "Sedang tugas luar klinik",
+        "battery": "Baterai ponsel habis"
       }
     },
     "clinics": {
-      "title": "Klinik",
-      "subtitle": "Tempat orang absen, seberapa besar areanya, dan jadwal mingguan tiap klinik.",
+      "title": "Klinik & orang",
+      "subtitle": "Setiap klinik dengan jam bukanya dan orang yang bekerja di sana.",
       "add": "Tambah klinik",
       "archived": "Diarsipkan",
       "people": "{count, plural, other {# orang}}",
@@ -3300,7 +3337,16 @@
       "archive": "Arsipkan klinik",
       "archiveHelp": "Klinik yang diarsipkan tidak menerima absen. Pindahkan atau nonaktifkan orangnya dulu. Catatannya tetap disimpan.",
       "restore": "Pulihkan klinik",
-      "restoreHelp": "Memulihkan membuat orang bisa absen di sini lagi."
+      "restoreHelp": "Memulihkan membuat orang bisa absen di sini lagi.",
+      "addPerson": "Tambah orang ke {clinic}",
+      "addPersonShort": "Tambah orang",
+      "details": "Rincian",
+      "noHours": "Jam buka belum diatur",
+      "nobodyYet": "Belum ada yang bekerja di sini.",
+      "radiusShort": "Lingkaran {m} m",
+      "settings": "Pengaturan klinik",
+      "team": "Orang",
+      "unassignedHelp": "Orang-orang ini belum punya klinik, jadi tidak bisa absen masuk. Buka salah satunya untuk memilih kliniknya."
     },
     "people": {
       "title": "Orang",
@@ -3330,7 +3376,7 @@
       "generatedPasswordHelp": "Berikan langsung kepada orangnya. Mereka memilih yang baru saat pertama masuk.",
       "created": "Akun dibuat.",
       "createdOwnPassword": "Mereka masuk dengan kata sandi yang Anda ketik.",
-      "nextSteps": "Berikutnya: kirim tautan pemasangan dari halaman Orang. Saat mereka masuk, ponselnya muncul di Perlu ditinjau untuk Anda setujui.",
+      "nextSteps": "Berikutnya: kirim tautan pemasangan dari halaman Klinik & orang. Saat mereka masuk, ponselnya muncul di Perlu ditinjau untuk Anda setujui.",
       "open": "Buka halamannya",
       "create": "Buat akun",
       "save": "Simpan",
@@ -3360,7 +3406,31 @@
       "suspend": "Nonaktifkan",
       "suspendHelp": "Akun yang dinonaktifkan tidak bisa absen. Catatannya tetap disimpan.",
       "reactivate": "Aktifkan lagi",
-      "reactivateHelp": "Mengaktifkan lagi membuat mereka bisa absen dari ponsel yang disetujui."
+      "reactivateHelp": "Mengaktifkan lagi membuat mereka bisa absen dari ponsel yang disetujui.",
+      "absentDay": "Tidak hadir: ada jadwal, tetapi tidak pernah absen masuk.",
+      "changeClinic": "Ganti",
+      "copied": "Tersalin",
+      "copy": "Salin",
+      "daysWorked": "Hari kerja",
+      "lastDays": "{count} hari terakhir",
+      "moveHint": "Memindahkan seseorang tetap menyimpan riwayatnya di klinik lama.",
+      "newTitleIn": "Tambah orang ke {clinic}",
+      "noMatch": "Tidak ada yang cocok dengan pencarian itu.",
+      "offDay": "Hari libur: tidak ada jadwal.",
+      "passwordHelp": "Kosongkan untuk membuat kata sandi yang ditampilkan sekali, atau ketik sendiri.",
+      "search": "Cari nama atau nama pengguna",
+      "settings": "Pengaturan",
+      "settingsTitle": "Pengaturan",
+      "thisMonth": "Bulan ini sejauh ini",
+      "outcome": {
+        "ontime": "Tepat waktu",
+        "late": "Terlambat",
+        "absent": "Tidak hadir",
+        "extra": "Hari tambahan",
+        "off": "Libur",
+        "upcoming": "Terjadwal"
+      },
+      "dayDetail": "Per hari"
     },
     "report": {
       "title": "Laporan kehadiran",
@@ -3434,8 +3504,46 @@
       "password_same_as_current": "Pilih kata sandi yang berbeda.",
       "not_pending": "Sudah diputuskan.",
       "phone_taken": "Ponsel ini sudah disetujui untuk orang lain.",
-      "note_required": "Tulis catatan untuk menolak atau menandai sudah ditinjau.",
       "already_reviewed": "Sudah ditinjau."
+    },
+    "nextDay": "Hari berikutnya",
+    "board": {
+      "presentLabel": "Hadir",
+      "ofScheduled": "dari {scheduled} terjadwal",
+      "nobodyScheduled": "Tidak ada yang punya shift pada hari ini.",
+      "reviewCount": "{count, plural, other {# hal}} menunggu keputusan Anda",
+      "clinicFilter": "Klinik",
+      "allClinics": "Semua klinik",
+      "attention": "Perlu perhatian",
+      "nobodyHere": "Tidak ada yang punya shift di sini pada hari ini.",
+      "offToday": "{count, plural, other {# orang}} libur hari ini"
+    },
+    "timeline": {
+      "shift": "Shift",
+      "worked": "Bekerja",
+      "late": "Terlambat",
+      "missing": "Belum masuk",
+      "outside": "Di luar shift"
+    },
+    "setup": {
+      "title": "Siapkan absensi",
+      "body": "Empat langkah, berurutan. Setiap langkah tercentang sendiri setelah selesai.",
+      "clinic": {
+        "title": "Tambahkan klinik",
+        "body": "Lokasinya, seberapa besar areanya, dan jam bukanya."
+      },
+      "people": {
+        "title": "Tambahkan orang yang bekerja di sana",
+        "body": "Masing-masing mendapat nama pengguna dan kata sandi yang Anda berikan langsung."
+      },
+      "invite": {
+        "title": "Kirim tautan pemasangan",
+        "body": "Tautan ini memasang aplikasi Confi-D di ponsel mereka, dari mana saja."
+      },
+      "approve": {
+        "title": "Setujui ponsel mereka",
+        "body": "Saat mereka masuk, cocokkan kode di ponselnya lalu setujui."
+      }
     }
   }
 }

@@ -16,7 +16,7 @@ import { hashPassword } from "@/lib/auth/password";
 import { distanceM, judge } from "@/lib/attendance/geo";
 import { localDay, resolveWeek, shiftFor, shiftOn } from "@/lib/attendance/schedule";
 import { summariseSession } from "@/lib/attendance/summary";
-import { dayBoard, periodReport } from "@/lib/attendance/board";
+import { clinicsWithHeadcount, dayBoard, periodReport } from "@/lib/attendance/board";
 import type { CheckRequest, Moment } from "@/lib/attendance/contract";
 import {
   AttendanceRefusal,
@@ -30,6 +30,7 @@ import {
   recordPing,
   requestDevice,
   requestEarlyOvertime,
+  reviewFlag,
   sweep,
   type DeviceRow,
 } from "@/lib/attendance/service";
@@ -519,6 +520,28 @@ describe("on shift and checking out", () => {
       code: "not_pending",
     });
   });
+
+  it("refuses overtime without asking for a note", async () => {
+    const { session } = await out(north(10), at("2026-12-07", "18:00"), "Stock count");
+    const [claim] = await db.select().from(attendanceOvertime).where(eq(attendanceOvertime.sessionId, session.id));
+    const decided = await decideOvertime(exec(), owner, claim.id, "reject", "  ");
+    expect(decided).toMatchObject({ status: "rejected", decisionNote: null, decidedBy: owner });
+  });
+
+  it("marks a flag reviewed without a note, and still names who reviewed it", async () => {
+    await ping(north(10), at("2026-12-07", "15:00"));
+    await out(north(2_000), at("2026-12-07", "15:40"));
+    const [flag] = (await flagsOf()).filter((f) => f.kind === "checkout_outside");
+    const reviewed = await reviewFlag(exec(), owner, flag.id, "");
+    expect(reviewed).toMatchObject({ reviewNote: null, reviewedBy: owner });
+    expect(reviewed.reviewedAt).not.toBeNull();
+    await expect(reviewFlag(exec(), owner, flag.id, "again")).rejects.toMatchObject({ code: "already_reviewed" });
+
+    const constraint = await violatedConstraint(
+      db.update(attendanceFlags).set({ reviewedBy: null }).where(eq(attendanceFlags.id, flag.id)),
+    );
+    expect(constraint).toBe("attendance_flags_review_is_attributed");
+  });
 });
 
 describe("the owner's board", () => {
@@ -576,18 +599,25 @@ describe("the database refuses", () => {
     expect(constraint).toBe("users_owner_is_staff");
   });
 
-  it("a flag marked reviewed without a note", async () => {
+  it("a flag marked reviewed without saying who reviewed it", async () => {
     const userId = await makeUser("attendee");
     const constraint = await violatedConstraint(
-      db.insert(attendanceFlags).values({
-        userId,
-        kind: "sent_late",
-        startsAt: new Date(),
-        reviewedAt: new Date(),
-        reviewedBy: owner,
-        reviewNote: " ",
-      }),
+      db.insert(attendanceFlags).values({ userId, kind: "sent_late", startsAt: new Date(), reviewedAt: new Date() }),
     );
-    expect(constraint).toBe("attendance_flags_review_is_explained");
+    expect(constraint).toBe("attendance_flags_review_is_attributed");
+  });
+});
+
+describe("the clinic list", () => {
+  // Drizzle once rendered the subquery's clinic id as a bare "id", which
+  // Postgres read as users.id: every clinic showed 0 people.
+  it("counts each clinic's active attendees and carries its week", async () => {
+    const before = (await clinicsWithHeadcount(exec())).find((c) => c.id === clinicId)!.people;
+    await enrolled();
+    const suspended = await enrolled();
+    await db.update(users).set({ status: "suspended" }).where(eq(users.id, suspended.userId));
+    const clinic = (await clinicsWithHeadcount(exec())).find((c) => c.id === clinicId)!;
+    expect(clinic.people).toBe(before + 1);
+    expect(clinic.week.map((d) => d.weekday).sort()).toEqual([1, 2, 3, 4, 5, 6]);
   });
 });

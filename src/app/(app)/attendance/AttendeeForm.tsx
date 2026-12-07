@@ -66,9 +66,12 @@ export function AttendeeForm({
   values,
   clinics,
   week,
+  fromClinic = false,
 }: {
   values: AttendeeValues;
   clinics: Clinic[];
+  /** Opened from a clinic's "add person": that clinic is the answer unless changed. */
+  fromClinic?: boolean;
   /** Only when editing: their own days over the clinic's. */
   week?: WeekDay[];
 }) {
@@ -79,6 +82,8 @@ export function AttendeeForm({
     {},
   );
   const [clinicId, setClinicId] = useState(values.clinicId);
+  const [choosing, setChoosing] = useState(!(fromClinic && values.clinicId));
+  const chosen = clinics.find((c) => c.id === clinicId);
   const top = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (state.error || state.saved) top.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -121,16 +126,29 @@ export function AttendeeForm({
             spellCheck={false}
           />
         </Field>
-        <Field label={t("people.clinic")} required error={err("clinicId")}>
-          <select name="clinicId" value={clinicId} onChange={(e) => setClinicId(e.target.value)} className={inputClass} required>
-            <option value="">{t("people.chooseClinic")}</option>
-            {clinics.map((clinic) => (
-              <option key={clinic.id} value={clinic.id}>
-                {clinic.name}
-              </option>
-            ))}
-          </select>
-        </Field>
+        {choosing || !chosen ? (
+          <Field label={t("people.clinic")} required hint={editing ? t("people.moveHint") : undefined} error={err("clinicId")}>
+            <select name="clinicId" value={clinicId} onChange={(e) => setClinicId(e.target.value)} className={inputClass} required>
+              <option value="">{t("people.chooseClinic")}</option>
+              {clinics.map((clinic) => (
+                <option key={clinic.id} value={clinic.id}>
+                  {clinic.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        ) : (
+          <div className="flex min-h-11 items-center justify-between gap-3 rounded-xl bg-accent-soft/60 px-4 py-2.5">
+            <input type="hidden" name="clinicId" value={clinicId} />
+            <p className="text-sm">
+              <span className="block text-xs text-muted">{t("people.clinic")}</span>
+              <span className="font-medium">{chosen.name}</span>
+            </p>
+            <button type="button" onClick={() => setChoosing(true)} className="min-h-11 px-2 text-sm font-medium text-accent">
+              {t("people.changeClinic")}
+            </button>
+          </div>
+        )}
         <Field label={t("people.locale")}>
           <select name="locale" defaultValue={values.locale} className={inputClass}>
             <option value="id">Bahasa Indonesia</option>

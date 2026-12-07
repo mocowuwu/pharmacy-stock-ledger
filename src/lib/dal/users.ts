@@ -79,8 +79,8 @@ export async function listUsers() {
       lastLoginAt: users.lastLoginAt,
       lockedUntil: users.lockedUntil,
       permissions: sql<number>`(
-        select count(*)::int from ${userPermissions}
-        where ${userPermissions.userId} = ${users.id}
+        select count(*)::int from user_permissions p
+        where p.user_id = users.id
       )`,
     })
     .from(users)
