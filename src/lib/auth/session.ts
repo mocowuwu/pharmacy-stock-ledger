@@ -2,7 +2,7 @@ import "server-only";
 
 import { randomBytes } from "node:crypto";
 import { and, eq, gt, isNull, lt, ne, or } from "drizzle-orm";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { getDb } from "@/db";
 import { sessions, userPermissions, users } from "@/db/schema";
 import { hashToken } from "./password";
@@ -26,20 +26,30 @@ function ttlMs(): number {
 }
 
 /**
- * A `secure` cookie is only sent over HTTPS. That is right for any deployment
- * reachable from outside, but an on-premise install served over plain HTTP on
- * the clinic LAN would never receive the cookie and nobody could sign in --
- * so it is configurable rather than hardcoded.
+ * Whether the session cookie is marked `secure`: exactly when the request that
+ * sets it arrived over HTTPS.
  *
- * Setting COOKIE_SECURE=false is a real reduction in security and should be
- * paired with a network nobody else is on. Terminating TLS locally, even with
- * a certificate from a private CA, is the better answer.
+ * A browser refuses to store a `secure` cookie sent over plain HTTP. Deciding
+ * it once for the whole server, from COOKIE_SECURE, broke the moment one
+ * install answered on both: `pharmacy remote on` sets it true for the
+ * Tailscale HTTPS address, but a PC on the clinic network kept using
+ * http://<ip>:3000 -- sign-in showed one page, the browser had thrown the
+ * cookie away, and the next click (or the app download) landed on the sign-in
+ * screen again. Over HTTP the flag protects nothing, because the cookie is
+ * never kept; over HTTPS it is always set.
+ *
+ * Next fills `x-forwarded-proto` from the socket when no proxy did, and
+ * Tailscale Serve sends `https`. A client that lies about it only weakens or
+ * loses its own cookie. COOKIE_SECURE is no longer read: the installer still
+ * writes it, and older installs carry it, but the request knows better.
  */
-function cookieSecure(): boolean {
-  const explicit = process.env.COOKIE_SECURE;
-  if (explicit === "true") return true;
-  if (explicit === "false") return false;
-  return process.env.NODE_ENV === "production";
+export function cookieSecureFor(forwardedProto: string | null): boolean {
+  const first = forwardedProto?.split(",")[0]?.trim().toLowerCase();
+  return first === "https";
+}
+
+async function cookieSecure(): Promise<boolean> {
+  return cookieSecureFor((await headers()).get("x-forwarded-proto"));
 }
 
 export type SessionUser = {
@@ -210,7 +220,7 @@ export async function setSessionCookie(token: string, expiresAt: Date): Promise<
   const store = await cookies();
   store.set(SESSION_COOKIE, token, {
     httpOnly: true,
-    secure: cookieSecure(),
+    secure: await cookieSecure(),
     sameSite: "lax",
     path: "/",
     expires: expiresAt,

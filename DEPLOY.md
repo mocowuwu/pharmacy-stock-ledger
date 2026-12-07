@@ -201,17 +201,16 @@ Create `/srv/pharmacy/.env.local`:
 DATABASE_URL=postgres://pharmacy:<the password>@127.0.0.1:5432/pharmacy
 PHARMACY_TIMEZONE=Asia/Jakarta
 SESSION_TTL_HOURS=12
-
-# Only if you serve over plain HTTP on the clinic LAN. Read the warning below.
-COOKIE_SECURE=false
 ```
 
-**On `COOKIE_SECURE`.** The session cookie is marked HTTPS-only by default. Over
-plain `http://` on the LAN nobody can sign in, so this must be `false` — and
-that is a real reduction in security, because the cookie then travels the
-network in the clear. On a small wired clinic network with a password-protected
-router that is a defensible trade. Putting a certificate in front of it is
-better; see "TLS" below.
+**On plain HTTP.** The session cookie is marked HTTPS-only exactly when the
+request that signs in arrives over HTTPS (Next's `x-forwarded-proto`, which a
+proxy in front must set). Over plain `http://` on the LAN it is not, because a
+browser would throw an HTTPS-only cookie away -- and that is a real reduction
+in security, since the cookie then travels the network in the clear. On a small
+wired clinic network with a password-protected router that is a defensible
+trade. Putting a certificate in front of it is better; see "TLS" below.
+`COOKIE_SECURE`, which older versions read, is ignored.
 
 There is no session secret to set. Sessions are opaque random tokens stored as
 hashes, so there is no key to generate, protect or lose.
@@ -313,7 +312,7 @@ volume, `pgdata`, and is not published to the host — only the app reaches it.
 
 ## TLS, if you want it
 
-`COOKIE_SECURE=false` is a compromise. Three ways out, all fine for a clinic:
+Plain HTTP is a compromise. Three ways out, all fine for a clinic:
 
 - **`pharmacy remote on`** — Tailscale, below. The least work of the three and
   the only one that also solves the counter being in another building.
@@ -363,7 +362,7 @@ the panel shows the approval link it printed rather than hanging.
 What it does:
 
 - `tailscale serve` puts a **real HTTPS certificate** in front of the app, so
-  `COOKIE_SECURE` goes back to `true` and the phone camera scanner works;
+  the session cookie is HTTPS-only there and the phone camera scanner works;
 - the app is rebound to **127.0.0.1**, so nothing on the clinic network can
   reach it at all and the firewall rule stops mattering;
 - the address becomes a name on your tailnet, which is what the till types.
@@ -420,7 +419,7 @@ count, parallel run -- clearing comes first, because it empties the catalogue.
 
 | Symptom | Cause |
 |---|---|
-| Sign-in silently fails, no error | `COOKIE_SECURE=true` over plain HTTP. The cookie is set and immediately dropped |
+| Sign-in silently fails, or signs out on the next click | A version before 1.0.7 with `COOKIE_SECURE=true`, reached over plain HTTP. The cookie is set and immediately dropped; update |
 | `ECONNREFUSED` on start | Postgres is not running, or `DATABASE_URL` names the wrong host |
 | Works locally, not from the till | The app is bound to localhost, or the machine's firewall is blocking 3000 |
 | Sales fail with a duplicate key | Two app instances against one database. There should be exactly one |

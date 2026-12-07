@@ -204,10 +204,10 @@ On-premise is the recommendation. When the internet drops, a cloud-hosted till
 stops selling, and for a working pharmacy that is a closed counter rather than a
 degraded experience.
 
-One setting matters there: `COOKIE_SECURE`. Session cookies are `secure` by
-default, so an install served over plain HTTP on the clinic LAN must set it to
-`false` or nobody can sign in. That is a real reduction in security — terminating
-TLS locally, even with a private CA, is the better answer.
+Session cookies are `secure` whenever the request arrived over HTTPS, and not
+over plain HTTP on the clinic LAN, where a browser would discard them. Plain
+HTTP is a real reduction in security — terminating TLS locally, even with a
+private CA, is the better answer.
 
 ## Status
 
