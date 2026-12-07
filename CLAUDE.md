@@ -137,6 +137,12 @@ relax one without saying so explicitly.
   account they can only issue a new temporary password, through
   `scripts/account-reset.ts`, the same code `reset-password.ts` uses. The SMTP
   password stays off the panel too: it is a browser.
+- **The session cookie is `secure` exactly when the request came over HTTPS**
+  (`cookieSecureFor` in `src/lib/auth/session.ts`, from `x-forwarded-proto`).
+  A server-wide COOKIE_SECURE broke a clinic that `pharmacy remote on` had
+  switched to `true` while its PC still used `http://<ip>:3000`: Chrome threw
+  the cookie away, so every click after sign-in, the app download included,
+  went back to the sign-in screen. The variable is no longer read.
 - **The Settings timezone is the one the process works in.** Reading or saving
   the settings row calls `adoptPharmacyTimezone`; `PHARMACY_TIMEZONE` in
   `.env.local` is only the fallback before the row is read. Without it the till
