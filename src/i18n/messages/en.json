@@ -3166,8 +3166,7 @@
       "board": "Today",
       "review": "To review",
       "report": "Report",
-      "people": "People",
-      "clinics": "Clinics"
+      "clinics": "Clinics & people"
     },
     "overtimeKind": {
       "early": "Early start",
@@ -3221,7 +3220,23 @@
       "start": "Start",
       "end": "End",
       "overnight": "ends the next day",
-      "offHint": "No shift"
+      "offHint": "No shift",
+      "short1": "Mon",
+      "short2": "Tue",
+      "short3": "Wed",
+      "short4": "Thu",
+      "short5": "Fri",
+      "short6": "Sat",
+      "short7": "Sun",
+      "workingDays": "Open on",
+      "hours": "Hours",
+      "perDay": "Different hours on some days",
+      "sameHours": "Use the same hours every day",
+      "follow": "Follows the clinic",
+      "followHelp": "Works whenever the clinic is open, at the clinic's hours.",
+      "own": "Own schedule",
+      "ownHelp": "Some days differ: other hours, or a day off the clinic keeps open.",
+      "noWorkDays": "No day is chosen: nobody would be expected here."
     },
     "review": {
       "title": "To review",
@@ -3232,7 +3247,7 @@
       "noClinic": "No clinic",
       "phoneCheck": "Approve only if the person is holding this phone and its screen shows the same code. Approving it retires any other phone they had.",
       "phoneTaken": "This phone is already approved for {name}. One phone serves one person: revoke it there first if it has really changed hands.",
-      "notePlaceholder": "Note (needed to refuse)",
+      "notePlaceholder": "Note (optional)",
       "approve": "Approve",
       "reject": "Refuse",
       "overtime": "Overtime requests ({count})",
@@ -3244,7 +3259,7 @@
       "ongoing": "still going",
       "duration": "How long",
       "distance": "Distance from the clinic",
-      "flagNotePlaceholder": "What you found (required)",
+      "flagNotePlaceholder": "What you found (optional)",
       "markReviewed": "Mark reviewed",
       "done": {
         "device_approved": "Phone approved. It can check in now.",
@@ -3253,11 +3268,33 @@
         "overtime_approved": "Overtime approved. It now counts.",
         "overtime_rejected": "Overtime refused.",
         "flag_reviewed": "Flag marked as reviewed."
+      },
+      "tabs": {
+        "phones": "Phones",
+        "overtime": "Overtime",
+        "flags": "Flags"
+      },
+      "phonesTitle": "New phones",
+      "overtimeTitle": "Overtime requests",
+      "flagsTitle": "Flags",
+      "flagsHelp": "Things the app noticed that someone should look at. Mark each one reviewed, with a note if it helps; the record itself stays as it is.",
+      "requested": "Requested {when}",
+      "overtimeWindow": "Overtime {from}–{to}",
+      "whatIsThis": "What is this?",
+      "presets": {
+        "notTheirs": "Not their phone",
+        "codeMismatch": "Code did not match",
+        "noPatients": "No patients needed it",
+        "notAgreed": "Not agreed in advance",
+        "confirmed": "Confirmed with them",
+        "gps": "GPS was off",
+        "errand": "Out on a clinic errand",
+        "battery": "Phone battery died"
       }
     },
     "clinics": {
-      "title": "Clinics",
-      "subtitle": "Where people check in, how big the circle is, and each clinic's week.",
+      "title": "Clinics & people",
+      "subtitle": "Each clinic with its hours and the people who work there.",
       "add": "Add a clinic",
       "archived": "Archived",
       "people": "{count, plural, one {# person} other {# people}}",
@@ -3300,7 +3337,16 @@
       "archive": "Archive clinic",
       "archiveHelp": "An archived clinic takes no check-ins. Move or suspend its people first. Its records are kept.",
       "restore": "Restore clinic",
-      "restoreHelp": "Restoring lets people check in here again."
+      "restoreHelp": "Restoring lets people check in here again.",
+      "addPerson": "Add a person to {clinic}",
+      "addPersonShort": "Add a person",
+      "details": "Details",
+      "noHours": "No opening hours set",
+      "nobodyYet": "Nobody works here yet.",
+      "radiusShort": "{m} m circle",
+      "settings": "Clinic settings",
+      "team": "People",
+      "unassignedHelp": "These people have no clinic, so they cannot check in. Open one to choose their clinic."
     },
     "people": {
       "title": "People",
@@ -3330,7 +3376,7 @@
       "generatedPasswordHelp": "Give it to them in person. They choose a new one when they first sign in.",
       "created": "Account created.",
       "createdOwnPassword": "They sign in with the password you typed.",
-      "nextSteps": "Next: send them the install link from the People page. When they sign in, their phone appears under To review for you to approve.",
+      "nextSteps": "Next: send them the install link from the Clinics & people page. When they sign in, their phone appears under To review for you to approve.",
       "open": "Open their page",
       "create": "Create account",
       "save": "Save",
@@ -3360,7 +3406,31 @@
       "suspend": "Suspend",
       "suspendHelp": "A suspended account cannot check in. Records are kept.",
       "reactivate": "Reactivate",
-      "reactivateHelp": "Reactivating lets them check in again from their approved phone."
+      "reactivateHelp": "Reactivating lets them check in again from their approved phone.",
+      "absentDay": "Absent: scheduled, but never checked in.",
+      "changeClinic": "Change",
+      "copied": "Copied",
+      "copy": "Copy",
+      "daysWorked": "Days worked",
+      "lastDays": "Last {count} days",
+      "moveHint": "Moving someone keeps their history at the old clinic.",
+      "newTitleIn": "Add a person to {clinic}",
+      "noMatch": "Nobody matches that search.",
+      "offDay": "A day off: nothing was scheduled.",
+      "passwordHelp": "Leave it blank to make one that is shown once, or type one yourself.",
+      "search": "Search by name or username",
+      "settings": "Settings",
+      "settingsTitle": "Settings",
+      "thisMonth": "This month so far",
+      "outcome": {
+        "ontime": "On time",
+        "late": "Late",
+        "absent": "Absent",
+        "extra": "Extra day",
+        "off": "Off",
+        "upcoming": "Scheduled"
+      },
+      "dayDetail": "Day by day"
     },
     "report": {
       "title": "Attendance report",
@@ -3434,8 +3504,46 @@
       "password_same_as_current": "Choose a different password.",
       "not_pending": "Already decided.",
       "phone_taken": "This phone is already approved for someone else.",
-      "note_required": "Write a note to refuse or to mark a flag reviewed.",
       "already_reviewed": "Already reviewed."
+    },
+    "nextDay": "Next day",
+    "board": {
+      "presentLabel": "Present",
+      "ofScheduled": "of {scheduled} scheduled",
+      "nobodyScheduled": "Nobody has a shift on this day.",
+      "reviewCount": "{count, plural, one {# thing waits} other {# things wait}} for your decision",
+      "clinicFilter": "Clinic",
+      "allClinics": "All clinics",
+      "attention": "Needs attention",
+      "nobodyHere": "Nobody here has a shift on this day.",
+      "offToday": "{count, plural, one {# person} other {# people}} off this day"
+    },
+    "timeline": {
+      "shift": "Shift",
+      "worked": "Worked",
+      "late": "Late",
+      "missing": "Not in",
+      "outside": "Outside the shift"
+    },
+    "setup": {
+      "title": "Set up attendance",
+      "body": "Four steps, in this order. Each one ticks itself off when it is done.",
+      "clinic": {
+        "title": "Add a clinic",
+        "body": "Where it is, how big its circle is, and its hours."
+      },
+      "people": {
+        "title": "Add the people who work there",
+        "body": "Each gets a username and a password you hand over in person."
+      },
+      "invite": {
+        "title": "Send them the install link",
+        "body": "It installs the Confi-D app on their phone, from anywhere."
+      },
+      "approve": {
+        "title": "Approve their phones",
+        "body": "When they sign in, check the code on their phone and approve it."
+      }
     }
   }
 }

@@ -1,0 +1,2 @@
+ALTER TABLE "attendance_flags" DROP CONSTRAINT "attendance_flags_review_is_explained";--> statement-breakpoint
+ALTER TABLE "attendance_flags" ADD CONSTRAINT "attendance_flags_review_is_attributed" CHECK (("attendance_flags"."reviewed_at" is null) = ("attendance_flags"."reviewed_by" is null));

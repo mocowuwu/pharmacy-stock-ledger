@@ -352,7 +352,7 @@ export const attendanceOvertime = pgTable(
   ],
 );
 
-/** Something the owner should look at. Reviewed with a note, never deleted. */
+/** Something the owner should look at. Reviewed, with a note if there is one to make; never deleted. */
 export const attendanceFlags = pgTable(
   "attendance_flags",
   {
@@ -375,10 +375,7 @@ export const attendanceFlags = pgTable(
   (t) => [
     uniqueIndex("attendance_flags_once").on(t.sessionId, t.kind, t.startsAt),
     index("attendance_flags_open_idx").on(t.createdAt).where(sql`${t.reviewedAt} is null`),
-    check(
-      "attendance_flags_review_is_explained",
-      sql`(${t.reviewedAt} is null) = (${t.reviewedBy} is null)
-        and (${t.reviewedAt} is null or length(trim(coalesce(${t.reviewNote}, ''))) > 0)`,
-    ),
+    // A note is welcome but not required: often the flag explains itself.
+    check("attendance_flags_review_is_attributed", sql`(${t.reviewedAt} is null) = (${t.reviewedBy} is null)`),
   ],
 );

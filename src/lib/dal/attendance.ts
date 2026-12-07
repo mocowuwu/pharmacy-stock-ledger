@@ -18,7 +18,7 @@ import { recordAudit } from "@/lib/audit";
 import { checkPasswordPolicy, generateTemporaryPassword, hashPassword } from "@/lib/auth/password";
 import { revokeAllSessions } from "@/lib/auth/session";
 import { isValidUsername, normaliseUsername } from "@/lib/accounts/rules";
-import { dayBoard, periodReport } from "@/lib/attendance/board";
+import { clinicsWithHeadcount, dayBoard, periodReport } from "@/lib/attendance/board";
 import { formatClock, parseClock } from "@/lib/attendance/schedule";
 import {
   AttendanceRefusal,
@@ -83,20 +83,7 @@ function validTimezone(zone: string): string {
 
 export async function listClinics(options: { includeArchived?: boolean } = {}) {
   await assertPermission("attendance.view");
-  const db = await getDb();
-  const clinics = await db
-    .select({
-      clinic: attendanceClinics,
-      people: sql<number>`(
-        select count(*)::int from ${attendanceProfiles}
-        inner join ${users} on ${users.id} = ${attendanceProfiles.userId}
-        where ${attendanceProfiles.clinicId} = ${attendanceClinics.id} and ${users.status} = 'active'
-      )`,
-    })
-    .from(attendanceClinics)
-    .where(options.includeArchived ? undefined : isNull(attendanceClinics.archivedAt))
-    .orderBy(asc(attendanceClinics.name));
-  return clinics.map((row) => ({ ...row.clinic, people: row.people }));
+  return clinicsWithHeadcount(await getDb(), options);
 }
 
 export async function getClinic(id: string) {
@@ -549,6 +536,9 @@ export async function reviewQueue() {
       overtime: attendanceOvertime,
       fullName: users.fullName,
       clinicName: attendanceClinics.name,
+      // Times are read on the clinic's clock, not the pharmacy's: a Bali
+      // clinic's 08:00 shift is not 07:00 because the pharmacy is in Jakarta.
+      clinicTimezone: attendanceClinics.timezone,
       checkInAt: attendanceSessions.checkInAt,
       checkOutAt: attendanceSessions.checkOutAt,
       plannedStart: attendanceSessions.plannedStart,
@@ -566,6 +556,7 @@ export async function reviewQueue() {
       flag: attendanceFlags,
       fullName: users.fullName,
       clinicName: attendanceClinics.name,
+      clinicTimezone: attendanceClinics.timezone,
       checkInAt: attendanceSessions.checkInAt,
       checkOutAt: attendanceSessions.checkOutAt,
       workDate: attendanceSessions.workDate,
@@ -699,6 +690,15 @@ export async function attendancePeriod(from: string, to: string) {
   const db = await getDb();
   await sweep(db);
   return periodReport(db, from, to, today());
+}
+
+/** One person over a stretch of days: each day's outcome, for the strip on their page. */
+export async function attendeeHistory(userId: string, from: string, to: string) {
+  await assertPermission("attendance.view");
+  if (!isUuid(userId)) return null;
+  const db = await getDb();
+  const rows = await periodReport(db, from, to, today());
+  return rows.find((r) => r.userId === userId) ?? null;
 }
 
 /** One person's day in detail: the stretches, the reports from their phone, the flags. */

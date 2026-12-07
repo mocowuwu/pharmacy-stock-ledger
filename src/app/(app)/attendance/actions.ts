@@ -176,7 +176,7 @@ export async function suspendAttendeeAction(formData: FormData) {
     back.set("error", codeFor(error).error);
   }
   refresh();
-  redirect(`/attendance/people/${id}?${back.toString()}`);
+  redirect(`/attendance/people/${id}/settings?${back.toString()}`);
 }
 
 /** Every decision returns to the review screen, which stays in order. */
