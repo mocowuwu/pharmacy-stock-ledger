@@ -1,6 +1,9 @@
-import type { Book, BookingChoices, BookTile } from "@/lib/dal/clinic/book";
+import type { Book, BookingChoices, BookTile, TicketDetail as StoredTicket } from "@/lib/dal/clinic/book";
+import type { sendingState } from "@/lib/dal/clinic/messages";
 
-export type { Book, BookBlock, BookingChoices, BookTile, TicketDetail, WaitlistRow } from "@/lib/dal/clinic/book";
+export type { Book, BookBlock, BookingChoices, BookTile, WaitlistRow } from "@/lib/dal/clinic/book";
+/** A visit as its window shows it, with what this clinic can send from here. */
+export type TicketDetail = StoredTicket & { sending: Awaited<ReturnType<typeof sendingState>> };
 
 /** What this account may do on the book. The server asks again for each. */
 export type BookRights = {
@@ -8,10 +11,31 @@ export type BookRights = {
   addClient: boolean;
   checkout: boolean;
   price: boolean;
+  /** Pharmacy products on a ticket are pharmacy sales. */
+  products: boolean;
+  records: boolean;
+  /** The clinic's own settings, promotions among them. */
+  manage: boolean;
 };
 
+/** Where on the screen something was pressed, so its window can open beside it. */
+export type Spot = { x: number; y: number } | null;
+/** The pointer, or the thing itself when a key pressed it. */
+export function spotOf(event: { detail: number; clientX: number; clientY: number; currentTarget: Element }): Spot {
+  if (event.detail > 0) return { x: event.clientX, y: event.clientY };
+  const box = event.currentTarget.getBoundingClientRect();
+  return { x: box.left + Math.min(box.width, 240), y: box.top };
+}
+
 /** A moment on the book that was clicked, with whose column it was in. */
-export type Slot = { day: string; minute: number; employeeId: string | null };
+export type Slot = { day: string; minute: number; employeeId: string | null; resourceId?: string | null };
+type ServiceChoice = BookingChoices["services"][number];
+/** Some people charge, or take, something of their own for a service. */
+export function termsFor(service: ServiceChoice | undefined, employeeId: string | null) {
+  const own = service?.terms.find((x) => x.userId === employeeId);
+  return { price: own?.price ?? service?.price ?? 0, minutes: own?.minutes ?? service?.minutes ?? 60 };
+}
+export type BookView = "day" | "week" | "rooms";
 
 export type BookData = { book: Book; choices: BookingChoices; today: string; nowMinute: number };
 
@@ -49,15 +73,7 @@ export function lanes<T extends { start: number; minutes: number }>(
   return placed;
 }
 
-/** Black or white, whichever the clinic's own category colour can carry. */
-export function inkOn(hex: string): string {
-  const channel = (i: number) => {
-    const v = parseInt(hex.slice(i, i + 2), 16) / 255;
-    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-  };
-  const light = 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
-  return light > 0.36 ? "#17141f" : "#ffffff";
-}
+export { inkOn } from "@/lib/clinic/color";
 
 export type MovingTile = Pick<BookTile, "ticketId" | "clientName" | "service" | "employeeId" | "offset" | "minutes"> & {
   /** Chosen with the Move button, not dragged. Only this shows the banner: it pushes the grid down, and a drag must not have the grid move under it. */

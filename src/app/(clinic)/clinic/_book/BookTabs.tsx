@@ -12,7 +12,7 @@ export async function BookTabs({ grant }: { grant: Grant }) {
   const waiting = requests ? await (await getDb()).$count(tickets, eq(tickets.status, "requested")) : 0;
   return (
     <TitleBar
-      title={t("clinic.nav.book")}
+      title={t("clinic.tab.book")}
       tabs={[
         { href: "/clinic", label: t("clinic.tab.calendar") },
         { href: "/clinic/list", label: t("clinic.tab.list") },

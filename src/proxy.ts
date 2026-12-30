@@ -16,9 +16,10 @@ import { SESSION_COOKIE, STALE_SESSION_PARAM } from "@/lib/auth/session";
 const PUBLIC_PATHS = ["/login"];
 
 /**
- * Open to anybody, signed in or not: the clinic's booking page. Whether it is
- * switched on, and what a visitor may see or send, is decided in
- * `src/lib/dal/clinic/online.ts`.
+ * Open to anybody, signed in or not: the clinic's booking page and what hangs
+ * under it -- a client's own visit, a form to fill in, the front desk tablet.
+ * Whether any of it answers, and what a visitor may see or send, is decided in
+ * `src/lib/dal/clinic/online.ts` and `portal.ts`.
  */
 const OPEN_PATHS = ["/book"];
 
@@ -47,7 +48,7 @@ function redirectTo(request: NextRequest, location: string): NextResponse {
 
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  if (OPEN_PATHS.includes(pathname)) return NextResponse.next();
+  if (OPEN_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`))) return NextResponse.next();
   const hasCookie = Boolean(request.cookies.get(SESSION_COOKIE)?.value);
   const isPublic = PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 

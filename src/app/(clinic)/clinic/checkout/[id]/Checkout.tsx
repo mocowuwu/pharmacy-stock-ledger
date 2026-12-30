@@ -2,547 +2,359 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useTransition } from "react";
-import { useTranslations } from "next-intl";
-import { inputBase, inputClass } from "@/components/ui";
-import type { ExtraLine, PaymentInput } from "@/lib/clinic/checkout";
-import { TENDERS, type LineKind, type Tender } from "@/lib/clinic/enums";
-import { formatMoney, parseMoney } from "@/lib/format/money";
-import type { BookingChoices, TicketDetail } from "@/lib/dal/clinic/book";
-import { closeAction, depositAction, giftCardLookupAction, loadClient, saveLinesAction, searchSellableAction } from "../../actions";
+import { useState, useTransition, type ReactNode } from "react";
+import { useLocale, useTranslations } from "next-intl";
+import { inputBase, inputClass } from "@/app/(clinic)/_ui/form";
+import { formatClock } from "@/lib/attendance/schedule";
+import type { TicketDiscountInput } from "@/lib/clinic/promotions";
+import type { BookingChoices, ClientSummary, TicketDetail } from "@/lib/dal/clinic/book";
+import type { CheckoutOffers } from "@/lib/dal/clinic/checkout";
+import { formatMoney } from "@/lib/format/money";
+import { loadClient, saveLinesAction } from "../../actions";
 import type { Failure } from "../../result";
 import { ClientPicker, type PickedClient } from "../../../_ui/ClientPicker";
-import { MoneyInput } from "../../../_ui/fields";
+import { MoneyInput, Switch } from "../../../_ui/fields";
 import { Icon } from "../../../_ui/icons";
 import { lineName } from "../../../_ui/line-name";
-import { Avatar, Dialog, iconButton, outline, Panel, pill, plain, Refusal } from "../../../_ui/parts";
+import { Panel, Refusal } from "../../../_ui/parts";
+import { outline, primary, plain } from "../../../_ui/styles";
+import { longDay } from "../../../_ui/time";
+import { ClientHead } from "../../_book/ClientHead";
+import { termsFor } from "../../_book/shared";
+import { AddItems, type NewRow } from "../_parts/AddItems";
+import { PercentInput, Promotions, RewardDialog, TicketDiscount } from "../_parts/Discounts";
+import { CheckoutBar, CheckoutBody } from "../_parts/Frame";
+import { Payment } from "../_parts/Payment";
+import { coverKey, net, priceRows, rowsOf, toInput, type Row, type SoldPackage } from "../_parts/rows";
+import { BillLines, Sum, type SummaryLine } from "../_parts/Summary";
 
-type Row = {
-  key: string;
-  /** Set for a service that has its time on the book. */
-  lineId: string | null;
-  kind: LineKind;
-  name: string;
-  refId: string | null;
-  employeeId: string | null;
-  qty: number;
-  price: number;
-  listPrice: number;
-  discount: number;
-  code?: string;
-  expiresOn?: string | null;
-  redeems: string | null;
-};
-type Totals = { services: number; products: number; prepaid: number; discount: number; tax: number; total: number; paid: number; due: number };
-type Session = NonNullable<TicketDetail["client"]>["sessions"][number];
+/** Lines somebody can be credited with selling. */
+const SOLD: ReadonlyArray<Row["kind"]> = ["product", "package", "membership"];
 
-const net = (r: Row) => (r.redeems ? 0 : r.qty * r.price - r.discount);
+type Rights = { price: boolean; addClient: boolean; products: boolean; manage: boolean; refund: boolean };
+/** One way a line can already be paid for. */
+type Cover = { key: string; label: string; left: number };
 
-export function Checkout({ ticket, choices, rights, taxOnTop }: {
+export function Checkout({ ticket, choices, offers, group, rights }: {
   ticket: TicketDetail;
   choices: BookingChoices;
-  rights: { price: boolean; addClient: boolean; products: boolean };
-  taxOnTop: boolean;
+  offers: CheckoutOffers;
+  /** Opened from a group checkout: back there when it is saved. */
+  group: string[] | null;
+  rights: Rights;
 }) {
   const t = useTranslations();
+  const locale = useLocale();
+  const router = useRouter();
   const [step, setStep] = useState<1 | 2>(1);
   const [client, setClient] = useState<PickedClient | null>(ticket.client && { id: ticket.client.id, name: ticket.client.name, phone: ticket.client.phone });
+  const [summary, setSummary] = useState<ClientSummary | null>(ticket.client);
   const [changing, setChanging] = useState(false);
-  const [sessions, setSessions] = useState<Session[]>(ticket.client?.sessions ?? []);
-  const [balance, setBalance] = useState(ticket.client?.balance ?? 0);
-  const [rows, setRows] = useState<Row[]>(() =>
-    ticket.lines.map((l) => ({
-      key: l.id, lineId: l.kind === "service" && l.start != null ? l.id : null, kind: l.kind, name: l.name,
-      refId: l.serviceId ?? l.itemId ?? l.packageId, employeeId: l.employeeId, qty: l.qty, price: l.unitPrice,
-      listPrice: l.unitPrice, discount: l.discount, code: l.giftCardCode ?? undefined, expiresOn: l.giftCardExpiresOn, redeems: l.redeemsItemId,
-    })),
-  );
+  const [rows, setRows] = useState<Row[]>(() => rowsOf(ticket));
   const [removed, setRemoved] = useState<Row[]>([]);
-  const [totals, setTotals] = useState<Totals>(ticket.totals);
+  const [packs, setPacks] = useState<SoldPackage[]>([]);
+  const [chosen, setChosen] = useState<TicketDiscountInput>(ticket.offers);
+  const [rewarding, setRewarding] = useState(false);
+  /** Shows what each service uses up. */
+  const [backbar, setBackbar] = useState(false);
+  const [paid, setPaid] = useState(ticket.totals.paid);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [busy, start] = useTransition();
+
+  const serviceOf = (id: string | null) => choices.services.find((s) => s.id === id);
+  const timeOf = (r: Row) => {
+    const line = ticket.lines.find((l) => l.id === r.lineId);
+    return line?.start == null ? null : `${formatClock(line.start)} – ${formatClock(line.start + (line.minutes ?? 0))}`;
+  };
+  const taxesOf = (kind: Row["kind"], refId: string | null) =>
+    kind === "service" ? offers.serviceTaxes.filter((x) => x.serviceId === refId).map(({ id, name, rateBps }) => ({ id, name, rateBps })) : [];
 
   const set = (key: string, change: Partial<Row>) => {
     setFailure(null);
     setRows((all) => all.map((r) => (r.key === key ? { ...r, ...change } : r)));
   };
-  const add = (row: Omit<Row, "key" | "lineId" | "discount" | "redeems" | "listPrice">) =>
-    setRows((all) => {
-      const same = all.find((r) => r.lineId == null && r.kind === row.kind && r.refId === row.refId && row.kind !== "gift_card" && row.kind !== "credit" && !r.redeems);
-      if (same) return all.map((r) => (r === same ? { ...r, qty: r.qty + row.qty } : r));
-      return [...all, { ...row, key: `${row.kind}-${all.length}-${Math.random()}`, lineId: null, discount: 0, redeems: null, listPrice: row.price }];
-    });
+  const add = (fresh: NewRow[]) => {
+    setFailure(null);
+    setRows((all) => fresh.reduce<Row[]>((list, row) => {
+      const cover = row.cover ?? null;
+      const mergeable = !["gift_card", "credit", "membership"].includes(row.kind) && !row.prepaid;
+      const same = mergeable && list.find((r) => r.lineId == null && r.kind === row.kind && r.refId === row.refId && r.cover === cover && !r.prepaid);
+      if (same) return list.map((r) => (r === same ? { ...r, qty: r.qty + row.qty } : r));
+      // Whoever treats the client is usually who sold it too.
+      const seller = SOLD.includes(row.kind) ? (list.find((r) => r.kind === "service")?.employeeId ?? null) : null;
+      return [...list, {
+        taxable: false, prepaid: null, membershipId: null, ...row, employeeId: row.employeeId ?? seller, cover,
+        key: `new-${crypto.getRandomValues(new Uint32Array(2)).join("-")}`, lineId: null, discount: 0, listPrice: row.price,
+        extraTaxes: taxesOf(row.kind, row.refId),
+      }];
+    }, all));
+  };
+  /** The price of a line once nothing covers it. */
+  const fullPrice = (r: Row) => (r.kind === "service" && serviceOf(r.refId) ? termsFor(serviceOf(r.refId), r.employeeId).price : r.listPrice);
+  const remove = (row: Row) => {
+    if (row.lineId) setRemoved([...removed, row]);
+    // What a package on this ticket was covering is no longer paid for.
+    const gone = row.prepaid ? coverKey.prepaid : row.kind === "package" ? coverKey.package(row.refId!) : null;
+    setRows(rows.filter((r) => r !== row).map((r) => (gone && r.cover === gone ? { ...r, cover: null, price: fullPrice(r) } : r)));
+  };
   const pickClient = (next: PickedClient | null) => {
     setClient(next);
     setChanging(next == null);
-    // A session belongs to the client it was sold to.
-    setRows((all) => all.map((r) => (r.redeems ? { ...r, redeems: null, price: r.listPrice || serviceOf(r)?.price || 0 } : r)));
-    setSessions([]);
-    setBalance(0);
-    if (next) void loadClient(next.id).then((r) => { if (r.ok) { setSessions(r.data.sessions); setBalance(r.data.balance); } });
+    setSummary(null);
+    // Sessions, points and promotions belong to the client they were given to.
+    setRows((all) => all.map((r) => (r.cover?.startsWith("session:") || r.cover?.startsWith("membership:") ? { ...r, cover: null, price: fullPrice(r) } : r)));
+    setChosen((c) => ({ ...c, promotionIds: [], rewardIds: [], skipStanding: false }));
+    if (next) void loadClient(next.id).then((r) => { if (r.ok) setSummary(r.data as ClientSummary); });
   };
-  const serviceOf = (r: Row) => choices.services.find((s) => s.id === r.refId);
+
+  /** Everything that could cover this line: what the client owns, and what this ticket sells. */
+  const coversFor = (row: Row): Cover[] => {
+    if (row.kind !== "service" && row.kind !== "product") return [];
+    const used = (key: string) => rows.filter((r) => r !== row && r.cover === key && r.refId === row.refId).reduce((sum, r) => sum + r.qty, 0);
+    const found: Cover[] = [];
+    for (const s of summary?.sessions ?? []) {
+      if ((row.kind === "service" ? s.serviceId : s.productId) !== row.refId) continue;
+      const key = coverKey.session(s.itemId);
+      found.push({ key, left: s.left - used(key), label: t("clinic.checkout.useSession", { name: s.packageName, left: s.left - used(key) }) });
+    }
+    if (row.kind === "service" && summary?.membership) {
+      const visit = summary.membership.visits.find((v) => v.serviceId === row.refId);
+      const key = coverKey.membership(summary.membership.id);
+      if (visit) found.push({ key, left: visit.left - used(key), label: visit.unlimited ? t("clinic.checkout.useUnlimited", { name: summary.membership.name }) : t("clinic.checkout.useSession", { name: summary.membership.name, left: visit.left - used(key) }) });
+    }
+    for (const pack of rows.filter((r) => r.kind === "package")) {
+      const key = pack.prepaid ? coverKey.prepaid : coverKey.package(pack.refId!);
+      const inside = pack.prepaid
+        ? (pack.prepaid.serviceId === row.refId ? pack.prepaid.qty : 0)
+        : packs.find((p) => p.id === pack.refId)?.[row.kind === "service" ? "services" : "products"].find((i) => ("serviceId" in i ? i.serviceId : i.itemId) === row.refId)?.qty ?? 0;
+      if (inside > 0) found.push({ key, left: inside * pack.qty - used(key), label: t("clinic.checkout.useSold", { name: pack.name }) });
+      // Saved earlier, so what is in it is not known here; the server checks.
+      else if (row.cover === key) found.push({ key, left: row.qty, label: t("clinic.checkout.useSold", { name: pack.name }) });
+    }
+    return found.filter((c) => c.left >= row.qty || c.key === row.cover);
+  };
+  /** Prepaid visits not on the ticket yet, one press away. */
+  const ready = [
+    ...(summary?.sessions ?? []).map((s) => ({ key: coverKey.session(s.itemId), kind: s.serviceId ? "service" as const : "product" as const, refId: s.serviceId ?? s.productId, name: s.serviceName, from: s.packageName, left: s.left as number | null })),
+    ...(summary?.membership?.visits ?? []).map((v) => ({ key: coverKey.membership(summary!.membership!.id), kind: "service" as const, refId: v.serviceId as string | null, name: serviceOf(v.serviceId)?.name ?? v.name, from: summary!.membership!.name, left: v.unlimited ? null : v.left })),
+  ].filter((x) => (x.left == null || x.left > rows.filter((r) => r.cover === x.key && r.refId === x.refId).reduce((s, r) => s + r.qty, 0)) && (x.kind === "service" ? serviceOf(x.refId) : rights.products));
+
+  const { result, totals } = priceRows(rows, offers, summary?.standing ?? null, chosen);
+  const lines: SummaryLine[] = rows.map((r) => ({ key: r.key, kind: r.kind, name: r.name, qty: r.qty, amount: net(r), covered: r.cover != null }));
 
   const save = (then: () => void) =>
     start(async () => {
-      const extras: ExtraLine[] = rows.filter((r) => r.lineId == null).map((r) => {
-        const common = { qty: r.qty, unitPrice: r.redeems ? null : r.price, discount: r.redeems ? 0 : r.discount };
-        if (r.kind === "gift_card") return { kind: "gift_card", code: r.code!, amount: r.price, expiresOn: r.expiresOn };
-        if (r.kind === "credit") return { kind: "credit", amount: r.price };
-        if (r.kind === "product") return { kind: "product", itemId: r.refId!, ...common };
-        if (r.kind === "package") return { kind: "package", packageId: r.refId!, ...common };
-        return { kind: "service", serviceId: r.refId!, employeeId: r.employeeId!, redeemsItemId: r.redeems, ...common };
-      });
-      const result = await saveLinesAction({
-        ticketId: ticket.id, clientId: client?.id ?? null, extras,
-        services: [
-          ...rows.filter((r) => r.lineId != null).map((r) => ({
-            lineId: r.lineId!, qty: r.qty, unitPrice: r.redeems ? null : r.price, discount: r.discount, employeeId: r.employeeId!, redeemsItemId: r.redeems,
-          })),
-          ...removed.map((r) => ({ lineId: r.lineId!, qty: r.qty, employeeId: r.employeeId!, remove: true })),
-        ],
-      });
-      if (!result.ok) return setFailure(result);
+      // A reward whose item has gone is not an error to show: it comes off.
+      const discounts = { ...chosen, rewardIds: chosen.rewardIds.filter((id) => !result.unusedRewards.includes(id)) };
+      const saved = await saveLinesAction({ ticketId: ticket.id, clientId: client?.id ?? null, ...toInput(rows, removed), discounts });
+      if (!saved.ok) return setFailure(saved);
       setFailure(null);
       setRemoved([]);
-      setTotals(result.data);
+      setChosen(discounts);
+      // Both sides use the same functions; if a price moved underneath, look again.
+      if (saved.data.total !== totals.total) return setFailure({ ok: false, error: "clinic.errors.ticket_changed", code: "ticket_changed" });
       then();
     });
 
-  const subtotal = rows.reduce((sum, r) => sum + net(r), 0);
+  const points = summary?.points ?? null;
+  const balance = summary?.balance ?? 0;
+  const name = client?.name ?? t("clinic.book.walkIn");
+  if (step === 2) {
+    return (
+      <>
+        <CheckoutBar over={t("clinic.nav.checkout")} title={name} step={2} back={() => setStep(1)} />
+        <Payment
+          ticketIds={[ticket.id]} payerClientId={null} bill={<BillLines lines={lines} parts={result.parts} totals={totals} />}
+          total={totals.total} paid={paid} onPaid={(amount) => setPaid((p) => p + amount)}
+          people={rows.map((r) => r.employeeId).filter((id): id is string => id != null)} employees={choices.employees}
+          options={offers.payments} tipOffer={offers.tips} servicesTotal={rows.filter((r) => r.kind === "service" && !r.cover).reduce((s, r) => s + r.qty * r.price - (result.byLine.get(r.key) ?? 0), 0)} balance={client ? balance : null} hasClient={client != null} onBack={() => setStep(1)}
+        />
+      </>
+    );
+  }
+  const buyer = client ? summary : null;
+  const groups = [...new Set(rows.map((r) => r.kind))].map((kind) => ({ kind, rows: rows.filter((r) => r.kind === kind) }));
   return (
     <>
-      <div className="border-b border-rule bg-surface">
-        <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 sm:px-5">
-          <Link href="/clinic/checkout" className={iconButton} aria-label={t("common.back")}><Icon name="left" /></Link>
-          <h1 className="min-w-0 truncate text-lg font-semibold">
-            {t("clinic.nav.checkout")} <span className="font-normal text-muted">/ {client?.name ?? t("clinic.book.walkIn")}</span>
-          </h1>
-          <ol className="flex w-full items-center gap-2 text-xs font-semibold tracking-wide text-muted uppercase sm:ml-auto sm:w-auto">
-            <li aria-current={step === 1 ? "step" : undefined} className={step === 1 ? "text-accent" : ""}>{t("clinic.checkout.step1")}</li>
-            <li aria-hidden="true"><Icon name="right" size={14} /></li>
-            <li aria-current={step === 2 ? "step" : undefined} className={step === 2 ? "text-accent" : ""}>{t("clinic.checkout.step2")}</li>
-          </ol>
-        </div>
-      </div>
-      {step === 1 ? (
-        <div className="mx-auto grid w-full max-w-6xl items-start gap-4 p-3 sm:p-5 lg:grid-cols-[1fr_20rem]">
-          <div className="flex min-w-0 flex-col gap-4">
-            <Panel className="p-4">
-              {client && !changing ? (
-                <div className="flex flex-wrap items-center gap-3">
-                  <Avatar name={client.name} size="lg" />
-                  <div className="min-w-48 flex-1">
-                    <p className="text-lg font-semibold break-words">{client.name}</p>
-                    <p className="tabular text-sm text-muted">{client.phone ?? t("clinic.client.noContact")}</p>
-                    {balance !== 0 && (
-                      <p className={`text-sm font-medium ${balance < 0 ? "text-critical" : "text-muted"}`}>
-                        {t(balance < 0 ? "clinic.client.owes" : "clinic.client.credit", { amount: formatMoney(Math.abs(balance)) })}
-                      </p>
-                    )}
-                  </div>
-                  <div className="-ml-3 flex flex-wrap sm:ml-0">
-                    {rights.addClient && <Link className={plain} href={`/clinic/clients/${client.id}`}>{t("clinic.client.viewProfile")}</Link>}
-                    <button type="button" className={plain} onClick={() => setChanging(true)}>{t("clinic.checkout.changeClient")}</button>
-                  </div>
-                </div>
-              ) : (
-                <ClientPicker value={null} onChange={pickClient} canAdd={rights.addClient} />
-              )}
-              {ticket.client?.notes.filter((n) => n.popup).map((n) => (
-                <p key={n.id} className="mt-3 flex gap-2 rounded-md border border-warning/40 bg-warning-soft px-3 py-2 text-sm whitespace-pre-wrap text-warning-ink"><Icon name="note" size={18} /> {n.body}</p>
-              ))}
-            </Panel>
-            <Panel title={t("clinic.checkout.items")}>
-              <AddItems choices={choices} products={rights.products} onAdd={add} />
-              {rows.length === 0 && <p className="px-4 pb-6 text-center text-sm text-muted">{t("clinic.checkout.empty")}</p>}
-              <ul className="divide-y divide-rule border-t border-rule">
-                {rows.map((r) => (
-                  <RowEditor
-                    key={r.key} row={r} choices={choices} mayPrice={rights.price}
-                    sessions={sessions.filter((s) => r.kind === "service" && s.serviceId === r.refId)}
-                    onChange={(change) => set(r.key, change)}
-                    onRedeem={(itemId) => set(r.key, itemId ? { redeems: itemId, price: 0, discount: 0 } : { redeems: null, price: serviceOf(r)?.price ?? r.listPrice })}
-                    onRemove={() => { setRows(rows.filter((x) => x !== r)); if (r.lineId) setRemoved([...removed, r]); }}
-                  />
-                ))}
-              </ul>
-            </Panel>
-          </div>
-          <Panel title={t("clinic.checkout.summary")} className="lg:sticky lg:top-24">
-            <dl className="flex flex-col gap-2 p-4 text-sm">
-              {rows.map((r) => (
-                <div key={r.key} className="flex justify-between gap-3">
-                  <dt className="min-w-0 text-muted">{lineName(t, r)}{r.qty > 1 ? ` × ${r.qty}` : ""}</dt>
-                  <dd className="tabular shrink-0">{r.redeems ? t("clinic.ticket.prepaid") : formatMoney(net(r))}</dd>
-                </div>
-              ))}
-              {ticket.totals.paid > 0 && <Sum label={t("clinic.checkout.deposit")} value={-ticket.totals.paid} />}
-              <div className="flex justify-between border-t border-rule pt-2 text-base font-semibold"><dt>{t("common.total")}</dt><dd className="tabular">{formatMoney(subtotal - ticket.totals.paid)}</dd></div>
-              {taxOnTop && <p className="text-xs text-muted">{t("clinic.checkout.taxLater")}</p>}
+      <CheckoutBar over={t("clinic.nav.checkout")} title={name} step={1} back={group ? `/clinic/checkout/group?tickets=${group.join(",")}` : "/clinic/checkout"} />
+      <CheckoutBody
+        side={
+          <>
+            <dl className="flex flex-col gap-2.5 text-sm">
+              {rows.length === 0 ? <p className="py-6 text-center text-faint">{t("clinic.checkout.noItems")}</p> : <BillLines lines={lines} parts={result.parts} totals={totals} />}
+              {paid > 0 && <Sum label={t("clinic.checkout.deposit")} value={-paid} />}
+              <Sum label={t("common.total")} value={totals.total - paid} strong />
             </dl>
-            <div className="flex flex-col gap-2 p-4 pt-0">
-              <Refusal failure={failure} />
-              <button type="button" className={pill} disabled={busy || rows.length === 0} onClick={() => save(() => setStep(2))}>{t("clinic.checkout.proceed")}</button>
+            <Promotions offers={offers} rows={rows} client={buyer} value={chosen} mayManage={rights.manage} onChange={setChosen} />
+            <TicketDiscount client={buyer} value={chosen} mayPrice={rights.price} onChange={setChosen} />
+            <Refusal failure={failure} />
+            {group ? (
+              <button type="button" className={`${primary} h-11 w-full`} disabled={busy || rows.length === 0} onClick={() => save(() => router.push(`/clinic/checkout/group?tickets=${group.join(",")}`))}>{t("clinic.checkout.saveToGroup")}</button>
+            ) : (
+              <div className="flex flex-col gap-2">
+                <button type="button" className={`${primary} h-11 w-full`} disabled={busy || rows.length === 0} onClick={() => save(() => setStep(2))}>{busy ? t("common.loading") : t("clinic.checkout.proceed")}</button>
+                <button type="button" className={plain} disabled={busy || rows.length === 0} onClick={() => save(() => router.push("/clinic/checkout"))}>{t("clinic.checkout.saveOpen")}</button>
+              </div>
+            )}
+          </>
+        }
+      >
+        <Panel className="p-4 sm:p-5">
+          <h2 className="mb-2 text-lg">{t("clinic.checkout.client")}</h2>
+          {client && !changing ? (summary ? (
+            <ClientHead
+              client={summary} rights={{ addClient: rights.addClient, records: false }}
+              actions={<button type="button" className="text-sm text-accent hover:underline" onClick={() => setChanging(true)}>{t("clinic.checkout.changeClient")}</button>}
+              reward={points ? <button type="button" className="ml-2 text-accent hover:underline" onClick={() => setRewarding(true)}>{t("clinic.checkout.redeem")}</button> : undefined}
+              under={
+                <p className="mt-2 flex flex-wrap gap-x-5 text-sm">
+                  {!group && <Link className="inline-flex min-h-11 items-center text-accent hover:underline pointer-fine:min-h-0" href={`/clinic/checkout?select=${ticket.id}`}>{t("clinic.checkout.startGroup")}</Link>}
+                  {balance < 0 && <button type="button" className="min-h-11 text-accent hover:underline pointer-fine:min-h-0" onClick={() => add([{ kind: "credit", name: "credit", refId: null, qty: 1, price: -balance }])}>{t("clinic.checkout.payOff")}</button>}
+                </p>
+              }
+            />
+          ) : <p className="py-6 text-muted">{client.name}</p>) : (
+            <div className="max-w-md">
+              <ClientPicker value={null} onChange={pickClient} canAdd={rights.addClient} />
+              {client && <button type="button" className={`${plain} -ml-2`} onClick={() => setChanging(false)}>{t("common.cancel")}</button>}
+              {!client && !group && <p className="mt-1 text-sm"><Link className="inline-flex min-h-11 items-center text-accent hover:underline pointer-fine:min-h-8" href={`/clinic/checkout?select=${ticket.id}`}>{t("clinic.checkout.startGroup")}</Link></p>}
             </div>
-          </Panel>
-        </div>
-      ) : (
-        <Payment ticketId={ticket.id} rows={rows} totals={totals} setTotals={setTotals} choices={choices} balance={client ? balance : null} hasClient={client != null} onBack={() => setStep(1)} />
-      )}
+          )}
+        </Panel>
+        <Panel className="@container p-4 sm:p-5">
+          <h2 className="mb-2.5 text-lg">{longDay(ticket.day ?? offers.today, locale)}</h2>
+          <AddItems
+            choices={choices} offers={offers} client={buyer} products={rights.products} onAdd={add} onPackage={(p) => setPacks([...packs.filter((x) => x.id !== p.id), p])}
+            refund={rights.refund ? (client ? `/clinic/tickets?client=${client.id}` : "/clinic/tickets") : null}
+          >
+            <Switch on={backbar} onChange={setBackbar}>{t("clinic.book.backbar")}</Switch>
+          </AddItems>
+          {ready.length > 0 && (
+            <div className="mt-2 border-t border-rule pt-3">
+              <p className="mb-1.5 text-sm text-muted">{t("clinic.checkout.ready")}</p>
+              <div className="flex flex-wrap gap-2">
+                {ready.map((x) => (
+                  <button
+                    key={`${x.key}-${x.refId}`} type="button" className={`${outline} h-auto flex-col items-start! gap-0! py-1.5 text-left`}
+                    onClick={() => add([{ kind: x.kind, name: x.name, refId: x.refId, employeeId: x.kind === "service" ? (serviceOf(x.refId)?.employeeIds?.[0] ?? choices.employees[0]?.id ?? null) : null, qty: 1, price: 0, taxable: false, cover: x.key }])}
+                  >
+                    <span>{x.name}</span>
+                    <span className="text-xs font-normal text-muted">{x.from} · {x.left == null ? t("clinic.membership.unlimited") : t("clinic.checkout.left", { n: x.left })}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {rows.length === 0 ? (
+            <p className="py-10 text-center text-faint">{t("clinic.checkout.noneSelected")}<span className="block text-sm">{t("clinic.checkout.empty")}</span></p>
+          ) : groups.map(({ kind, rows: of }, i) => (
+            <section key={kind} aria-label={t(`clinic.lines.${kind}`)} className="mt-3 border-t border-rule">
+              <div className={`${cells} text-sm text-muted`}>
+                <h3 className="py-2">{t(`clinic.lines.${kind}`)}</h3>
+                {i === 0 ? heads.map((key) => <span key={key} className={`${cell} py-2 @max-2xl:hidden`}>{t(key)}</span>) : heads.map((key) => <span key={key} aria-hidden="true" className={`${cell} @max-2xl:hidden`} />)}
+              </div>
+              {of.map((r) => (
+                <ItemRow
+                  key={r.key} row={r} choices={choices} mayPrice={rights.price} covers={coversFor(r)}
+                  time={timeOf(r)} supplies={backbar && r.kind === "service" ? (serviceOf(r.refId)?.supplies ?? []) : null}
+                  off={(result.byLine.get(r.key) ?? 0) - (r.cover ? 0 : r.discount)}
+                  onChange={(change) => {
+                    // Somebody else may charge something of their own, unless the price was typed.
+                    const own = r.kind === "service" && change.employeeId && !r.lineId && !r.cover && r.price === fullPrice(r) ? termsFor(serviceOf(r.refId), change.employeeId).price : null;
+                    set(r.key, own == null ? change : { ...change, price: own, listPrice: own });
+                  }}
+                  onCover={(cover) => set(r.key, cover ? { cover, price: 0, discount: 0 } : { cover: null, price: fullPrice(r) })}
+                  onRemove={() => remove(r)}
+                />
+              ))}
+            </section>
+          ))}
+        </Panel>
+      </CheckoutBody>
+      {rewarding && points != null && <RewardDialog offers={offers} rows={rows} points={points} value={chosen} onChange={setChosen} onClose={() => setRewarding(false)} />}
     </>
   );
 }
 
-function Sum({ label, value, strong }: { label: string; value: number; strong?: boolean }) {
+const heads = ["common.quantity", "clinic.checkout.regularPrice", "clinic.checkout.discount", "clinic.checkout.totalPrice"] as const;
+const cells = "@2xl:grid @2xl:grid-cols-[minmax(0,1fr)_5.5rem_8.5rem_9.5rem_7rem]";
+const cell = "@2xl:border-l @2xl:border-rule @2xl:px-2.5";
+
+function ItemRow({ row, choices, covers, off, time, supplies, mayPrice, onChange, onCover, onRemove }: {
+  row: Row; choices: BookingChoices; covers: Cover[];
+  /** What the automatic discounts take off this line. */
+  off: number;
+  time: string | null;
+  /** What the service uses up, when that is being shown. */
+  supplies: BookingChoices["services"][number]["supplies"] | null;
+  mayPrice: boolean;
+  onChange: (change: Partial<Row>) => void; onCover: (cover: string | null) => void; onRemove: () => void;
+}) {
+  const t = useTranslations();
+  const money = row.kind === "gift_card" || row.kind === "credit";
+  const fixed = money || row.kind === "membership";
+  const side = (label: string, children: ReactNode) => (
+    <div className={`${cell} flex items-center gap-3 py-1 text-sm @2xl:block`}><span className="w-28 shrink-0 text-muted @2xl:hidden">{label}</span><div className="min-w-0 flex-1">{children}</div></div>
+  );
   return (
-    <div className={`flex justify-between ${strong ? "text-base font-semibold" : ""}`}>
-      <dt className={strong ? "" : "text-muted"}>{label}</dt>
-      <dd className="tabular">{value < 0 ? `−${formatMoney(-value)}` : formatMoney(value)}</dd>
+    <div className={`${cells} pb-2`}>
+      <div className="min-w-0 pb-2 @2xl:pr-3">
+        <p className="flex min-h-9 items-center gap-1.5 text-accent">
+          <button type="button" aria-label={t("clinic.checkout.remove", { name: lineName(t, row) })} onClick={onRemove} className="-ml-1.5 flex h-11 w-7 shrink-0 items-center justify-center pointer-fine:h-7"><Icon name="close" size={16} /></button>
+          <span className="min-w-0">{lineName(t, row)}</span>
+        </p>
+        <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 text-sm @2xl:pl-6">
+          {(row.prepaid || row.membershipId) && <span className="col-span-2 text-xs text-muted">{t(row.prepaid ? "clinic.line.prepaid" : "clinic.line.renewal")}</span>}
+          {time && <><span className="flex items-center gap-1.5"><Icon name="time" size={18} /> {t("clinic.book.at")}</span><span className="tabular">{time}</span></>}
+          {(row.kind === "service" || SOLD.includes(row.kind)) && (
+            <>
+              <span className="flex items-center gap-1.5"><Icon name="employees" size={18} /> {t(row.kind === "service" ? "clinic.book.with" : "clinic.checkout.soldBy")}</span>
+              <select value={row.employeeId ?? ""} aria-label={t(row.kind === "service" ? "clinic.book.with" : "clinic.checkout.soldBy")} onChange={(e) => onChange({ employeeId: e.target.value || null })} className={`w-full max-w-48 ${inputBase}`}>
+                {row.kind !== "service" && <option value="">–</option>}
+                {choices.employees.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
+              </select>
+            </>
+          )}
+          {covers.length > 0 && (
+            <select value={row.cover ?? ""} onChange={(e) => onCover(e.target.value || null)} aria-label={t("clinic.checkout.usePrepaid")} className={`col-span-2 max-w-sm ${inputClass}`}>
+              <option value="">{t("clinic.checkout.payNormally")}</option>
+              {covers.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+            </select>
+          )}
+          {supplies && <span className="col-span-2 text-muted">{supplies.length ? supplies.map((s) => `${s.name} × ${s.qty * row.qty}`).join(", ") : t("clinic.book.noBackbar")}</span>}
+        </div>
+      </div>
+      {side(t("common.quantity"), fixed ? <span className="tabular">{row.qty}</span> : (
+        <input
+          type="number" min={1} max={999} inputMode="numeric" value={row.qty} aria-label={t("common.quantity")} disabled={row.prepaid != null} className={`tabular w-full ${inputBase}`}
+          onChange={(e) => onChange({ qty: Math.max(1, Math.min(999, Math.trunc(Number(e.target.value) || 1))) })}
+        />
+      ))}
+      {side(t("clinic.checkout.regularPrice"), fixed ? <span className="tabular">{formatMoney(row.price)}</span> : <MoneyInput value={row.price} disabled={!mayPrice || row.cover != null} label={t("clinic.checkout.regularPrice")} onChange={(price) => onChange({ price: price ?? 0 })} />)}
+      {side(t("clinic.checkout.discount"), fixed ? <span className="text-faint">–</span> : <DiscountInput gross={row.qty * row.price} value={row.discount} disabled={!mayPrice || row.cover != null} onChange={(discount) => onChange({ discount })} />)}
+      {side(t("clinic.checkout.totalPrice"), (
+        <span className="tabular font-bold @2xl:flex @2xl:min-h-9 @2xl:flex-col @2xl:justify-center">
+          {row.cover ? t("clinic.ticket.prepaid") : formatMoney(net(row) - off)}
+          {off > 0 && <span className="ml-2 text-xs font-normal text-faint line-through @2xl:ml-0">{formatMoney(net(row))}</span>}
+        </span>
+      ))}
     </div>
   );
 }
 
-function RowEditor({ row, choices, sessions, mayPrice, onChange, onRedeem, onRemove }: {
-  row: Row; choices: BookingChoices; sessions: Session[]; mayPrice: boolean;
-  onChange: (change: Partial<Row>) => void; onRedeem: (itemId: string | null) => void; onRemove: () => void;
-}) {
-  const t = useTranslations();
-  const fixed = row.kind === "gift_card" || row.kind === "credit";
-  return (
-    <li className="px-4 py-3">
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="font-medium">{lineName(t, row)}</p>
-          {row.kind !== "service" && !fixed && <p className="text-xs text-muted">{t(`clinic.line.${row.kind}`)}</p>}
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <span className="tabular font-semibold">{row.redeems ? t("clinic.ticket.prepaid") : formatMoney(net(row))}</span>
-          <button type="button" className={iconButton} aria-label={t("clinic.checkout.remove", { name: lineName(t, row) })} onClick={onRemove}><Icon name="trash" size={18} /></button>
-        </div>
-      </div>
-      {!fixed && (
-        <div className="mt-1.5 grid grid-cols-[5.5rem_1fr_1fr] gap-2.5 sm:grid-cols-[5.5rem_9rem_9rem_1fr]">
-          <Cell label={t("common.quantity")}>
-            <input
-              type="number" min={1} max={999} inputMode="numeric" value={row.qty} aria-label={t("common.quantity")} className={`tabular w-full ${inputBase}`}
-              onChange={(e) => onChange({ qty: Math.max(1, Math.min(999, Math.trunc(Number(e.target.value) || 1))) })}
-            />
-          </Cell>
-          <Cell label={t("clinic.checkout.unitPrice")}><MoneyInput value={row.price} disabled={!mayPrice || row.redeems != null} label={t("clinic.checkout.unitPrice")} onChange={(price) => onChange({ price: price ?? 0 })} /></Cell>
-          <Cell label={t("clinic.checkout.discount")}><DiscountInput gross={row.qty * row.price} value={row.discount} disabled={!mayPrice || row.redeems != null} onChange={(discount) => onChange({ discount })} /></Cell>
-          {row.kind === "service" && (
-            <div className="col-span-3 sm:col-span-1">
-              <Cell label={t("clinic.book.with")}>
-                <select value={row.employeeId ?? ""} onChange={(e) => onChange({ employeeId: e.target.value })} className={inputClass}>
-                  {choices.employees.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
-                </select>
-              </Cell>
-            </div>
-          )}
-        </div>
-      )}
-      {sessions.length > 0 && (
-        <select value={row.redeems ?? ""} onChange={(e) => onRedeem(e.target.value || null)} aria-label={t("clinic.checkout.usePrepaid")} className={`mt-2 ${inputClass}`}>
-          <option value="">{t("clinic.checkout.payNormally")}</option>
-          {sessions.map((s) => <option key={s.itemId} value={s.itemId}>{t("clinic.checkout.useSession", { name: s.packageName, left: s.left })}</option>)}
-        </select>
-      )}
-    </li>
-  );
-}
-
-const Cell = ({ label, children }: { label: string; children: React.ReactNode }) => (
-  <label className="flex min-w-0 flex-col gap-1 text-xs font-medium text-muted">{label}{children}</label>
-);
-
-/** Rupiah, or a percentage typed as "10%", which becomes rupiah at once. */
+/** Per cent or rupiah off one line; it is kept in rupiah either way. */
 function DiscountInput({ gross, value, disabled, onChange }: { gross: number; value: number; disabled: boolean; onChange: (v: number) => void }) {
   const t = useTranslations();
-  const [typed, setTyped] = useState<string | null>(null);
-  const read = (text: string) => {
-    const percent = /^\s*(\d{1,3})\s*%\s*$/u.exec(text);
-    const amount = percent ? Math.round((gross * Math.min(100, Number(percent[1]))) / 100) : text.trim() === "" ? 0 : parseMoney(text);
-    return amount == null ? null : Math.min(amount, gross);
-  };
-  const bad = typed != null && read(typed) == null;
+  const [percent, setPercent] = useState(value === 0);
   return (
-    <input
-      type="text" value={typed ?? (value ? formatMoney(value, { bare: true }) : "")} disabled={disabled} placeholder={t("clinic.checkout.discountHint")}
-      aria-label={t("clinic.checkout.discount")} aria-invalid={bad || undefined} onFocus={(e) => e.currentTarget.select()}
-      onChange={(e) => { setTyped(e.target.value); const v = read(e.target.value); if (v != null) onChange(v); }} onBlur={() => setTyped(null)}
-      className={`tabular min-w-0 text-right ${inputClass} ${bad ? "border-critical" : ""}`}
-    />
-  );
-}
-
-/** Finds services, packages and pharmacy items in one box. */
-function AddItems({ choices, products, onAdd }: {
-  choices: BookingChoices; products: boolean;
-  onAdd: (row: { kind: LineKind; name: string; refId: string | null; employeeId: string | null; qty: number; price: number; code?: string; expiresOn?: string | null }) => void;
-}) {
-  const t = useTranslations();
-  const [query, setQuery] = useState("");
-  const [found, setFound] = useState<{ products: Array<{ id: string; name: string; brand: string | null; price: number; stock: number }>; packages: Array<{ id: string; name: string; price: number }> }>({ products: [], packages: [] });
-  const [selling, setSelling] = useState<"gift_card" | "credit" | null>(null);
-  const latest = useRef(0);
-  const text = query.trim().toLowerCase();
-  useEffect(() => {
-    const run = ++latest.current;
-    const timer = setTimeout(async () => {
-      const result = text.length >= 2 ? await searchSellableAction(text) : null;
-      if (run === latest.current) setFound(result?.ok ? result.data : { products: [], packages: [] });
-    }, 200);
-    return () => clearTimeout(timer);
-  }, [text]);
-  const services = text.length >= 2 ? choices.services.filter((s) => `${s.name} ${s.code}`.toLowerCase().includes(text)).slice(0, 8) : [];
-  const hit = (key: string, name: string, note: string, price: number, pick: () => void, disabled = false) => (
-    <li key={key}>
-      <button type="button" disabled={disabled} onClick={() => { pick(); setQuery(""); }} className="flex min-h-11 w-full items-center justify-between gap-3 px-3.5 py-1.5 text-left text-sm hover:bg-accent-soft disabled:opacity-50">
-        <span className="min-w-0"><span className="block truncate font-medium">{name}</span><span className="block text-xs text-muted">{note}</span></span>
-        <span className="tabular shrink-0">{formatMoney(price)}</span>
-      </button>
-    </li>
-  );
-  const none = text.length >= 2 && services.length + found.products.length + found.packages.length === 0;
-  return (
-    <div className="p-4">
-      <div className="relative">
-        <Icon name="search" size={18} className="pointer-events-none absolute top-3.5 left-3 text-faint" />
-        <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t(products ? "clinic.checkout.search" : "clinic.checkout.searchServices")} aria-label={t("clinic.checkout.search")} className={`${inputClass} pl-10`} />
-      </div>
-      {text.length >= 2 && (
-        <ul className="mt-1 max-h-80 divide-y divide-rule overflow-y-auto rounded-md border border-rule">
-          {services.map((s) => hit(s.id, s.name, s.category, s.price, () => onAdd({ kind: "service", name: s.name, refId: s.id, employeeId: s.employeeIds?.[0] ?? choices.employees[0]?.id ?? null, qty: 1, price: s.price }), choices.employees.length === 0))}
-          {found.packages.map((p) => hit(p.id, p.name, t("clinic.line.package"), p.price, () => onAdd({ kind: "package", name: p.name, refId: p.id, employeeId: null, qty: 1, price: p.price })))}
-          {found.products.map((p) => hit(p.id, p.name, [p.brand, t("clinic.checkout.stock", { n: p.stock })].filter(Boolean).join(" · "), p.price, () => onAdd({ kind: "product", name: p.name, refId: p.id, employeeId: null, qty: 1, price: p.price }), p.stock <= 0))}
-          {none && <li className="px-3.5 py-3 text-sm text-muted">{t("clinic.checkout.noMatch")}</li>}
-        </ul>
-      )}
-      <div className="mt-2 flex flex-wrap gap-2">
-        <button type="button" className={plain} onClick={() => setSelling("gift_card")}><Icon name="giftCards" size={18} /> {t("clinic.checkout.sellCard")}</button>
-        <button type="button" className={plain} onClick={() => setSelling("credit")}><Icon name="plus" size={18} /> {t("clinic.checkout.sellCredit")}</button>
-      </div>
-      {selling && (
-        <SellMoney
-          kind={selling} onClose={() => setSelling(null)}
-          onAdd={(amount, code, expiresOn) => { onAdd({ kind: selling, name: code, refId: null, employeeId: null, qty: 1, price: amount, code, expiresOn }); setSelling(null); }}
-        />
-      )}
-    </div>
-  );
-}
-
-/** Letters and digits that cannot be mistaken for one another, read off a card. */
-function newCode(): string {
-  const alphabet = "ACDEFGHJKLMNPQRTUVWXY34679";
-  return Array.from(crypto.getRandomValues(new Uint32Array(12)), (n) => alphabet[n % alphabet.length]).join("");
-}
-
-function SellMoney({ kind, onClose, onAdd }: { kind: "gift_card" | "credit"; onClose: () => void; onAdd: (amount: number, code: string, expiresOn: string | null) => void }) {
-  const t = useTranslations();
-  const [amount, setAmount] = useState<number | null>(null);
-  const [code, setCode] = useState(() => (kind === "gift_card" ? newCode() : ""));
-  const [expires, setExpires] = useState("");
-  return (
-    <Dialog
-      title={t(kind === "gift_card" ? "clinic.checkout.sellCard" : "clinic.checkout.sellCredit")} onClose={onClose}
-      footer={<button type="button" className={pill} disabled={!amount || (kind === "gift_card" && code.trim().length < 4)} onClick={() => onAdd(amount!, code.trim().toUpperCase(), expires || null)}>{t("clinic.checkout.add")}</button>}
-    >
-      <div className="flex flex-col gap-4">
-        {kind === "credit" && <p className="text-sm text-muted">{t("clinic.checkout.creditHint")}</p>}
-        <Cell label={t("clinic.checkout.amount")}><MoneyInput value={amount} onChange={setAmount} label={t("clinic.checkout.amount")} /></Cell>
-        {kind === "gift_card" && (
-          <>
-            <Cell label={t("clinic.giftCard.code")}><input value={code} onChange={(e) => setCode(e.target.value)} maxLength={40} className={`font-mono ${inputClass}`} /></Cell>
-            <Cell label={t("clinic.giftCard.expires")}><input type="date" value={expires} onChange={(e) => setExpires(e.target.value)} className={inputClass} /></Cell>
-          </>
-        )}
-      </div>
-    </Dialog>
-  );
-}
-
-/* ------------------------------------------------------------------ step 2 */
-
-type Tip = { employeeId: string; amount: number; kind: "direct" | "withheld" };
-
-function Payment({ ticketId, rows, totals, setTotals, choices, balance, hasClient, onBack }: {
-  ticketId: string; rows: Row[]; totals: Totals; setTotals: (t: Totals) => void; choices: BookingChoices;
-  balance: number | null; hasClient: boolean; onBack: () => void;
-}) {
-  const t = useTranslations();
-  const router = useRouter();
-  const [payments, setPayments] = useState<PaymentInput[]>([]);
-  const [tips, setTips] = useState<Tip[]>([]);
-  const [change, setChange] = useState(0);
-  const [amount, setAmount] = useState<number | null>(null);
-  const [tender, setTender] = useState<Tender>("tunai");
-  const [comment, setComment] = useState("");
-  const [code, setCode] = useState("");
-  const [card, setCard] = useState<{ code: string; balance: number } | null>(null);
-  const [toTip, setToTip] = useState(false);
-  const [failure, setFailure] = useState<Failure | null>(null);
-  const [busy, start] = useTransition();
-
-  const people = [...new Set([...rows.map((r) => r.employeeId).filter((id): id is string => id != null), ...choices.employees.map((e) => e.id)])];
-  const [tipFor, setTipFor] = useState(people[0] ?? "");
-  const [tipAmount, setTipAmount] = useState<number | null>(null);
-  const [tipKind, setTipKind] = useState<Tip["kind"]>("withheld");
-
-  const held = tips.filter((x) => x.kind === "withheld").reduce((s, x) => s + x.amount, 0);
-  const due = totals.total + held - totals.paid;
-  const offered = payments.reduce((s, p) => s + p.amount, 0);
-  const owed = Math.max(0, due - offered);
-  const entered = amount ?? owed;
-  const over = Math.max(0, entered - owed);
-  // Only cash gives change; anything else over the bill is a mistyped amount.
-  const mayAdd = entered > 0 && owed > 0 && (over === 0 || tender === "tunai" || toTip) && (tender !== "gift_card" || code.trim() !== "");
-
-  const addPayment = () => {
-    setFailure(null);
-    const tipIt = toTip && over > 0 && tipFor !== "";
-    if (tipIt) setTips([...tips, { employeeId: tipFor, amount: over, kind: "withheld" }]);
-    else if (over > 0) setChange(change + over);
-    setPayments([...payments, { tender, amount: tipIt ? entered : entered - over, giftCardCode: tender === "gift_card" ? code.trim() : null, comment: comment.trim() || null }]);
-    setAmount(null); setComment(""); setCode(""); setCard(null); setToTip(false);
-  };
-  const close = (allowShortConsumables: boolean) =>
-    start(async () => {
-      const result = await closeAction({ ticketId, payments, tips, allowShortConsumables });
-      if (result.ok) router.push(`/clinic/tickets/${ticketId}?closed=1${change > 0 ? `&change=${change}` : ""}`);
-      else setFailure(result);
-    });
-  const keepAsDeposit = () =>
-    start(async () => {
-      // One at a time, and each that lands leaves the list: a refusal halfway
-      // must not take the first one twice.
-      let left = payments;
-      for (const payment of payments) {
-        const result = await depositAction({ ticketId, payment });
-        if (!result.ok) return setFailure(result);
-        left = left.slice(1);
-        setPayments(left);
-        setTotals({ ...totals, paid: totals.paid + payment.amount });
-      }
-      router.push("/clinic/checkout");
-    });
-
-  const tenders = TENDERS.filter((x) => (x === "client_credit" ? (balance ?? 0) > 0 : x === "pay_later" ? hasClient : true));
-  return (
-    <div className="mx-auto grid w-full max-w-6xl items-start gap-4 p-3 sm:p-5 lg:grid-cols-[1fr_20rem]">
-      <div className="flex min-w-0 flex-col gap-4">
-        <Panel title={t("clinic.checkout.enterPayment")} actions={<span className="text-sm">{t("clinic.checkout.owed")} <span className="tabular font-semibold">{formatMoney(owed)}</span></span>}>
-          <div className="flex flex-col gap-3 p-4">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Cell label={t("clinic.checkout.paidAmount")}><MoneyInput value={amount ?? owed} label={t("clinic.checkout.paidAmount")} onChange={setAmount} /></Cell>
-              <Cell label={t("clinic.checkout.tender")}>
-                <select value={tender} onChange={(e) => { setTender(e.target.value as Tender); setFailure(null); }} className={inputClass}>
-                  {tenders.map((x) => <option key={x} value={x}>{t(`clinic.tender.${x}`)}{x === "client_credit" ? ` (${formatMoney(balance ?? 0)})` : ""}</option>)}
-                </select>
-              </Cell>
-            </div>
-            {tender === "gift_card" && (
-              <div className="flex items-end gap-2">
-                <div className="flex-1"><Cell label={t("clinic.giftCard.code")}><input value={code} onChange={(e) => { setCode(e.target.value); setCard(null); }} className={`font-mono uppercase ${inputClass}`} /></Cell></div>
-                <button
-                  type="button" className={outline} disabled={busy || !code.trim()}
-                  onClick={() => start(async () => {
-                    const result = await giftCardLookupAction(code);
-                    if (!result.ok) return setFailure(result);
-                    setFailure(null); setCard(result.data); setAmount(Math.min(result.data.balance, owed));
-                  })}
-                >
-                  {t("clinic.giftCard.check")}
-                </button>
-              </div>
-            )}
-            {card && <p className="text-sm font-medium">{t("clinic.giftCard.has", { amount: formatMoney(card.balance) })}</p>}
-            {tender === "pay_later" && <p className="text-sm text-muted">{t("clinic.checkout.payLaterHint")}</p>}
-            <Cell label={t("clinic.checkout.comment")}><input value={comment} maxLength={200} onChange={(e) => setComment(e.target.value)} className={inputClass} /></Cell>
-            {over > 0 && owed > 0 && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-surface-2 px-3 text-sm">
-                <label className="flex min-h-11 items-center gap-2.5"><input type="checkbox" checked={toTip} onChange={(e) => setToTip(e.target.checked)} className="h-5 w-5 accent-[var(--accent)]" />{t("clinic.checkout.toTip")}</label>
-                <span className="tabular font-semibold">{t(toTip ? "clinic.checkout.tipIs" : "clinic.checkout.changeIs", { amount: formatMoney(over) })}</span>
-              </div>
-            )}
-            <div className="flex flex-wrap justify-between gap-2">
-              <button type="button" className={outline} onClick={onBack} disabled={busy}>{t("common.back")}</button>
-              <button type="button" className={payments.length && owed === 0 ? outline : pill} disabled={!mayAdd || busy} onClick={addPayment}>{t("clinic.checkout.addPayment")}</button>
-            </div>
-          </div>
-          {payments.length > 0 && (
-            <ul className="divide-y divide-rule border-t border-rule">
-              {payments.map((p, i) => (
-                <li key={`${p.tender}-${i}`} className="flex items-center justify-between gap-2 px-4 py-1 text-sm">
-                  <span className="min-w-0">{t(`clinic.tender.${p.tender}`)}{p.comment ? <span className="text-muted"> · {p.comment}</span> : null}</span>
-                  <span className="flex items-center"><span className="tabular font-medium">{formatMoney(p.amount)}</span>
-                    <button type="button" className={iconButton} aria-label={t("clinic.checkout.removePayment")} onClick={() => { setPayments(payments.filter((_, x) => x !== i)); setChange(0); }}><Icon name="trash" size={18} /></button>
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Panel>
-        {people.length > 0 && (
-          <Panel title={t("clinic.checkout.tips")}>
-            <div className="grid grid-cols-2 items-end gap-2.5 p-4 sm:grid-cols-[1fr_9rem_1fr_auto]">
-              <Cell label={t("clinic.book.with")}>
-                <select value={tipFor} onChange={(e) => setTipFor(e.target.value)} className={inputClass}>
-                  {people.map((id) => <option key={id} value={id}>{choices.employees.find((e) => e.id === id)?.name ?? rows.find((r) => r.employeeId === id)?.name}</option>)}
-                </select>
-              </Cell>
-              <Cell label={t("clinic.checkout.amount")}><MoneyInput value={tipAmount} label={t("clinic.checkout.amount")} onChange={setTipAmount} /></Cell>
-              <Cell label={t("clinic.checkout.tipHow")}>
-                <select value={tipKind} onChange={(e) => setTipKind(e.target.value as Tip["kind"])} className={inputClass}>
-                  <option value="withheld">{t("clinic.checkout.tipWithheld")}</option>
-                  <option value="direct">{t("clinic.checkout.tipDirect")}</option>
-                </select>
-              </Cell>
-              <button type="button" className={outline} disabled={!tipAmount} onClick={() => { setTips([...tips, { employeeId: tipFor, amount: tipAmount!, kind: tipKind }]); setTipAmount(null); }}>{t("clinic.checkout.add")}</button>
-            </div>
-            {tips.length > 0 && (
-              <ul className="divide-y divide-rule border-t border-rule">
-                {tips.map((x, i) => (
-                  <li key={`${x.employeeId}-${i}`} className="flex items-center justify-between px-4 py-1 text-sm">
-                    <span>{choices.employees.find((e) => e.id === x.employeeId)?.name} <span className="text-muted">· {t(x.kind === "direct" ? "clinic.checkout.tipDirect" : "clinic.checkout.tipWithheld")}</span></span>
-                    <span className="flex items-center"><span className="tabular font-medium">{formatMoney(x.amount)}</span>
-                      <button type="button" className={iconButton} aria-label={t("clinic.checkout.removeTip")} onClick={() => setTips(tips.filter((_, y) => y !== i))}><Icon name="trash" size={18} /></button>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Panel>
-        )}
-      </div>
-      <Panel title={t("clinic.checkout.summary")} className="lg:sticky lg:top-24">
-        <dl className="flex flex-col gap-2 p-4 text-sm">
-          {rows.map((r) => (
-            <div key={r.key} className="flex justify-between gap-3"><dt className="min-w-0 text-muted">{lineName(t, r)}{r.qty > 1 ? ` × ${r.qty}` : ""}</dt><dd className="tabular shrink-0">{r.redeems ? t("clinic.ticket.prepaid") : formatMoney(net(r))}</dd></div>
-          ))}
-          <div className="border-t border-rule" />
-          {totals.tax > 0 && <Sum label={t("clinic.checkout.tax")} value={totals.tax} />}
-          {held > 0 && <Sum label={t("clinic.checkout.tips")} value={held} />}
-          <Sum label={t("common.total")} value={totals.total + held} strong />
-          {totals.paid > 0 && <Sum label={t("clinic.checkout.deposit")} value={-totals.paid} />}
-          {offered > 0 && <Sum label={t("clinic.checkout.paidNow")} value={-offered} />}
-          <Sum label={t("clinic.checkout.owed")} value={owed} strong />
-          {change > 0 && <Sum label={t("clinic.checkout.change")} value={change} />}
-          {due < 0 && <p className="text-xs text-muted">{t("clinic.checkout.overpaid", { amount: formatMoney(-due) })}</p>}
-        </dl>
-        <div className="flex flex-col gap-2 p-4 pt-0">
-          <Refusal failure={failure} />
-          {failure?.code === "consumables_short" ? (
-            <button type="button" className={pill} disabled={busy} onClick={() => close(true)}>{t("clinic.checkout.closeShort")}</button>
-          ) : (
-            <button type="button" className={pill} disabled={busy || offered !== Math.max(due, 0)} onClick={() => close(false)}>{busy ? t("common.loading") : t("clinic.checkout.close")}</button>
-          )}
-          {payments.length > 0 && owed > 0 && !payments.some((p) => p.tender === "pay_later")
-            ? <button type="button" className={outline} disabled={busy} onClick={keepAsDeposit}>{t("clinic.checkout.keepDeposit")}</button>
-            : payments.length === 0 && <Link href="/clinic/checkout" className={plain}>{t("clinic.checkout.saveOpen")}</Link>}
-        </div>
-      </Panel>
-    </div>
+    <span className="flex">
+      {percent
+        ? <PercentInput bps={gross > 0 ? Math.round((value * 10_000) / gross) : 0} label={t("clinic.checkout.discount")} disabled={disabled} onChange={(bps) => onChange(Math.round((gross * bps) / 10_000))} className="min-w-0 rounded-r-none" />
+        : <MoneyInput value={value || null} disabled={disabled} label={t("clinic.checkout.discount")} onChange={(v) => onChange(Math.min(v ?? 0, gross))} className="w-full rounded-r-none" />}
+      <select value={percent ? "%" : "Rp"} disabled={disabled} aria-label={t("clinic.checkout.discountBy")} onChange={(e) => setPercent(e.target.value === "%")} className={`-ml-px w-15 shrink-0 rounded-l-none px-1.5! ${inputBase}`}>
+        <option value="%">%</option>
+        <option value="Rp">Rp</option>
+      </select>
+    </span>
   );
 }

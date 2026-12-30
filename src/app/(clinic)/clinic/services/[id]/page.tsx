@@ -5,7 +5,8 @@ import { ClinicError } from "@/lib/dal/clinic/book";
 import { readServiceForm } from "@/lib/dal/clinic/catalogue";
 import { requirePermission } from "@/lib/dal/session";
 import { isUuid } from "@/lib/format/ids";
-import { TitleBar } from "../../../_ui/parts";
+import { RecordBar } from "../../../_ui/parts";
+import { column } from "../../../_ui/styles";
 import { ServiceForm } from "./ServiceForm";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -25,8 +26,8 @@ export default async function ServicePage({ params }: PageProps<"/clinic/service
   if (!data) notFound();
   return (
     <>
-      <TitleBar title={data.service?.name ?? t("clinic.service.new")} />
-      <div className="mx-auto w-full max-w-3xl p-3 sm:p-5"><ServiceForm data={data} /></div>
+      <RecordBar over={data.service ? t("clinic.service.edit") : undefined} title={data.service?.name ?? t("clinic.service.new")} close="/clinic/services" />
+      <div className={column}><ServiceForm data={data} /></div>
     </>
   );
 }

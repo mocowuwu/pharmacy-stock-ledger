@@ -15,6 +15,14 @@ describe("proxy", () => {
     expect(res.headers.get("location")).toBe("http://pharmacy.local/login?next=%2Fitems");
   });
 
+  it("leaves the clinic's public pages open, and nothing that only starts like them", () => {
+    for (const path of ["/book", "/book/visit/abc", "/book/kiosk"]) {
+      expect(proxy(request(path)).headers.get("location")).toBeNull();
+    }
+    expect(proxy(request("/bookkeeping")).headers.get("location")).toContain("/login");
+    expect(proxy(request("/clinic")).headers.get("location")).toContain("/login");
+  });
+
   // Next's request.url is the listen address (localhost); sending the phone
   // there is "localhost refused to connect". The client's own Host wins.
   it("redirects to the host the client used, not the listen address", () => {

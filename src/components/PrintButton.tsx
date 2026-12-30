@@ -8,7 +8,7 @@ export function PrintButton({ label }: { label: string }) {
     <button
       type="button"
       onClick={() => window.print()}
-      className={buttonSecondarySmall}
+      className={`${buttonSecondarySmall} max-sm:min-h-11`}
     >
       {label}
     </button>

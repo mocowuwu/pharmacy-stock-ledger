@@ -127,6 +127,13 @@
       "when": 1798619927332,
       "tag": "0017_clinic",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798636449221,
+      "tag": "0018_clinic_full",
+      "breakpoints": true
     }
   ]
 }

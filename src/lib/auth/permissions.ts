@@ -45,7 +45,8 @@ export const PERMISSION_GROUPS = {
   // The clinic. Seeing the book is seeing your own column; everybody's needs
   // `view_all`. Records hold health data, so they are apart from the contact
   // details the front desk works with. Selling a pharmacy item at the clinic's
-  // checkout still needs `sales.create`, and undoing one `sales.void`.
+  // checkout still needs `sales.create`, undoing one `sales.void`, and giving
+  // one back `sales.return`.
   clinic: [
     "clinic.view",
     "clinic.view_all",
@@ -56,7 +57,13 @@ export const PERMISSION_GROUPS = {
     "clinic.checkout",
     "clinic.price",
     "clinic.void",
+    "clinic.refund",
+    "clinic.edit_closed",
     "clinic.balance",
+    "clinic.drawer",
+    "clinic.expenses",
+    "clinic.payroll",
+    "clinic.marketing",
     "clinic.reports",
     "clinic.manage",
   ],
@@ -118,6 +125,8 @@ export const SENSITIVE_PERMISSIONS: readonly Permission[] = [
   "clinic.records",
   // Puts money on a client's account with no sale behind it.
   "clinic.balance",
+  // Everybody's wages, hours and commission.
+  "clinic.payroll",
 ];
 
 /**
@@ -175,6 +184,7 @@ export const PERMISSION_TEMPLATES = {
     "clinic.requests",
     "clinic.clients",
     "clinic.checkout",
+    "clinic.drawer",
     "items.view",
     "sales.create",
   ],
@@ -189,11 +199,17 @@ export const PERMISSION_TEMPLATES = {
     "clinic.checkout",
     "clinic.price",
     "clinic.void",
+    "clinic.refund",
+    "clinic.edit_closed",
+    "clinic.drawer",
+    "clinic.expenses",
+    "clinic.marketing",
     "clinic.reports",
     "clinic.manage",
     "items.view",
     "sales.create",
     "sales.void",
+    "sales.return",
     "sales.view_all",
   ],
 } as const satisfies Record<string, readonly Permission[]>;

@@ -50,6 +50,12 @@ export type CommitReturnRequest = {
     | "lainnya";
   reason: string;
   notes?: string | null;
+  /**
+   * What each sale line gives back, when the caller knows better than an
+   * average: a clinic ticket discounts line by line, and the sale it leaves
+   * behind only knows the total discount. Never more than the sale took.
+   */
+  refunds?: ReadonlyMap<string, number>;
 };
 
 /** Sequential per day and never reused, like the sale number it mirrors. */
@@ -174,10 +180,22 @@ export async function commitReturn(tx: Database, request: CommitReturnRequest) {
       original.batchStatus === "active" &&
       !isExpired(original.expiryDate);
 
-    return { original, qty, restock, refund: refundFor(original, qty) };
+    return {
+      original, qty, restock,
+      refund: request.refunds?.get(saleLineId) ?? refundFor(original, qty),
+    };
   });
 
   const refundTotal = planned.reduce((sum, p) => sum + p.refund, 0);
+  if (request.refunds) {
+    const [before] = await tx
+      .select({ sum: sql<string>`coalesce(sum(${returns.refundTotal}), 0)` })
+      .from(returns)
+      .where(eq(returns.saleId, request.saleId));
+    if (planned.some((p) => !Number.isInteger(p.refund) || p.refund < 0) || Number(before.sum) + refundTotal > sale.total) {
+      throw new SaleError("invalid_quantity");
+    }
+  }
   const returnDate = today();
   const returnNumber = await nextReturnNumber(tx, returnDate);
 

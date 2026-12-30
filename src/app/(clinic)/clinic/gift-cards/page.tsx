@@ -1,51 +1,53 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { getLocale, getTranslations } from "next-intl/server";
-import { inputClass } from "@/components/ui";
 import { can } from "@/lib/auth/permissions";
-import { listGiftCards } from "@/lib/dal/clinic/checkout";
+import { GIFT_CARD_STATES, listGiftCards } from "@/lib/dal/clinic/checkout";
+import { waitingGiftOrders } from "@/lib/dal/clinic/site";
 import { requirePermission } from "@/lib/dal/session";
 import { formatDate, formatExpiry } from "@/lib/format/date";
 import { formatMoney } from "@/lib/format/money";
-import { outline, Panel, TitleBar } from "../../_ui/parts";
-import { CardSwitch, RegisterCard } from "./GiftCardForms";
+import { Icon } from "../../_ui/icons";
+import { FilterSelect, Records, SearchBox } from "../../_ui/lists";
+import { TitleBar } from "../../_ui/parts";
+import { create } from "../../_ui/styles";
+import { giftCardTabs } from "./tabs";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations();
   return { title: t("clinic.nav.giftCards") };
 }
 
+/** Cards with money on them first: the rest is one choice away. */
 export default async function GiftCardsPage({ searchParams }: PageProps<"/clinic/gift-cards">) {
   const session = await requirePermission("clinic.checkout");
   const t = await getTranslations();
   const locale = (await getLocale()) as "id" | "en";
-  const { q } = await searchParams;
+  const { q, show } = await searchParams;
   const query = typeof q === "string" ? q.slice(0, 40) : "";
-  const cards = await listGiftCards(query);
-  const manage = can(session.grant, "clinic.balance");
+  const state = show === "all" ? undefined : (GIFT_CARD_STATES.find((s) => s === show) ?? "outstanding");
+  // Somebody holding a card asks about that card, whatever is left on it.
+  const [cards, waiting] = await Promise.all([listGiftCards(query, query ? undefined : state), waitingGiftOrders()]);
   return (
     <>
-      <TitleBar title={t("clinic.nav.giftCards")} actions={manage ? <RegisterCard /> : undefined} />
-      <div className="mx-auto w-full max-w-4xl p-3 sm:p-5">
-        <form className="mb-3 flex gap-2.5"><input type="search" name="q" defaultValue={query} placeholder={t("clinic.giftCard.search")} aria-label={t("clinic.giftCard.search")} className={inputClass} /><button className={outline}>{t("common.search")}</button></form>
-        <p className="mb-3 text-sm text-muted">{t("clinic.giftCard.intro")}</p>
-        <Panel>
-          <ul className="divide-y divide-rule">
-            {cards.map((c) => (
-              <li key={c.id} className={`flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-sm ${c.disabledAt ? "text-faint" : ""}`}>
-                <span className="min-w-0">
-                  <span className="font-mono font-semibold tracking-wide">{c.code}</span>
-                  <span className="tabular block text-muted">
-                    {[formatDate(c.createdAt, locale), c.expiresOn ? t("clinic.giftCard.until", { date: formatExpiry(c.expiresOn, locale) }) : null, c.comment, c.disabledAt ? t("clinic.giftCard.off") : null].filter(Boolean).join(" · ")}
-                    {c.ticketId && <Link href={`/clinic/tickets/${c.ticketId}`} className="ml-2 text-accent hover:underline">{t("clinic.receipt.title")}</Link>}
-                  </span>
-                </span>
-                <span className="flex items-center gap-2"><span className="tabular font-semibold">{formatMoney(c.balance)}</span>{manage && <CardSwitch id={c.id} disabled={c.disabledAt != null} />}</span>
-              </li>
-            ))}
-            {cards.length === 0 && <li className="p-6 text-center text-muted">{t("clinic.giftCard.none")}</li>}
-          </ul>
-        </Panel>
+      <TitleBar title={t("clinic.nav.giftCards")} tabs={giftCardTabs(t, waiting, can(session.grant, "clinic.manage"))}>
+        {can(session.grant, "clinic.balance") && <Link href="/clinic/gift-cards/new" className={create}><Icon name="plus" size={18} /> {t("clinic.giftCard.register")}</Link>}
+        <SearchBox placeholder={t("clinic.giftCard.search")} className="w-full sm:w-64" />
+        <FilterSelect name="show" label={t("common.status")} usual="outstanding" options={[...GIFT_CARD_STATES.map((s) => ({ value: s as string, label: t(`clinic.giftCard.state.${s}`) })), { value: "all", label: t("clinic.giftCard.everyState") }]} />
+      </TitleBar>
+      <div className="sm:px-6">
+        <Records
+          columns={[{ label: t("clinic.giftCard.code") }, { label: t("clinic.giftCard.type") }, { label: t("clinic.giftCard.balance"), end: true }, { label: t("clinic.giftCard.expiration") }, { label: t("common.status") }, { label: t("clinic.giftCard.lastUsedOn") }, { label: t("clinic.giftCard.lastClient") }]}
+          rows={cards.map((c) => ({
+            key: c.id, href: `/clinic/gift-cards/${c.id}`, faint: c.state === "off",
+            cells: [
+              c.code, t(c.online ? "clinic.giftCard.digital" : "clinic.giftCard.physical"), <span key="b" className="tabular">{formatMoney(c.balance)}</span>,
+              c.expiresOn ? <span key="e" className="tabular">{formatExpiry(c.expiresOn, locale)}</span> : t("clinic.giftCard.never"), t(`clinic.giftCard.state.${c.state}`),
+              c.lastUsed ? <span key="l" className="tabular">{formatDate(c.lastUsed, locale)}</span> : "", c.lastClient ?? "",
+            ],
+          }))}
+          empty={t(query || state !== "outstanding" ? "clinic.checkout.noMatch" : "clinic.giftCard.none")}
+        />
       </div>
     </>
   );

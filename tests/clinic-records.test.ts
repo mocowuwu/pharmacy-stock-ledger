@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { clients, tickets, treatmentRecords } from "@/db/schema";
 import { saveAppointment } from "@/lib/clinic/book";
 import { assertClientOwns, createClient } from "@/lib/clinic/clients";
-import { referralSources } from "@/lib/clinic/reports";
+import { heardFrom } from "@/lib/clinic/reporting/clients";
 import { addDays, today } from "@/lib/format/date";
 import type { Executor } from "@/lib/stock/ledger";
 import { createTestDb, type TestDb } from "./helpers/db";
@@ -51,9 +51,9 @@ describe("where new clients came from", () => {
     const told = await createClient(ex(), { firstName: "Told", heardFrom: "Instagram" }, { actorId: c.ownerId });
     await db.update(clients).set({ source: "online" }).where(eq(clients.id, web.id));
     await db.update(clients).set({ source: "online" }).where(eq(clients.id, told.id));
-    const rows = await referralSources(ex(), { from: today(), to: today() });
-    expect(rows.find((r) => r.online)).toMatchObject({ source: null, count: 1 });
+    const { tables: [table] } = await heardFrom(ex(), { from: today(), to: today() });
+    expect(table.rows.find((r) => typeof r[0] === "object" && r[0] !== null && "t" in r[0] && r[0].t === "clinic.dash.onlineSource")?.[1]).toBe(1);
     // What the client said wins over how the booking came in.
-    expect(rows.find((r) => r.source === "Instagram")).toMatchObject({ online: false, count: 1 });
+    expect(table.rows.find((r) => r[0] === "Instagram")?.[1]).toBe(1);
   });
 });

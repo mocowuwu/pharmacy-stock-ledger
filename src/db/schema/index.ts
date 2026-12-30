@@ -12,4 +12,8 @@ export * from "./settings";
 export * from "./panel";
 export * from "./dashboard";
 export * from "./attendance";
+export * from "./clinic-base";
 export * from "./clinic";
+export * from "./clinic-money";
+export * from "./clinic-staff";
+export * from "./clinic-messages";

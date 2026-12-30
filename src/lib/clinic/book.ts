@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import {
   clients,
   clinicEmployees,
+  closedDays,
   clinicSettings,
   clinicShiftDays,
   clinicShifts,
@@ -11,6 +12,7 @@ import {
   serviceEmployees,
   serviceResources,
   services,
+  serviceStaffTerms,
   ticketLines,
   ticketLog,
   ticketPayments,
@@ -22,9 +24,12 @@ import { addDay, instantAt, isoWeekday, localDay } from "@/lib/attendance/schedu
 import { pharmacyTimezone, today } from "@/lib/format/date";
 import { lockNumberSeries } from "@/lib/stock/numbering";
 import { ClinicError } from "./errors";
-import { OCCUPYING_STATUSES, OPEN_STATUSES, type Confirmation } from "./enums";
+import { OCCUPYING_STATUSES, OPEN_STATUSES, type Confirmation, type WeekHours } from "./enums";
+import { readOptions } from "./options";
 import {
   bookingIssues,
+  freeWindow,
+  handsOn,
   minutesBetween,
   minutesFrom,
   occurrences,
@@ -34,7 +39,10 @@ import {
   type ProposedLine,
   type Recurrence,
   type RuleSet,
+  type Shift,
 } from "./scheduling";
+import { repriceTicket } from "./pricing";
+import { taxesOf } from "./taxes";
 import { depositFor } from "./totals";
 
 /**
@@ -62,6 +70,8 @@ export type BookingLine = {
   unitPrice?: number | null;
   /** Uses a session of a package the client already paid for. */
   redeemsItemId?: string | null;
+  /** Or a visit their membership includes. */
+  membershipId?: string | null;
 };
 
 export type BookingInput = {
@@ -80,6 +90,10 @@ export type BookingInput = {
   /** Staff have seen the warnings and want it booked anyway. */
   acceptWarnings?: boolean;
   waitlistId?: string | null;
+  /** Who sent them this time, a home visit's address, a video call's link. */
+  referredBy?: string | null;
+  address?: string | null;
+  meetingUrl?: string | null;
 };
 
 export async function loadSettings(tx: Database) {
@@ -139,6 +153,19 @@ export async function nextTicketNumber(tx: Database, on: string): Promise<string
 
 /* ------------------------------------------------------------ availability */
 
+/**
+ * Blocks that still hold their time. One held for a later day of an appointment
+ * goes with it: cancelling the visit frees every day of it at once.
+ */
+export const blockStands = () =>
+  and(
+    isNull(timeBlocks.removedAt),
+    or(
+      isNull(timeBlocks.ticketId),
+      sql`exists (select 1 from ${tickets} k where k.id = ${timeBlocks.ticketId} and k.status in ${[...OCCUPYING_STATUSES]})`,
+    ),
+  );
+
 /** Everything that occupies someone or some room between two instants. */
 export async function loadBusy(
   tx: Database,
@@ -158,6 +185,8 @@ export async function loadBusy(
         resourceId: ticketLines.resourceId,
         start: ticketLines.startsAt,
         end: ticketLines.endsAt,
+        freeFrom: ticketLines.freeFrom,
+        freeTo: ticketLines.freeTo,
         ticketId: tickets.id,
         ticketStart: tickets.startsAt,
         ticketEnd: tickets.endsAt,
@@ -174,27 +203,30 @@ export async function loadBusy(
         ),
       ),
     tx
-      .select()
+      .select({ employeeId: timeBlocks.employeeId, resourceId: timeBlocks.resourceId, startsAt: timeBlocks.startsAt, endsAt: timeBlocks.endsAt, ticketId: timeBlocks.ticketId })
       .from(timeBlocks)
-      .where(
-        and(isNull(timeBlocks.removedAt), lt(timeBlocks.startsAt, to), gt(timeBlocks.endsAt, from)),
-      ),
+      .where(and(blockStands(), lt(timeBlocks.startsAt, to), gt(timeBlocks.endsAt, from))),
   ]);
 
   return [
     ...lines
       .filter((l) => l.ticketId !== excludeTicketId)
-      .map((l) => ({
-        kind: "ticket" as const,
-        employeeId: l.employeeId,
-        resourceId: l.resourceId,
-        start:
-          l.start!.getTime() === l.ticketStart?.getTime() ? minutesFrom(l.start!, -l.before) : l.start!,
-        end: l.end!.getTime() === l.ticketEnd?.getTime() ? minutesFrom(l.end!, l.after) : l.end!,
-      }))
+      .flatMap((l) => {
+        const kind = "ticket" as const;
+        const span = {
+          start: l.start!.getTime() === l.ticketStart?.getTime() ? minutesFrom(l.start!, -l.before) : l.start!,
+          end: l.end!.getTime() === l.ticketEnd?.getTime() ? minutesFrom(l.end!, l.after) : l.end!,
+        };
+        if (!l.freeFrom || !l.freeTo) return [{ kind, employeeId: l.employeeId, resourceId: l.resourceId, ...span }];
+        // Something is setting: the room is held throughout, the person is not.
+        return [
+          { kind, employeeId: null, resourceId: l.resourceId, ...span },
+          ...handsOn({ ...span, free: { start: l.freeFrom, end: l.freeTo } }).map((s) => ({ kind, employeeId: l.employeeId, resourceId: null, ...s })),
+        ];
+      })
       .filter((l) => l.start < to && l.end > from),
-    ...blocks.map((b) => ({
-      kind: "block" as const,
+    ...blocks.filter((b) => !b.ticketId || b.ticketId !== excludeTicketId).map((b) => ({
+      kind: b.ticketId ? ("ticket" as const) : ("block" as const),
       employeeId: b.employeeId,
       resourceId: b.resourceId,
       start: b.startsAt,
@@ -203,38 +235,40 @@ export async function loadBusy(
   ];
 }
 
-export type DayShift = { start: number; end: number } | null;
+export type DayShift = Shift | null;
 
 /** Each person's working hours on each day asked for: the date's own row, or the week's. */
 export async function loadShifts(
   tx: Database,
   days: readonly string[],
 ): Promise<(userId: string, day: string) => DayShift> {
-  const [week, exceptions] = await Promise.all([
+  const [week, closed, exceptions] = await Promise.all([
     tx.select().from(clinicShifts),
+    days.length
+      ? tx.select({ day: closedDays.day }).from(closedDays).where(inArray(closedDays.day, [...days]))
+      : Promise.resolve([]),
     days.length
       ? tx.select().from(clinicShiftDays).where(inArray(clinicShiftDays.day, [...days]))
       : Promise.resolve([]),
   ]);
   const byWeekday = new Map(week.map((r) => [`${r.userId}|${r.weekday}`, r]));
   const byDay = new Map(exceptions.map((r) => [`${r.userId}|${r.day}`, r]));
+  const shut = new Set(closed.map((c) => c.day));
+  const hours = (r: { startMinute: number | null; endMinute: number | null; breakStart: number | null; breakEnd: number | null }): DayShift =>
+    r.startMinute == null ? null : { start: r.startMinute, end: r.endMinute!, breakStart: r.breakStart, breakEnd: r.breakEnd };
   return (userId, day) => {
-    const exception = byDay.get(`${userId}|${day}`);
-    if (exception) {
-      return exception.startMinute == null
-        ? null
-        : { start: exception.startMinute, end: exception.endMinute! };
-    }
-    const row = byWeekday.get(`${userId}|${isoWeekday(day)}`);
-    return row ? { start: row.startMinute, end: row.endMinute } : null;
+    if (shut.has(day)) return null;
+    const row = byDay.get(`${userId}|${day}`) ?? byWeekday.get(`${userId}|${isoWeekday(day)}`);
+    return row ? hours(row) : null;
   };
 }
 
 /** Who may do which services, and which rooms each needs. No rows means no limit. */
 export async function loadLimits(tx: Database, serviceIds: readonly string[]) {
   if (serviceIds.length === 0) return { people: new Map<string, string[]>(), rooms: new Map<string, string[]>() };
-  const [people, rooms] = await Promise.all([
+  const [people, staff, rooms] = await Promise.all([
     tx.select().from(serviceEmployees).where(inArray(serviceEmployees.serviceId, [...serviceIds])),
+    tx.select({ id: clinicEmployees.userId, services: clinicEmployees.services }).from(clinicEmployees),
     tx
       .select({ serviceId: serviceResources.serviceId, resourceId: resources.id })
       .from(serviceResources)
@@ -247,11 +281,66 @@ export async function loadLimits(tx: Database, serviceIds: readonly string[]) {
     for (const row of rows) map.set(key(row), [...(map.get(key(row)) ?? []), value(row)]);
     return map;
   };
+  // Limited from either side: the service names who does it, or the person's own
+  // record names what they do. Both have to agree.
+  const named = group(people, (r) => r.serviceId, (r) => r.userId);
+  if (staff.some((p) => p.services)) {
+    for (const id of serviceIds) {
+      const able = (named.get(id) ?? staff.map((p) => p.id)).filter((who) => staff.find((p) => p.id === who)?.services?.includes(id) ?? true);
+      if (named.has(id) || able.length < staff.length) named.set(id, able);
+    }
+  }
   return {
-    people: group(people, (r) => r.serviceId, (r) => r.userId),
+    people: named,
     rooms: group(rooms, (r) => r.serviceId, (r) => r.resourceId),
   };
 }
+
+/** Whether a room can be used for the whole of a stretch. No hours means always. */
+export function roomOpen(hours: WeekHours | null | undefined, day: string, from: number, to: number): boolean {
+  if (!hours) return true;
+  const on = hours[String(isoWeekday(day))];
+  return on != null && from >= on.start && to <= on.end;
+}
+
+/** What a client last paid for each service, before discounts. Visits that were already covered say nothing. */
+export async function previousPrices(tx: Database, clientId: string, serviceIds: readonly string[]) {
+  if (serviceIds.length === 0) return new Map<string, number>();
+  const rows = await tx
+    .selectDistinctOn([ticketLines.serviceId], { serviceId: ticketLines.serviceId, price: ticketLines.unitPrice })
+    .from(ticketLines)
+    .innerJoin(tickets, eq(tickets.id, ticketLines.ticketId))
+    .where(
+      and(
+        eq(tickets.clientId, clientId), eq(tickets.status, "closed"), eq(ticketLines.kind, "service"),
+        inArray(ticketLines.serviceId, [...new Set(serviceIds)]),
+        isNull(ticketLines.redeemsItemId), isNull(ticketLines.membershipId), isNull(ticketLines.usesPackageId), eq(ticketLines.usesPrepaid, false),
+      ),
+    )
+    .orderBy(ticketLines.serviceId, desc(tickets.closedAt));
+  return new Map(rows.map((r) => [r.serviceId!, r.price]));
+}
+
+/** A video call's address. Only a real web link: it is shown to be pressed. */
+function meetingLink(value: string | null): string | null {
+  const text = value?.trim();
+  if (!text) return null;
+  if (!/^https:\/\/[^\s]{4,500}$/u.test(text)) throw new ClinicError("invalid_link");
+  return text;
+}
+
+/** What a service costs and takes when a particular person does it. */
+export async function loadTerms(tx: Database, serviceIds: readonly string[]) {
+  const rows = serviceIds.length
+    ? await tx.select().from(serviceStaffTerms).where(inArray(serviceStaffTerms.serviceId, [...serviceIds]))
+    : [];
+  const own = new Map(rows.map((r) => [`${r.serviceId}|${r.userId}`, r]));
+  return (service: { id: string; price: number; durationMinutes: number }, userId: string | null) => {
+    const terms = own.get(`${service.id}|${userId}`);
+    return { price: terms?.price ?? service.price, minutes: terms?.durationMinutes ?? service.durationMinutes };
+  };
+}
+export type TermsOf = Awaited<ReturnType<typeof loadTerms>>;
 
 /* ----------------------------------------------------------------- booking */
 
@@ -264,7 +353,7 @@ async function planDay(
   context: {
     serviceRows: Map<string, typeof services.$inferSelect>;
     employeeNames: Map<string, string>;
-    resourceNames: Map<string, string>;
+    resources: Map<string, { name: string; hours: WeekHours | null }>;
     limits: Awaited<ReturnType<typeof loadLimits>>;
     shiftOf: (userId: string, day: string) => DayShift;
     rules: RuleSet;
@@ -293,19 +382,23 @@ async function planDay(
       start: spans[i].start.getTime() === minutesFrom(from, padding.before).getTime() ? from : spans[i].start,
       end: spans[i].end.getTime() === minutesFrom(to, -padding.after).getTime() ? to : spans[i].end,
     };
-    const resourceId = line.resourceId || pickResource(rooms, [...busy, ...taken], held);
+    const endMinute = line.startMinute + line.durationMinutes;
+    const open = (id: string) => roomOpen(context.resources.get(id)?.hours, day, line.startMinute, endMinute);
+    const resourceId = line.resourceId || pickResource(rooms.filter(open), [...busy, ...taken], held);
     if (resourceId) {
       taken.push({ ...held, kind: "ticket", employeeId: null, resourceId });
     }
     return {
       ...spans[i],
+      free: freeWindow(spans[i].start, line.durationMinutes, service),
       day,
       startMinute: line.startMinute,
       employeeId: line.employeeId,
       employeeName: context.employeeNames.get(line.employeeId)!,
       serviceName: service.name,
       resourceId,
-      resourceName: resourceId ? (context.resourceNames.get(resourceId) ?? null) : null,
+      resourceName: resourceId ? (context.resources.get(resourceId)?.name ?? null) : null,
+      resourceClosed: resourceId != null && !open(resourceId),
       needsResource: rooms.length > 0,
       allowed: !people || people.includes(line.employeeId),
       shift: context.shiftOf(line.employeeId, day),
@@ -368,22 +461,37 @@ export async function saveAppointment(tx: Database, input: BookingInput, actor: 
   const recurring = !input.ticketId && input.recurrence;
   const days = recurring ? occurrences(input.day, recurring) : [input.day];
   if (days.length === 0) throw new ClinicError("recurrence_empty");
-  for (const day of days) await lockDay(tx, day);
+  // A service over several days holds its person and a room on the days after
+  // the first, at the same hour and under the same rules.
+  const length = Math.max(...input.lines.map((l) => byId.get(l.serviceId)!.days));
+  if (length > 1 && !actor.id) throw new ClinicError("multi_day_by_staff");
+  if (days.some((day, i) => i > 0 && day < addDay(days[i - 1], length))) throw new ClinicError("recurrence_overlap");
+  const after = (day: string) =>
+    Array.from({ length: length - 1 }, (_, i) => ({
+      day: addDay(day, i + 1), nth: i + 2,
+      input: { ...input, blockBefore: 0, blockAfter: 0, lines: input.lines.filter((l) => byId.get(l.serviceId)!.days > i + 1) },
+    }));
+  const every = [...new Set(days.flatMap((day) => [day, ...after(day).map((a) => a.day)]))].sort();
+  for (const day of every) await lockDay(tx, day);
 
   const now = { instant: new Date(), day: today() };
   const context = {
     serviceRows: byId,
     employeeNames: active,
-    resourceNames: new Map(resourceRows.map((r) => [r.id, r.name])),
+    resources: new Map(resourceRows.map((r) => [r.id, { name: r.name, hours: r.hours }])),
     limits,
-    shiftOf: await loadShifts(tx, days),
+    shiftOf: await loadShifts(tx, every),
     rules: ruleSet(settings),
     now,
   };
 
   const plans = [];
-  for (const day of days) plans.push({ day, ...(await planDay(tx, input, day, context)) });
-  const issues = plans.flatMap((p) => p.issues);
+  for (const day of days) {
+    const held = [];
+    for (const later of after(day)) held.push({ nth: later.nth, ...(await planDay(tx, later.input, later.day, context)) });
+    plans.push({ day, ...(await planDay(tx, input, day, context)), held });
+  }
+  const issues = plans.flatMap((p) => [...p.issues, ...p.held.flatMap((h) => h.issues)]);
   if (issues.some((i) => i.level === "block")) {
     throw new ClinicError("booking_blocked", undefined, issues);
   }
@@ -393,7 +501,11 @@ export async function saveAppointment(tx: Database, input: BookingInput, actor: 
 
   const seriesId = recurring && days.length > 1 ? randomUUID() : null;
   const saved: Array<{ id: string; ticketNumber: string; day: string }> = [];
-  for (const plan of plans) saved.push(await writeAppointment(tx, input, plan, actor, seriesId));
+  for (const plan of plans) {
+    const ticket = await writeAppointment(tx, input, plan, actor, seriesId);
+    saved.push(ticket);
+    if (actor.id) await holdLaterDays(tx, ticket.id, plan.held, actor.id);
+  }
 
   if (input.waitlistId && actor.id) {
     await tx
@@ -404,10 +516,23 @@ export async function saveAppointment(tx: Database, input: BookingInput, actor: 
   return saved;
 }
 
+/** Puts the later days of an appointment on the book, in place of the ones it held before. */
+async function holdLaterDays(tx: Database, ticketId: string, held: Array<{ nth: number; lines: PlannedLine[] }>, actorId: string) {
+  await tx
+    .update(timeBlocks)
+    .set({ removedAt: new Date(), removedBy: actorId })
+    .where(and(eq(timeBlocks.ticketId, ticketId), isNull(timeBlocks.removedAt)));
+  const rows = held.flatMap(({ nth, lines }) =>
+    lines.flatMap((l) => {
+      const row = { startsAt: l.start, endsAt: l.end, description: `${l.serviceName} ${nth}/${l.service.days}`, ticketId, createdBy: actorId };
+      return [{ ...row, employeeId: l.employeeId }, ...(l.resourceId ? [{ ...row, resourceId: l.resourceId }] : [])];
+    }),
+  );
+  if (rows.length) await tx.insert(timeBlocks).values(rows);
+}
+
 /** The price a line is charged at: typed only by those who may, free when redeemed. */
-function linePrice(line: PlannedLine, actor: Actor, previous?: number): number {
-  if (line.input.redeemsItemId) return 0;
-  const listed = previous ?? line.service.price;
+function linePrice(line: PlannedLine, actor: Actor, listed: number): number {
   if (line.input.unitPrice == null || line.input.unitPrice === listed) return listed;
   if (!actor.mayPrice) throw new ClinicError("price_not_allowed");
   if (!Number.isInteger(line.input.unitPrice) || line.input.unitPrice < 0) {
@@ -423,39 +548,65 @@ export async function writeAppointment(
   plan: { day: string; lines: PlannedLine[] },
   actor: Actor,
   seriesId: string | null,
-  /** Set when the client booked it themself. */
-  online?: { status: "requested" | "scheduled" },
+  /** Set when the client booked it themself, at home or at the kiosk. */
+  online?: { status: "requested" | "scheduled"; source?: "online" | "kiosk" },
 ) {
   const startsAt = new Date(Math.min(...plan.lines.map((l) => l.start.getTime())));
   const endsAt = new Date(Math.max(...plan.lines.map((l) => l.end.getTime())));
   let ticketId = input.ticketId ?? null;
   let ticketNumber: string;
   // What a line was already sold at stays its price: raising a service's price
-  // must not raise the bill of someone who booked last week.
-  const agreed = new Map<string, number>();
+  // must not raise the bill of someone who booked last week. The same goes for
+  // what staff took off it, and for a package or membership covering it.
+  const agreed = new Map<string, typeof ticketLines.$inferSelect>();
 
   if (ticketId) {
     const ticket = await lockOpenTicket(tx, ticketId);
     ticketNumber = ticket.ticketNumber;
     const before = await tx.select().from(ticketLines).where(eq(ticketLines.ticketId, ticketId));
     for (const line of before) {
-      if (line.serviceId && !line.redeemsItemId) agreed.set(line.serviceId, line.unitPrice);
+      if (line.kind === "service") agreed.set(line.serviceId!, line);
     }
   } else {
     ticketNumber = "";
   }
 
-  const priced = plan.lines.map((l) => ({
-    line: l,
-    unitPrice: linePrice(l, actor, agreed.get(l.input.serviceId)),
-  }));
+  const termsOf = await loadTerms(tx, plan.lines.map((l) => l.service.id));
+  // What they paid last time is a price staff may always give, if the owner lets it be used at all.
+  const { book: { previousPrice }, site: { videoBase } } = readOptions((await loadSettings(tx)).options);
+  const paidBefore = previousPrice === "off" || !input.clientId
+    ? new Map<string, number>()
+    : await previousPrices(tx, input.clientId, plan.lines.map((l) => l.service.id));
+  const priced = [];
+  for (const line of plan.lines) {
+    const before = agreed.get(line.input.serviceId);
+    const redeemsItemId = line.input.redeemsItemId ?? null;
+    const membershipId = redeemsItemId
+      ? null
+      : line.input.membershipId === undefined ? (before?.membershipId ?? null) : line.input.membershipId;
+    const sold = redeemsItemId || membershipId ? null : before;
+    const cover = {
+      redeemsItemId, membershipId, usesPackageId: sold?.usesPackageId ?? null, usesPrepaid: sold?.usesPrepaid ?? false,
+    };
+    const free = Boolean(redeemsItemId || membershipId || cover.usesPackageId || cover.usesPrepaid);
+    const wasFree = Boolean(before && (before.redeemsItemId || before.membershipId || before.usesPackageId || before.usesPrepaid));
+    const standard = termsOf(line.service, line.employeeId).price;
+    const last = paidBefore.get(line.service.id);
+    const listed = before && !wasFree ? before.unitPrice : previousPrice === "on" ? (last ?? standard) : standard;
+    const unitPrice = free ? 0 : line.input.unitPrice != null && line.input.unitPrice === last ? last : linePrice(line, actor, listed);
+    priced.push({
+      line, unitPrice, free, cover,
+      manualDiscount: free ? 0 : Math.min(before?.manualDiscount ?? 0, unitPrice * (line.input.qty ?? 1)),
+      extraTaxes: await taxesOf(tx, line.service.id),
+    });
+  }
   const deposit =
     input.depositRequired ??
     priced.reduce(
-      (sum, p) => sum + (p.line.input.redeemsItemId ? 0 : depositFor(p.line.service, p.unitPrice * (p.line.input.qty ?? 1))),
+      (sum, p) => sum + (p.free ? 0 : depositFor(p.line.service, p.unitPrice * (p.line.input.qty ?? 1))),
       0,
     );
-  const fields = {
+  const fields: Partial<typeof tickets.$inferInsert> = {
     clientId: input.clientId,
     startsAt,
     endsAt,
@@ -465,7 +616,14 @@ export async function writeAppointment(
     confirmation: input.confirmation ?? ("none" as const),
     notes: input.notes?.trim() || null,
     depositRequired: deposit,
+    ...(input.referredBy !== undefined && { referredBy: input.referredBy === input.clientId ? null : input.referredBy }),
+    ...(input.address !== undefined && { address: input.address?.trim().slice(0, 500) || null }),
+    ...(input.meetingUrl !== undefined && { meetingUrl: meetingLink(input.meetingUrl) }),
   };
+  // A consultation by video needs somewhere to be held. The room's name is
+  // random and says nothing about who is in it.
+  const heldAt = ticketId ? (await tx.select({ url: tickets.meetingUrl }).from(tickets).where(eq(tickets.id, ticketId)))[0]?.url : null;
+  if (videoBase && !fields.meetingUrl && !heldAt && plan.lines.some((l) => l.service.video)) fields.meetingUrl = `${videoBase}/visit-${randomUUID().replaceAll("-", "")}`;
 
   if (ticketId) {
     await tx.update(tickets).set({ ...fields, updatedAt: new Date() }).where(eq(tickets.id, ticketId));
@@ -484,7 +642,7 @@ export async function writeAppointment(
         ticketNumber,
         seriesId,
         createdBy: actor.id,
-        source: online ? "online" : "staff",
+        source: online ? (online.source ?? "online") : "staff",
         status: online?.status ?? "scheduled",
       })
       .returning({ id: tickets.id });
@@ -492,7 +650,7 @@ export async function writeAppointment(
   }
 
   await tx.insert(ticketLines).values(
-    priced.map(({ line, unitPrice }, i) => ({
+    priced.map(({ line, unitPrice, manualDiscount, extraTaxes, cover }, i) => ({
       ticketId: ticketId!,
       kind: "service" as const,
       sortOrder: i,
@@ -502,13 +660,19 @@ export async function writeAppointment(
       resourceId: line.resourceId,
       startsAt: line.start,
       endsAt: line.end,
+      freeFrom: line.free?.start ?? null,
+      freeTo: line.free?.end ?? null,
       qty: line.input.qty ?? 1,
       unitPrice,
+      manualDiscount,
+      discount: manualDiscount,
       taxable: line.service.taxable,
-      redeemsItemId: line.input.redeemsItemId ?? null,
+      extraTaxes,
+      ...cover,
     })),
   );
-  await writeLog(tx, ticketId, actor.id, online ? "booked_online" : input.ticketId ? "edited" : "booked", {
+  await repriceTicket(tx, ticketId);
+  await writeLog(tx, ticketId, actor.id, online ? (online.source === "kiosk" ? "booked_kiosk" : "booked_online") : input.ticketId ? "edited" : "booked", {
     day: plan.day,
     minute: plan.lines[0].startMinute,
     services: plan.lines.map((l) => l.serviceName).join(", "),
@@ -537,6 +701,8 @@ export async function moveAppointment(
     /** The column it was dropped on, and the one it was dragged from. */
     employeeId?: string | null;
     fromEmployeeId?: string | null;
+    /** Dropped on a room's column rather than a person's. */
+    resourceId?: string | null;
     acceptWarnings?: boolean;
   },
   actor: Actor,
@@ -563,12 +729,12 @@ export async function moveAppointment(
             ? input.employeeId
             : l.employeeId!,
         // The room is picked afresh: the one it had may be busy at the new time.
-        resourceId: null,
+        resourceId: input.resourceId ?? null,
         startMinute: input.startMinute + minutesBetween(ticket.startsAt!, l.startsAt!),
         durationMinutes: minutesBetween(l.startsAt!, l.endsAt!),
         qty: l.qty,
         redeemsItemId: l.redeemsItemId,
-        unitPrice: l.redeemsItemId ? null : l.unitPrice,
+        membershipId: l.membershipId,
       })),
       appointmentType: ticket.appointmentType,
       // They agreed to the old time, not to this one.
@@ -585,7 +751,7 @@ export async function moveAppointment(
 
 /* ------------------------------------------------------------------ status */
 
-export async function checkIn(tx: Database, ticketId: string, actorId: string, arrived: boolean) {
+export async function checkIn(tx: Database, ticketId: string, actorId: string | null, arrived: boolean) {
   const ticket = await lockOpenTicket(tx, ticketId);
   const status = arrived ? ("checked_in" as const) : ("scheduled" as const);
   if (ticket.status === status) return ticket;
@@ -689,6 +855,17 @@ export async function saveTimeBlock(tx: Database, input: BlockInput, actorId: st
       })),
     )
     .returning({ id: timeBlocks.id });
+}
+
+/** Takes many blocks off at once, from the list. Ones already gone are passed over. */
+export async function removeTimeBlocks(tx: Database, ids: readonly string[], actorId: string) {
+  if (ids.length === 0) return 0;
+  const removed = await tx
+    .update(timeBlocks)
+    .set({ removedAt: new Date(), removedBy: actorId })
+    .where(and(isNull(timeBlocks.removedAt), inArray(timeBlocks.id, ids.slice(0, 1000))))
+    .returning({ id: timeBlocks.id });
+  return removed.length;
 }
 
 /** Takes a block off the book, alone or with the rest of its series from here on. */

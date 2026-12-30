@@ -1,18 +1,27 @@
 import "server-only";
 
-import { and, asc, desc, eq, exists, gte, inArray, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, exists, gte, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import type { Database } from "@/db";
 import {
+  branches,
   clientNotes,
   clients,
   clinicEmployees,
+  closedDays,
   formResponses,
+  items,
+  promotions,
   resources,
   serviceCategories,
+  serviceConsumables,
   services,
+  serviceStaffTerms,
   ticketLines,
   ticketLog,
   ticketPayments,
+  ticketDiscounts,
+  ticketPromotions,
+  ticketRewards,
   tickets,
   ticketTips,
   stockMovements,
@@ -22,17 +31,20 @@ import {
 } from "@/db/schema";
 import { can } from "@/lib/auth/permissions";
 import type { ActiveSession } from "@/lib/auth/session";
-import { addDay, clockIn, localDay } from "@/lib/attendance/schedule";
+import { addDay, clockIn, isoWeekday, localDay } from "@/lib/attendance/schedule";
 import { pharmacyTimezone } from "@/lib/format/date";
 import {
   checkIn,
   dayRange,
   decideRequest,
+  blockStands,
   loadLimits,
   loadSettings,
   loadShifts,
   moveAppointment,
+  previousPrices,
   removeTimeBlock,
+  removeTimeBlocks,
   saveAppointment,
   saveTimeBlock,
   setConfirmation,
@@ -40,12 +52,20 @@ import {
   type BookingInput,
 } from "@/lib/clinic/book";
 import { activeForms } from "@/lib/clinic/catalogue";
-import { clientBalance, endAppointment, readTotals, redeemable, TICKET_REF, type RefundMode } from "@/lib/clinic/checkout";
+import { standingTips } from "@/lib/clinic/closed";
+import {
+  clientBalance, endAppointment, membershipBenefits, promoteTickets, readTotals, redeemable, saveCheckoutLines, TICKET_REF, type ExtraLine, type RefundMode,
+} from "@/lib/clinic/checkout";
 import { OCCUPYING_STATUSES, type Confirmation } from "@/lib/clinic/enums";
 import { ClinicError } from "@/lib/clinic/errors";
 import { formsNeeded, formStatus } from "@/lib/clinic/forms";
+import { pointsBalance } from "@/lib/clinic/loyalty";
+import { queueVisit, visitShape } from "@/lib/clinic/messages";
+import { loadOptions, readOptions } from "@/lib/clinic/options";
+import { standingDiscounts } from "@/lib/clinic/pricing";
 import { minutesBetween } from "@/lib/clinic/scheduling";
-import { clinicRead, clinicWrite, lineNames, need } from "./write";
+import { saveWaitlist, waitlistRequest, type WaitlistInput } from "@/lib/clinic/waitlist";
+import { clinicRead, clinicWrite, lineNames, need, sendSoon } from "./write";
 
 export { ClinicError };
 
@@ -73,7 +93,7 @@ export async function bookingChoices() {
     db
       .select({ id: clinicEmployees.userId, name: clinicEmployees.displayName, title: clinicEmployees.title })
       .from(clinicEmployees)
-      .where(eq(clinicEmployees.active, true))
+      .where(and(eq(clinicEmployees.active, true), eq(clinicEmployees.onBook, true)))
       .orderBy(asc(clinicEmployees.sortOrder), asc(clinicEmployees.displayName)),
     db
       .select({
@@ -82,6 +102,8 @@ export async function bookingChoices() {
         name: services.name,
         price: services.price,
         minutes: services.durationMinutes,
+        taxable: services.taxable,
+        prepaidOffers: services.prepaidOffers,
         color: serviceCategories.color,
         category: serviceCategories.name,
       })
@@ -95,17 +117,38 @@ export async function bookingChoices() {
       .where(isNull(resources.archivedAt))
       .orderBy(asc(resources.sortOrder), asc(resources.name)),
   ]);
-  const limits = await loadLimits(db, serviceRows.map((s) => s.id));
+  const ids = serviceRows.map((s) => s.id);
+  const [limits, terms, supplies, offers] = await Promise.all([
+    loadLimits(db, ids),
+    db.select().from(serviceStaffTerms),
+    db
+      .select({
+        serviceId: serviceConsumables.serviceId, qty: serviceConsumables.qty, unit: items.unit,
+        name: sql<string>`trim(${items.genericName} || ' ' || coalesce(${items.strength}, ''))`,
+      })
+      .from(serviceConsumables)
+      .innerJoin(items, eq(items.id, serviceConsumables.itemId))
+      .orderBy(asc(items.genericName)),
+    db.select({ id: promotions.id, name: promotions.name }).from(promotions).where(eq(promotions.active, true)).orderBy(asc(promotions.name)),
+  ]);
   return {
     settings: {
       dayStart: settings.dayStart,
       dayEnd: settings.dayEnd,
       slotMinutes: settings.slotMinutes,
       appointmentTypes: settings.appointmentTypes,
+      previousPrice: readOptions(settings.options).book.previousPrice,
     },
     employees: people,
-    services: serviceRows.map((s) => ({ ...s, employeeIds: limits.people.get(s.id) ?? null })),
+    services: serviceRows.map((s) => ({
+      ...s, employeeIds: limits.people.get(s.id) ?? null, roomIds: limits.rooms.get(s.id) ?? [],
+      /** What differs when a particular person does it. */
+      supplies: supplies.filter((x) => x.serviceId === s.id).map(({ name, qty, unit }) => ({ name, qty, unit })),
+      terms: terms.filter((x) => x.serviceId === s.id && (x.price != null || x.durationMinutes != null)).map((x) => ({ userId: x.userId, price: x.price, minutes: x.durationMinutes })),
+    })),
     resources: rooms,
+    /** Running now. Whether one applies is worked out when it is put on a ticket. */
+    promotions: offers,
   };
 }
 export type BookingChoices = Awaited<ReturnType<typeof bookingChoices>>;
@@ -118,10 +161,13 @@ export async function readBook(input: { from: string; days: number }) {
   const days = Array.from({ length: input.days }, (_, i) => addDay(input.from, i));
   const zone = pharmacyTimezone();
 
-  const [shiftOf, people, rows, blocks, rules, waiting, requested] = await Promise.all([
+  const [settings, closed, rooms, shiftOf, staff, rows, blocks, rules, waiting, requested, places] = await Promise.all([
+    loadSettings(db),
+    db.select({ day: closedDays.day, reason: closedDays.reason }).from(closedDays).where(inArray(closedDays.day, days)),
+    db.select({ id: resources.id, name: resources.name, hours: resources.hours, branchId: resources.branchId }).from(resources).where(isNull(resources.archivedAt)).orderBy(asc(resources.sortOrder), asc(resources.name)),
     loadShifts(db, days),
     db
-      .select({ id: clinicEmployees.userId, name: clinicEmployees.displayName })
+      .select({ id: clinicEmployees.userId, name: clinicEmployees.displayName, color: clinicEmployees.color, onBook: clinicEmployees.onBook, branchId: clinicEmployees.branchId })
       .from(clinicEmployees)
       .where(eq(clinicEmployees.active, true))
       .orderBy(asc(clinicEmployees.sortOrder), asc(clinicEmployees.displayName)),
@@ -133,6 +179,7 @@ export async function readBook(input: { from: string; days: number }) {
         source: tickets.source,
         confirmation: tickets.confirmation,
         recurring: sql<boolean>`${tickets.seriesId} is not null`,
+        reminded: sql<boolean>`exists (select 1 from clinic.messages m where m.ticket_id = "clinic"."tickets"."id" and m.kind = 'reminder' and m.status = 'sent')`,
         notes: tickets.notes,
         type: tickets.appointmentType,
         before: tickets.blockBefore,
@@ -144,7 +191,9 @@ export async function readBook(input: { from: string; days: number }) {
         service: ticketLines.name,
         serviceId: ticketLines.serviceId,
         color: serviceCategories.color,
+        serviceColor: services.color,
         employeeId: ticketLines.employeeId,
+        resourceId: ticketLines.resourceId,
         resource: resources.name,
         start: ticketLines.startsAt,
         end: ticketLines.endsAt,
@@ -169,7 +218,7 @@ export async function readBook(input: { from: string; days: number }) {
       .from(timeBlocks)
       .where(
         and(
-          isNull(timeBlocks.removedAt),
+          blockStands(),
           gte(timeBlocks.startsAt, range.from),
           lt(timeBlocks.startsAt, range.to),
           all ? undefined : eq(timeBlocks.employeeId, session.user.id),
@@ -178,7 +227,19 @@ export async function readBook(input: { from: string; days: number }) {
     activeForms(db),
     db.$count(waitlist, eq(waitlist.status, "waiting")),
     db.$count(tickets, eq(tickets.status, "requested")),
+    db.select({ id: branches.id, name: branches.name }).from(branches).where(isNull(branches.archivedAt)).orderBy(asc(branches.sortOrder), asc(branches.name)),
   ]);
+
+  // Somebody taken off the book keeps their column while they still have visits on it.
+  const people = staff.filter((p) => p.onBook || rows.some((r) => r.employeeId === p.id));
+  const look = readOptions(settings.options).book;
+  const fillOf = (r: (typeof rows)[number]) => {
+    const by = {
+      confirmation: look.confirmationColors[r.confirmation], type: r.type ? look.typeColors[r.type] : undefined,
+      service: r.serviceColor, employee: staff.find((p) => p.id === r.employeeId)?.color, category: r.color,
+    };
+    return look.fill.map((key) => by[key]).find(Boolean) ?? r.color ?? "#3a8fb7";
+  };
 
   // Form status needs every answer these clients ever gave to a form in use.
   const clientIds = [...new Set(rows.map((r) => r.clientId).filter((id): id is string => id != null))];
@@ -197,8 +258,13 @@ export async function readBook(input: { from: string; days: number }) {
     days: days.map((day) => ({
       day,
       shifts: Object.fromEntries(people.map((p) => [p.id, shiftOf(p.id, day)])),
+      /** Set when the whole clinic is shut; empty when no reason was written. */
+      closed: closed.some((c) => c.day === day) ? (closed.find((c) => c.day === day)?.reason ?? "") : null,
     })),
-    employees: all ? people : people.filter((p) => p.id === session.user.id),
+    employees: (all ? people : people.filter((p) => p.id === session.user.id)).map(({ id, name, branchId }) => ({ id, name, branchId })),
+    /** The addresses, when there is more than one to choose between. */
+    branches: places.length > 1 ? places : [],
+    rooms: all ? rooms.map((r) => ({ id: r.id, name: r.name, branchId: r.branchId, hours: Object.fromEntries(days.map((day) => [day, r.hours ? (r.hours[String(isoWeekday(day))] ?? null) : undefined])) })) : [],
     waiting,
     requested,
     tiles: rows.map((r) => {
@@ -210,11 +276,15 @@ export async function readBook(input: { from: string; days: number }) {
         source: r.source,
         confirmation: r.confirmation,
         recurring: r.recurring,
+        reminded: r.reminded,
         hasNotes: Boolean(r.notes),
         clientName: r.clientName,
         service: r.service,
-        color: r.color ?? "#3a8fb7",
+        color: fillOf(r),
+        stripe: r.type ? (look.typeColors[r.type] ?? null) : null,
+        type: r.type,
         employeeId: r.employeeId,
+        resourceId: r.resourceId,
         resource: r.resource,
         day: localDay(r.start!, zone),
         start: minuteOf(r.start!),
@@ -236,6 +306,7 @@ export async function readBook(input: { from: string; days: number }) {
       resourceId: b.resourceId,
       description: b.description,
       recurring: b.seriesId != null,
+      ticketId: b.ticketId,
       day: localDay(b.startsAt, zone),
       start: minuteOf(b.startsAt),
       minutes: minutesBetween(b.startsAt, b.endsAt),
@@ -256,7 +327,7 @@ export async function readTicket(ticketId: string) {
   if (!ticket) throw new ClinicError("ticket_not_found");
   const zone = pharmacyTimezone();
 
-  const [lines, payments, tips, log, totals, client, supplies] = await Promise.all([
+  const [lines, payments, tips, log, totals, client, supplies, discounts, promos, rewards] = await Promise.all([
     db
       .select({
         line: ticketLines,
@@ -271,7 +342,7 @@ export async function readTicket(ticketId: string) {
     db
       .select({
         id: ticketPayments.id, kind: ticketPayments.kind, tender: ticketPayments.tender,
-        amount: ticketPayments.amount, comment: ticketPayments.comment,
+        tenderName: ticketPayments.tenderName, amount: ticketPayments.amount, comment: ticketPayments.comment,
         createdAt: ticketPayments.createdAt, by: users.fullName,
       })
       .from(ticketPayments)
@@ -279,10 +350,13 @@ export async function readTicket(ticketId: string) {
       .where(eq(ticketPayments.ticketId, ticketId))
       .orderBy(asc(ticketPayments.createdAt)),
     db
-      .select({ id: ticketTips.id, amount: ticketTips.amount, kind: ticketTips.kind, employee: clinicEmployees.displayName })
+      .select({
+        id: ticketTips.id, amount: ticketTips.amount, kind: ticketTips.kind, employeeId: ticketTips.employeeId,
+        employee: clinicEmployees.displayName, settledAt: ticketTips.settledAt,
+      })
       .from(ticketTips)
       .innerJoin(clinicEmployees, eq(clinicEmployees.userId, ticketTips.employeeId))
-      .where(eq(ticketTips.ticketId, ticketId)),
+      .where(standingTips(ticketId)),
     db
       .select({ id: ticketLog.id, at: ticketLog.at, action: ticketLog.action, detail: ticketLog.detail, by: users.fullName })
       .from(ticketLog)
@@ -292,7 +366,18 @@ export async function readTicket(ticketId: string) {
     readTotals(db, ticketId),
     ticket.clientId ? clientSummary(db, ticket.clientId, ticketId) : Promise.resolve(null),
     db.$count(stockMovements, and(eq(stockMovements.refType, TICKET_REF), eq(stockMovements.refId, ticketId))),
+    db
+      .select({ lineId: ticketDiscounts.lineId, kind: ticketDiscounts.kind, name: ticketDiscounts.name, amount: ticketDiscounts.amount })
+      .from(ticketDiscounts)
+      .where(eq(ticketDiscounts.ticketId, ticketId)),
+    db.select({ id: ticketPromotions.promotionId }).from(ticketPromotions)
+      .where(eq(ticketPromotions.ticketId, ticketId)).orderBy(asc(ticketPromotions.sortOrder)),
+    db.select({ id: ticketRewards.rewardId }).from(ticketRewards).where(eq(ticketRewards.ticketId, ticketId)),
   ]);
+
+  const [referrer] = ticket.referredBy
+    ? await db.select({ id: clients.id, name: sql<string>`trim(${clients.firstName} || ' ' || ${clients.lastName})`, phone: clients.phone }).from(clients).where(eq(clients.id, ticket.referredBy))
+    : [];
 
   // What it closed at, not what today's tax would make of it.
   const settled = ticket.total != null;
@@ -310,6 +395,9 @@ export async function readTicket(ticketId: string) {
     confirmation: ticket.confirmation,
     appointmentType: ticket.appointmentType,
     notes: ticket.notes,
+    address: ticket.address,
+    meetingUrl: ticket.meetingUrl,
+    referredBy: referrer ?? null,
     recurring: ticket.seriesId != null,
     blockBefore: ticket.blockBefore,
     blockAfter: ticket.blockAfter,
@@ -321,6 +409,8 @@ export async function readTicket(ticketId: string) {
     closedAt: ticket.closedAt,
     endReason: ticket.endReason,
     saleId: ticket.saleId,
+    groupId: ticket.groupId,
+    payerClientId: ticket.payerClientId,
     /** Whether closing it took anything from the pharmacy's stock for the treatment. */
     usedSupplies: supplies > 0,
     lines: lines.map(({ line, employee, resource }) => ({
@@ -339,18 +429,34 @@ export async function readTicket(ticketId: string) {
       qty: line.qty,
       unitPrice: line.unitPrice,
       discount: line.discount,
+      manualDiscount: line.manualDiscount,
       taxable: line.taxable,
+      extraTaxes: line.extraTaxes,
       redeemsItemId: line.redeemsItemId,
+      membershipId: line.membershipId,
+      membershipPlanId: line.membershipPlanId,
+      usesPackageId: line.usesPackageId,
+      usesPrepaid: line.usesPrepaid,
+      prepaidServiceId: line.prepaidServiceId,
+      prepaidQty: line.prepaidQty,
+      /** Paid for already, one way or another: it costs nothing here. */
+      covered: line.redeemsItemId != null || line.usesPackageId != null || line.usesPrepaid || (line.kind === "service" && line.membershipId != null),
       giftCardCode: line.giftCardCode,
       giftCardExpiresOn: line.giftCardExpiresOn,
     })),
     payments,
     tips,
     log,
+    discounts,
+    offers: {
+      promotionIds: promos.map((p) => p.id), rewardIds: rewards.map((r) => r.id),
+      skipStanding: ticket.skipStanding, ticketBps: ticket.ticketDiscountBps, ticketAmount: ticket.ticketDiscount,
+    },
     totals: settled
       ? {
           services: ticket.servicesTotal!, products: ticket.productsTotal!, prepaid: totals.prepaid,
           discount: ticket.discount!, tax: ticket.taxAmount!, servicesTax: ticket.servicesTax!,
+          extraTax: ticket.extraTax, extraTaxes: ticket.extraTaxes,
           total: ticket.total!, paid: totals.paid, due: 0,
         }
       : totals,
@@ -382,7 +488,11 @@ async function clientSummary(db: Database, clientId: string, exceptTicket?: stri
       )
       .orderBy(upcoming ? asc(tickets.startsAt) : desc(tickets.startsAt))
       .limit(5);
-  const [balance, notes, upcoming, recent, sessions, answers] = await Promise.all([
+  const [options, standing, membership, points, balance, notes, upcoming, recent, sessions, answers] = await Promise.all([
+    loadOptions(db),
+    standingDiscounts(db, clientId),
+    membershipBenefits(db, clientId),
+    pointsBalance(db, clientId),
     clientBalance(db, clientId),
     db
       .select({ id: clientNotes.id, body: clientNotes.body, popup: clientNotes.popup })
@@ -404,6 +514,11 @@ async function clientSummary(db: Database, clientId: string, exceptTicket?: stri
     phone: client.phone,
     email: client.email,
     remindBy: client.remindBy,
+    category: client.category,
+    /** Discounts they bring to every ticket, and the membership they are on. */
+    standing,
+    membership,
+    points: options.loyalty.enabled ? points : null,
     balance,
     notes,
     upcoming,
@@ -425,11 +540,18 @@ export async function listAppointments(input: {
   to?: string;
   status?: (typeof tickets.$inferSelect)["status"][];
   employeeId?: string;
+  source?: "online";
+  /** Part of a client's name, their phone number, or the visit's own number. */
+  search?: string;
+  newestFirst?: boolean;
   limit?: number;
 }) {
   const { session, db } = await clinicRead("clinic.view");
   const from = input.from ? dayRange(input.from).from : null;
   const to = input.to ? dayRange(input.to).to : null;
+  const text = input.search?.trim().slice(0, 60) ?? "";
+  const like = `%${text.replace(/[\\%_]/gu, "\\$&")}%`;
+  const digits = text.replace(/\D/gu, "").replace(/^(?:0|62)/u, "");
   return db
     .select({
       id: tickets.id,
@@ -440,6 +562,8 @@ export async function listAppointments(input: {
       createdAt: tickets.createdAt,
       type: tickets.appointmentType,
       notes: tickets.notes,
+      address: tickets.address,
+      depositRequired: tickets.depositRequired,
       clientId: clients.id,
       clientName: sql<string | null>`trim(${clients.firstName} || ' ' || ${clients.lastName})`,
       phone: clients.phone,
@@ -454,13 +578,17 @@ export async function listAppointments(input: {
         from ? gte(tickets.startsAt, from) : undefined,
         to ? lt(tickets.startsAt, to) : undefined,
         input.status?.length ? inArray(tickets.status, input.status) : undefined,
+        input.source ? eq(tickets.source, input.source) : undefined,
+        text
+          ? or(sql`trim(${clients.firstName} || ' ' || ${clients.lastName}) ilike ${like}`, sql`${tickets.ticketNumber} ilike ${like}`, digits.length >= 4 ? sql`${clients.phone} like ${`%${digits}%`}` : undefined)
+          : undefined,
         input.employeeId
           ? sql`exists (select 1 from clinic.ticket_lines l where l.ticket_id = "clinic"."tickets"."id" and l.employee_id = ${input.employeeId})`
           : undefined,
         ownOnly(session, db),
       ),
     )
-    .orderBy(asc(tickets.startsAt), asc(tickets.createdAt))
+    .orderBy(...(input.newestFirst ? [desc(tickets.createdAt)] : [asc(tickets.startsAt), asc(tickets.createdAt)]))
     .limit(input.limit ?? 300);
 }
 
@@ -479,6 +607,8 @@ export async function listWaitlist() {
       preferredDay: waitlist.preferredDay,
       fromMinute: waitlist.fromMinute,
       toMinute: waitlist.toMinute,
+      alternatives: waitlist.alternatives,
+      arrivedAt: waitlist.arrivedAt,
       comment: waitlist.comment,
       createdAt: waitlist.createdAt,
     })
@@ -493,11 +623,34 @@ export type WaitlistRow = Awaited<ReturnType<typeof listWaitlist>>[number];
 
 /* ------------------------------------------------------------------ writes */
 
-export async function bookAppointment(input: BookingInput) {
-  return clinicWrite(
+/**
+ * Books, or changes a booking. `extras` are products and packages sold along
+ * with a new one; `promotionIds`, when given, is the whole set it should carry.
+ */
+export async function bookAppointment(input: BookingInput & { extras?: ExtraLine[]; promotionIds?: string[] }) {
+  const saved = await clinicWrite(
     "clinic.book",
-    (tx, session) =>
-      saveAppointment(tx, input, { id: session.user.id, mayPrice: can(session.grant, "clinic.price") }),
+    async (tx, session) => {
+      const before = input.ticketId ? await visitShape(tx, input.ticketId) : null;
+      const rows = await saveAppointment(tx, input, { id: session.user.id, mayPrice: can(session.grant, "clinic.price") });
+      if (!input.ticketId && input.extras?.length) {
+        need(session, "clinic.checkout");
+        // A pharmacy item sold here is a pharmacy sale, and takes the same right.
+        if (input.extras.some((e) => e.kind === "product")) need(session, "sales.create");
+        await saveCheckoutLines(tx, { ticketId: rows[0].id, services: [], extras: input.extras }, { id: session.user.id, mayPrice: can(session.grant, "clinic.price") });
+      }
+      if (input.promotionIds) {
+        const has = await tx.select({ id: ticketPromotions.promotionId }).from(ticketPromotions).where(eq(ticketPromotions.ticketId, rows[0].id));
+        const on = has.map((p) => p.id);
+        const changed = [...on.filter((id) => !input.promotionIds!.includes(id)), ...input.promotionIds.filter((id) => !on.includes(id))];
+        if (changed.length > 0) need(session, "clinic.checkout");
+        for (const id of changed) await promoteTickets(tx, { ticketIds: [rows[0].id], promotionId: id, on: !on.includes(id) }, { id: session.user.id });
+      }
+      // One message for a booking that repeats: ten at once would bury the first.
+      if (!input.ticketId) await queueVisit(tx, "scheduled", rows[0].id, session.user.id);
+      else if ((await visitShape(tx, rows[0].id)) !== before) await queueVisit(tx, "changed", rows[0].id, session.user.id);
+      return rows;
+    },
     (saved) => ({
       action: input.ticketId ? "appointment_edited" : "appointment_booked",
       entityType: "tickets",
@@ -505,17 +658,26 @@ export async function bookAppointment(input: BookingInput) {
       after: { number: saved[0].ticketNumber, day: saved[0].day, visits: saved.length },
     }),
   );
+  sendSoon();
+  return saved;
 }
 
 export async function dragAppointment(input: Parameters<typeof moveAppointment>[1]) {
-  return clinicWrite(
+  const moved = await clinicWrite(
     "clinic.book",
-    (tx, session) => moveAppointment(tx, input, { id: session.user.id }),
+    async (tx, session) => {
+      const before = await visitShape(tx, input.ticketId);
+      const rows = await moveAppointment(tx, input, { id: session.user.id });
+      if ((await visitShape(tx, rows[0].id)) !== before) await queueVisit(tx, "changed", rows[0].id, session.user.id);
+      return rows;
+    },
     (saved) => ({
       action: "appointment_moved", entityType: "tickets", entityId: saved[0].id,
       after: { number: saved[0].ticketNumber, day: input.day, startMinute: input.startMinute },
     }),
   );
+  sendSoon();
+  return moved;
 }
 
 export async function markArrived(ticketId: string, arrived: boolean) {
@@ -537,13 +699,15 @@ export async function confirmAppointment(ticketId: string, confirmation: Confirm
 export async function cancelAppointment(input: {
   ticketId: string; as: "cancelled" | "no_show"; reason?: string | null; refund: RefundMode;
 }) {
-  return clinicWrite(
+  const ended = await clinicWrite(
     "clinic.book",
     async (tx, session) => {
       // Giving a deposit back is handling money, which booking alone is not.
       const totals = await readTotals(tx, input.ticketId);
       if (totals.paid > 0) need(session, "clinic.checkout");
-      return endAppointment(tx, input, session.user.id);
+      const ticket = await endAppointment(tx, input, session.user.id);
+      if (input.as === "cancelled") await queueVisit(tx, "cancelled", ticket.id, session.user.id);
+      return ticket;
     },
     (ticket) => ({
       action: input.as === "no_show" ? "no_show" : "appointment_cancelled",
@@ -551,17 +715,40 @@ export async function cancelAppointment(input: {
       after: { number: ticket.ticketNumber, reason: input.reason, refund: input.refund },
     }),
   );
+  sendSoon();
+  return ended;
 }
 
 export async function decideOnlineRequest(input: { ticketId: string; approve: boolean; reason?: string | null }) {
-  return clinicWrite(
+  const decided = await clinicWrite(
     "clinic.requests",
-    (tx, session) => decideRequest(tx, input, session.user.id),
+    async (tx, session) => {
+      const ticket = await decideRequest(tx, input, session.user.id);
+      await queueVisit(tx, input.approve ? "accepted" : "rejected", ticket.id, session.user.id);
+      return ticket;
+    },
     (ticket) => ({
       action: input.approve ? "request_approved" : "request_rejected",
       entityType: "tickets", entityId: ticket.id, after: { number: ticket.ticketNumber },
     }),
   );
+  sendSoon();
+  return decided;
+}
+
+export async function waitlistOnlineRequest(ticketId: string) {
+  return clinicWrite(
+    "clinic.requests",
+    (tx, session) => waitlistRequest(tx, ticketId, session.user.id),
+    ({ ticket }) => ({ action: "request_waitlisted", entityType: "tickets", entityId: ticketId, after: { number: ticket.ticketNumber } }),
+  );
+}
+
+/** How many are waiting, and the newest, for the notice that pops up on every clinic screen. */
+export async function newestRequest() {
+  const { db } = await clinicRead("clinic.requests");
+  const [row] = await db.select({ count: sql<number>`count(*)::int`, newest: sql<string | null>`max(${tickets.createdAt})::text` }).from(tickets).where(eq(tickets.status, "requested"));
+  return row;
 }
 
 export async function blockTime(input: BlockInput) {
@@ -572,6 +759,48 @@ export async function blockTime(input: BlockInput) {
   );
 }
 
+export async function unblockMany(ids: string[]) {
+  return clinicWrite(
+    "clinic.book",
+    (tx, session) => removeTimeBlocks(tx, ids, session.user.id),
+    (count) => ({ action: "time_unblocked", entityType: "time_blocks", after: { count } }),
+  );
+}
+
+/** Reserved time in a run of days, for the list that clears many at once. */
+export async function listTimeBlocks(input: { from: string; to: string; owner?: string | null }) {
+  const { session, db } = await clinicRead("clinic.view");
+  const zone = pharmacyTimezone();
+  const { from } = dayRange(input.from);
+  const { to } = dayRange(input.to);
+  const own = can(session.grant, "clinic.view_all") ? undefined : eq(timeBlocks.employeeId, session.user.id);
+  const rows = await db
+    .select({
+      id: timeBlocks.id, startsAt: timeBlocks.startsAt, endsAt: timeBlocks.endsAt, description: timeBlocks.description,
+      seriesId: timeBlocks.seriesId, employee: clinicEmployees.displayName, resource: resources.name, by: users.fullName,
+    })
+    .from(timeBlocks)
+    .leftJoin(clinicEmployees, eq(clinicEmployees.userId, timeBlocks.employeeId))
+    .leftJoin(resources, eq(resources.id, timeBlocks.resourceId))
+    .leftJoin(users, eq(users.id, timeBlocks.createdBy))
+    .where(
+      and(
+        blockStands(), gte(timeBlocks.startsAt, from), lt(timeBlocks.startsAt, to), own,
+        input.owner ? or(eq(timeBlocks.employeeId, input.owner), eq(timeBlocks.resourceId, input.owner)) : undefined,
+      ),
+    )
+    .orderBy(asc(timeBlocks.startsAt))
+    .limit(500);
+  return rows.map(({ seriesId, ...r }) => ({ ...r, recurring: seriesId != null, day: localDay(r.startsAt, zone), start: minuteOf(r.startsAt), minutes: minutesBetween(r.startsAt, r.endsAt) }));
+}
+
+/** What this client last paid for these services, when the owner lets that be used. */
+export async function lastPrices(clientId: string, serviceIds: string[]) {
+  const { db } = await clinicRead("clinic.book");
+  if ((await loadOptions(db)).book.previousPrice === "off") return {};
+  return Object.fromEntries(await previousPrices(db, clientId, serviceIds));
+}
+
 export async function unblockTime(input: { blockId: string; following?: boolean }) {
   return clinicWrite(
     "clinic.book",
@@ -580,21 +809,11 @@ export async function unblockTime(input: { blockId: string; following?: boolean 
   );
 }
 
-export async function addToWaitlist(input: {
-  clientId: string; serviceId?: string | null; employeeId?: string | null; preferredDay?: string | null;
-  fromMinute?: number | null; toMinute?: number | null; comment?: string | null;
-}) {
-  if (!input.clientId) throw new ClinicError("client_required");
+export async function writeWaitlist(input: WaitlistInput) {
   return clinicWrite(
     "clinic.book",
-    async (tx, session) => {
-      const [row] = await tx
-        .insert(waitlist)
-        .values({ ...input, comment: input.comment?.trim() || null, createdBy: session.user.id })
-        .returning({ id: waitlist.id });
-      return row;
-    },
-    (row) => ({ action: "waitlist_added", entityType: "waitlist", entityId: row.id }),
+    (tx, session) => saveWaitlist(tx, input, session.user.id),
+    (row) => ({ action: input.id ? "waitlist_edited" : "waitlist_added", entityType: "waitlist", entityId: row.id }),
   );
 }
 
@@ -608,4 +827,31 @@ export async function removeFromWaitlist(id: string) {
         .where(and(eq(waitlist.id, id), eq(waitlist.status, "waiting"))),
     () => ({ action: "waitlist_removed", entityType: "waitlist", entityId: id }),
   );
+}
+
+/** Visits held by video, from today on: who, when, and the room to walk into. */
+export async function videoVisits() {
+  const { session, db } = await clinicRead("clinic.view");
+  const zone = pharmacyTimezone();
+  const from = dayRange(localDay(new Date(), zone)).from;
+  const rows = await db
+    .select({
+      id: tickets.id, number: tickets.ticketNumber, status: tickets.status, confirmation: tickets.confirmation, startsAt: tickets.startsAt, endsAt: tickets.endsAt, url: tickets.meetingUrl,
+      client: sql<string | null>`trim(${clients.firstName} || ' ' || ${clients.lastName})`, phone: clients.phone, email: clients.email, lines: lineNames,
+      employees: sql<string | null>`(select string_agg(distinct e.display_name, ', ') from clinic.ticket_lines l join clinic.employees e on e.user_id = l.employee_id where l.ticket_id = "clinic"."tickets"."id" and l.kind = 'service')`,
+    })
+    .from(tickets)
+    .leftJoin(clients, eq(clients.id, tickets.clientId))
+    .where(and(sql`${tickets.meetingUrl} is not null`, gte(tickets.startsAt, from), inArray(tickets.status, ["requested", "scheduled", "checked_in"]), ownOnly(session, db)))
+    .orderBy(asc(tickets.startsAt))
+    .limit(200);
+  return rows.map((r) => ({ ...r, day: localDay(r.startsAt!, zone), minute: minuteOf(r.startsAt!) }));
+}
+
+/** The kinds of consultation offered by video, for the consults screen. */
+export async function videoServices() {
+  const { db } = await clinicRead("clinic.view");
+  return db
+    .select({ id: services.id, name: services.name, minutes: services.durationMinutes, price: services.price, online: services.onlineBookable })
+    .from(services).where(and(eq(services.video, true), isNull(services.archivedAt))).orderBy(asc(services.sortOrder), asc(services.name));
 }

@@ -1,4 +1,6 @@
 import { AuthenticationError, PermissionError } from "@/lib/dal/session";
+import { SettingsError } from "@/lib/dal/settings";
+import { UserError } from "@/lib/dal/users";
 import { ClinicError } from "@/lib/clinic/errors";
 import type { BookingIssue } from "@/lib/clinic/scheduling";
 import { LedgerError } from "@/lib/stock/ledger";
@@ -31,7 +33,7 @@ export async function attempt<T>(run: () => Promise<T>): Promise<Result<T>> {
     }
     // The pharmacy's own refusals: expired stock, not enough of it, a sale
     // already returned. They keep the words the till uses.
-    if (error instanceof SaleError || error instanceof LedgerError) {
+    if (error instanceof SaleError || error instanceof LedgerError || error instanceof UserError || error instanceof SettingsError) {
       return { ok: false, error: `errors.${error.code}`, code: error.code };
     }
     console.error(error);

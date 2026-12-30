@@ -1,32 +1,44 @@
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import {
+  branches,
   clinicEmployees,
   clinicSettings,
   clinicShiftDays,
   clinicShifts,
+  closedDays,
   forms,
   formServices,
   items,
   packageItems,
+  packageProducts,
   packages,
+  payExceptions,
   resources,
   serviceCategories,
   serviceConsumables,
   serviceEmployees,
   serviceResources,
   services,
+  serviceStaffTerms,
+  serviceTaxes,
+  tickets,
   users,
 } from "@/db/schema";
+import { applyRateBps } from "@/lib/format/money";
 import { ClinicError } from "./errors";
 import { loadSettings } from "./book";
+import { occurrences, type Recurrence } from "./scheduling";
 import {
   FORM_FIELD_TYPES,
   FORM_REQUIREMENTS,
   FORM_TEXT_TYPES,
   type FormField,
   type FormRequirement,
+  PACKAGE_PRICE_MODES,
+  type PackagePriceMode,
   RULE_LEVELS,
+  type WeekHours,
 } from "./enums";
 
 /** What the clinic offers and who works there: services, rooms, people, forms. */
@@ -74,11 +86,34 @@ export type ServiceInput = {
   /** Percent as basis points, fixed as rupiah. */
   depositValue: number;
   onlineBookable: boolean;
+  /** Over how many days it runs. More than one is booked by staff only. */
+  days?: number;
+  /** Held by video: booking it makes the call's link. */
+  video?: boolean;
   /** Empty means everybody may do it. */
   employeeIds: string[];
   resourceIds: string[];
   consumables: Array<{ itemId: string; qty: number }>;
+  /** Minutes hands-on first, then minutes the person is free while it works. */
+  setupMinutes?: number;
+  processingMinutes?: number;
+  color?: string | null;
+  backbar?: number;
+  backbarAfter?: boolean;
+  bonus?: number;
+  prepaidOffers?: Array<{ qty: number; price: number }>;
+  /** What differs when a particular person does it. */
+  terms?: Array<{ userId: string; price: number | null; durationMinutes: number | null; backbar: number | null }>;
+  taxIds?: string[];
+  /** Commission on this service for everybody, instead of their own rate. */
+  commission?: { percent: boolean; value: number } | null;
 };
+
+const minutesIn = (n: number, min: number, max: number) => {
+  if (!Number.isInteger(n) || n < min || n > max) throw new ClinicError("invalid_duration");
+  return n;
+};
+const maybeColour = (value: string | null | undefined) => (value ? colour(value) : null);
 
 export async function saveService(tx: Database, input: ServiceInput, actorId: string) {
   const code = named(input.code).toUpperCase();
@@ -100,7 +135,19 @@ export async function saveService(tx: Database, input: ServiceInput, actorId: st
     taxable: input.taxable,
     depositMode: input.depositMode,
     depositValue,
-    onlineBookable: input.onlineBookable,
+    days: minutesIn(input.days ?? 1, 1, 30),
+    onlineBookable: input.onlineBookable && (input.days ?? 1) === 1,
+    video: input.video ?? false,
+    setupMinutes: minutesIn(input.setupMinutes ?? 0, 0, input.durationMinutes),
+    processingMinutes: minutesIn(input.processingMinutes ?? 0, 0, input.durationMinutes - (input.setupMinutes ?? 0)),
+    color: maybeColour(input.color),
+    backbar: amount(input.backbar ?? 0),
+    backbarAfter: input.backbarAfter ?? false,
+    bonus: amount(input.bonus ?? 0),
+    prepaidOffers: (input.prepaidOffers ?? []).slice(0, 10).map((o) => {
+      if (!Number.isInteger(o.qty) || o.qty < 1 || o.qty > 1000) throw new ClinicError("invalid_quantity");
+      return { qty: o.qty, price: amount(o.price) };
+    }),
   };
   const [service] = input.id
     ? await tx.update(services).set({ ...values, updatedAt: new Date() }).where(eq(services.id, input.id)).returning()
@@ -110,6 +157,30 @@ export async function saveService(tx: Database, input: ServiceInput, actorId: st
   await tx.delete(serviceEmployees).where(eq(serviceEmployees.serviceId, service.id));
   await tx.delete(serviceResources).where(eq(serviceResources.serviceId, service.id));
   await tx.delete(serviceConsumables).where(eq(serviceConsumables.serviceId, service.id));
+  if (input.terms) {
+    await tx.delete(serviceStaffTerms).where(eq(serviceStaffTerms.serviceId, service.id));
+    const terms = input.terms.filter((x) => x.price != null || x.durationMinutes != null || x.backbar != null);
+    if (terms.length) {
+      await tx.insert(serviceStaffTerms).values(terms.map((x) => ({
+        serviceId: service.id, userId: x.userId,
+        price: x.price == null ? null : amount(x.price),
+        durationMinutes: x.durationMinutes == null ? null : minutesIn(x.durationMinutes, 5, 720),
+        backbar: x.backbar == null ? null : amount(x.backbar),
+      })));
+    }
+  }
+  if (input.taxIds) {
+    await tx.delete(serviceTaxes).where(eq(serviceTaxes.serviceId, service.id));
+    if (input.taxIds.length) await tx.insert(serviceTaxes).values([...new Set(input.taxIds)].map((taxId) => ({ serviceId: service.id, taxId })));
+  }
+  if (input.commission !== undefined) {
+    await tx.delete(payExceptions).where(and(isNull(payExceptions.userId), eq(payExceptions.serviceId, service.id)));
+    if (input.commission) {
+      const { percent, value } = input.commission;
+      if (percent && amount(value) > 10_000) throw new ClinicError("invalid_percent");
+      await tx.insert(payExceptions).values({ serviceId: service.id, percent, value: amount(value) });
+    }
+  }
   const people = [...new Set(input.employeeIds)];
   const rooms = [...new Set(input.resourceIds)];
   if (people.length) {
@@ -133,11 +204,35 @@ export async function saveService(tx: Database, input: ServiceInput, actorId: st
   return service;
 }
 
+/** Opening hours by weekday. A weekday that is left out is closed. */
+export function weekHours(hours: WeekHours): WeekHours {
+  const kept: WeekHours = {};
+  for (const [day, on] of Object.entries(hours)) {
+    if (!/^[1-7]$/u.test(day) || !on) continue;
+    checkHours({ startMinute: on.start, endMinute: on.end });
+    kept[day] = { start: on.start, end: on.end };
+  }
+  return kept;
+}
+const position = (n: number) => {
+  if (!Number.isInteger(n) || n < 0 || n > 9999) throw new ClinicError("invalid_quantity");
+  return n;
+};
+
 export async function saveResource(
   tx: Database,
-  input: { id?: string | null; name: string; kind: "room" | "bed" | "chair" | "machine" },
+  input: {
+    id?: string | null; name: string; kind: "room" | "bed" | "chair" | "machine";
+    category?: string | null; hours?: WeekHours | null; sortOrder?: number; branchId?: string | null;
+  },
 ) {
-  const values = { name: named(input.name), kind: input.kind };
+  const values = {
+    name: named(input.name), kind: input.kind,
+    ...(input.category !== undefined && { category: input.category?.trim().slice(0, 80) || null }),
+    ...(input.hours !== undefined && { hours: input.hours && weekHours(input.hours) }),
+    ...(input.sortOrder !== undefined && { sortOrder: position(input.sortOrder) }),
+    ...(input.branchId !== undefined && { branchId: input.branchId }),
+  };
   const [row] = input.id
     ? await tx.update(resources).set(values).where(eq(resources.id, input.id)).returning()
     : await tx.insert(resources).values(values).returning();
@@ -145,18 +240,56 @@ export async function saveResource(
   return row;
 }
 
-export async function savePackage(
-  tx: Database,
-  input: { id?: string | null; name: string; price: number; taxable: boolean; items: Array<{ serviceId: string; qty: number }> },
-  actorId: string,
-) {
-  const contents = new Map<string, number>();
-  for (const i of input.items) {
-    if (!Number.isInteger(i.qty) || i.qty <= 0) throw new ClinicError("invalid_quantity");
-    contents.set(i.serviceId, (contents.get(i.serviceId) ?? 0) + i.qty);
-  }
-  if (contents.size === 0) throw new ClinicError("package_empty");
-  const values = { name: named(input.name), price: amount(input.price), taxable: input.taxable };
+/** Another address the clinic works from. */
+export async function saveBranch(tx: Database, input: { id?: string | null; name: string; address?: string | null; phone?: string | null; sortOrder?: number }) {
+  const values = {
+    name: named(input.name), address: input.address?.trim().slice(0, 300) || null, phone: input.phone?.trim().slice(0, 40) || null,
+    ...(input.sortOrder !== undefined && { sortOrder: position(input.sortOrder) }),
+  };
+  const all = await tx.select({ id: branches.id, name: branches.name }).from(branches);
+  if (all.some((b) => b.id !== input.id && b.name.toLowerCase() === values.name.toLowerCase())) throw new ClinicError("name_taken");
+  const [row] = input.id
+    ? await tx.update(branches).set(values).where(eq(branches.id, input.id)).returning()
+    : await tx.insert(branches).values(values).returning();
+  if (!row) throw new ClinicError("not_found");
+  return row;
+}
+
+export type PackageInput = {
+  id?: string | null;
+  name: string;
+  category?: string | null;
+  priceMode?: PackagePriceMode;
+  price: number;
+  discountBps?: number;
+  taxable: boolean;
+  autoRedeem?: boolean;
+  items: Array<{ serviceId: string; qty: number }>;
+  products?: Array<{ itemId: string; qty: number }>;
+};
+
+export async function savePackage(tx: Database, input: PackageInput, actorId: string) {
+  const count = (list: Array<{ id: string; qty: number }>) => {
+    const contents = new Map<string, number>();
+    for (const i of list) {
+      if (!Number.isInteger(i.qty) || i.qty <= 0) throw new ClinicError("invalid_quantity");
+      contents.set(i.id, (contents.get(i.id) ?? 0) + i.qty);
+    }
+    return contents;
+  };
+  const visits = count(input.items.map((i) => ({ id: i.serviceId, qty: i.qty })));
+  const products = count((input.products ?? []).map((i) => ({ id: i.itemId, qty: i.qty })));
+  if (visits.size + products.size === 0) throw new ClinicError("package_empty");
+  const priceMode = input.priceMode ?? "fixed";
+  const discountBps = priceMode === "percent" ? (input.discountBps ?? 0) : 0;
+  if (!PACKAGE_PRICE_MODES.includes(priceMode)) throw new ClinicError("invalid_setting");
+  if (!Number.isInteger(discountBps) || discountBps < 0 || discountBps > 10_000) throw new ClinicError("invalid_discount");
+  const values = {
+    name: named(input.name), category: input.category?.trim() || null, priceMode, discountBps,
+    price: priceMode === "fixed" ? amount(input.price) : 0, taxable: input.taxable,
+    // Only a visit can be used on the day; a product is simply handed over.
+    autoRedeem: (input.autoRedeem ?? false) && visits.size > 0,
+  };
   const [row] = input.id
     ? await tx.update(packages).set(values).where(eq(packages.id, input.id)).returning()
     : await tx.insert(packages).values({ ...values, createdBy: actorId }).returning();
@@ -164,75 +297,194 @@ export async function savePackage(
   // What was sold keeps its own copy of the contents, so this changes only
   // what the next buyer gets.
   await tx.delete(packageItems).where(eq(packageItems.packageId, row.id));
-  await tx.insert(packageItems).values([...contents].map(([serviceId, qty]) => ({ packageId: row.id, serviceId, qty })));
-  return row;
+  await tx.delete(packageProducts).where(eq(packageProducts.packageId, row.id));
+  if (visits.size > 0) {
+    await tx.insert(packageItems).values([...visits].map(([serviceId, qty]) => ({ packageId: row.id, serviceId, qty })));
+  }
+  if (products.size > 0) {
+    await tx.insert(packageProducts).values([...products].map(([itemId, qty]) => ({ packageId: row.id, itemId, qty })));
+  }
+  return { ...row, price: await priceOfPackage(tx, row) };
+}
+
+/** What everything inside a package costs bought one at a time. */
+export async function contentsPrice(tx: Database, packageId: string): Promise<number> {
+  const [visits] = await tx
+    .select({ sum: sql<string>`coalesce(sum(${packageItems.qty} * ${services.price}), 0)` })
+    .from(packageItems)
+    .innerJoin(services, eq(services.id, packageItems.serviceId))
+    .where(eq(packageItems.packageId, packageId));
+  const [products] = await tx
+    .select({ sum: sql<string>`coalesce(sum(${packageProducts.qty} * ${items.defaultPrice}), 0)` })
+    .from(packageProducts)
+    .innerJoin(items, eq(items.id, packageProducts.itemId))
+    .where(eq(packageProducts.packageId, packageId));
+  return Number(visits.sum) + Number(products.sum);
+}
+
+/** Its price today: its own, or whatever its contents come to now. */
+export async function priceOfPackage(
+  tx: Database,
+  pack: { id: string; priceMode: PackagePriceMode; price: number; discountBps: number },
+): Promise<number> {
+  if (pack.priceMode === "fixed") return pack.price;
+  const full = await contentsPrice(tx, pack.id);
+  return full - applyRateBps(full, pack.priceMode === "percent" ? pack.discountBps : 0);
 }
 
 /* ------------------------------------------------------------------ people */
 
-export type WeekInput = Array<{ weekday: number; startMinute: number; endMinute: number }>;
+export type WeekInput = Array<{ weekday: number; startMinute: number; endMinute: number; breakStart?: number | null; breakEnd?: number | null }>;
 
-export async function saveEmployee(
-  tx: Database,
-  input: {
-    userId: string;
-    displayName: string;
-    title?: string | null;
-    bio?: string | null;
-    onlineBookable: boolean;
-    active: boolean;
-    week: WeekInput;
-  },
-  actorId: string,
-) {
+export type EmployeeInput = {
+  userId: string;
+  displayName: string;
+  title?: string | null;
+  bio?: string | null;
+  onlineBookable: boolean;
+  active: boolean;
+  /** Left out, the usual week stays as it is; somebody new gets Monday to Friday. */
+  week?: WeekInput;
+  /** Left out, whatever is stored stays. */
+  details?: {
+    onBook: boolean;
+    /** Among the team on the website and the tablet. */
+    onSite: boolean;
+    contractor: boolean;
+    color: string | null;
+    email: string | null;
+    phone: string | null;
+    address: string | null;
+    birthday: string | null;
+    hiredOn: string | null;
+    leftOn: string | null;
+    notifyEmail: boolean;
+    /** The only services they do; null is every one. */
+    services: string[] | null;
+    branchId: string | null;
+    sortOrder: number;
+  };
+};
+
+type Hours = { startMinute: number; endMinute: number; breakStart?: number | null; breakEnd?: number | null };
+function checkHours(h: Hours) {
+  const inside = (n: number) => Number.isInteger(n) && n >= 0 && n <= 1440;
+  if (!inside(h.startMinute) || !inside(h.endMinute) || h.endMinute <= h.startMinute) throw new ClinicError("invalid_time");
+  if ((h.breakStart == null) !== (h.breakEnd == null)) throw new ClinicError("invalid_break");
+  if (h.breakStart != null && !(h.breakStart >= h.startMinute && h.breakEnd! > h.breakStart && h.breakEnd! <= h.endMinute)) {
+    throw new ClinicError("invalid_break");
+  }
+}
+
+export async function saveEmployee(tx: Database, input: EmployeeInput, actorId: string) {
   const [user] = await tx.select({ id: users.id, kind: users.kind }).from(users).where(eq(users.id, input.userId));
   // An attendee account holds no permission and never signs in here.
   if (!user || user.kind === "attendee") throw new ClinicError("employee_not_found");
-  for (const day of input.week) {
-    if (day.weekday < 1 || day.weekday > 7 || day.startMinute < 0 || day.endMinute > 1440 || day.endMinute <= day.startMinute) {
-      throw new ClinicError("invalid_time");
-    }
-  }
+  const d = input.details;
+  const day = (value: string | null) => {
+    if (!value) return null;
+    if (!/^\d{4}-\d{2}-\d{2}$/u.test(value)) throw new ClinicError("invalid_date");
+    return value;
+  };
+  if (d?.hiredOn && d.leftOn && d.leftOn < d.hiredOn) throw new ClinicError("invalid_date");
+  if (d?.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(d.email.trim())) throw new ClinicError("invalid_email");
+  if (d?.notifyEmail && !d.email?.trim()) throw new ClinicError("invalid_email");
   const values = {
     displayName: named(input.displayName),
     title: input.title?.trim() || null,
     bio: input.bio?.trim() || null,
     onlineBookable: input.onlineBookable,
     active: input.active,
+    ...(d && {
+      onBook: d.onBook, onSite: d.onSite, contractor: d.contractor, color: maybeColour(d.color), email: d.email?.trim() || null, phone: d.phone?.trim() || null,
+      address: d.address?.trim() || null, birthday: day(d.birthday), hiredOn: day(d.hiredOn), leftOn: day(d.leftOn), notifyEmail: d.notifyEmail,
+      services: d.services ? [...new Set(d.services)] : null, branchId: d.branchId || null, sortOrder: Math.trunc(d.sortOrder) || 0,
+    }),
   };
+  const known = await tx.$count(clinicEmployees, eq(clinicEmployees.userId, input.userId));
   const [row] = await tx
     .insert(clinicEmployees)
     .values({ userId: input.userId, ...values, createdBy: actorId })
     .onConflictDoUpdate({ target: clinicEmployees.userId, set: { ...values, updatedAt: new Date() } })
     .returning();
-  await tx.delete(clinicShifts).where(eq(clinicShifts.userId, input.userId));
-  if (input.week.length) {
-    await tx.insert(clinicShifts).values(input.week.map((d) => ({ userId: input.userId, ...d })));
-  }
+  const week = input.week ?? (known ? null : [1, 2, 3, 4, 5].map((weekday) => ({ weekday, startMinute: 540, endMinute: 1020 })));
+  if (week) await saveWeek(tx, input.userId, week);
   return row;
 }
 
-/** One date that differs: other hours, or a day off. Null hours is a day off. */
-export async function saveShiftDay(
-  tx: Database,
-  input: { userId: string; day: string; hours: { start: number; end: number } | null; reason?: string | null },
-  actorId: string,
-) {
-  if (!/^\d{4}-\d{2}-\d{2}$/u.test(input.day)) throw new ClinicError("invalid_time");
-  if (input.hours && (input.hours.start < 0 || input.hours.end > 1440 || input.hours.end <= input.hours.start)) {
-    throw new ClinicError("invalid_time");
+/** The hours somebody usually works. */
+export async function saveWeek(tx: Database, userId: string, week: WeekInput) {
+  if (new Set(week.map((d) => d.weekday)).size !== week.length) throw new ClinicError("invalid_time");
+  for (const day of week) {
+    if (!Number.isInteger(day.weekday) || day.weekday < 1 || day.weekday > 7) throw new ClinicError("invalid_time");
+    checkHours(day);
   }
+  await tx.delete(clinicShifts).where(eq(clinicShifts.userId, userId));
+  if (week.length) await tx.insert(clinicShifts).values(week.map((w) => ({ userId, ...w })));
+}
+
+/** Visits still to come that only this person was going to do. */
+export async function futureVisits(tx: Database, userId: string) {
+  return tx
+    .select({
+      id: tickets.id, number: tickets.ticketNumber, startsAt: tickets.startsAt,
+      shared: sql<boolean>`exists (select 1 from clinic.ticket_lines l where l.ticket_id = "clinic"."tickets"."id" and l.kind = 'service' and l.employee_id <> ${userId})`,
+    })
+    .from(tickets)
+    .where(
+      and(
+        inArray(tickets.status, ["requested", "scheduled"]),
+        gt(tickets.startsAt, new Date()),
+        sql`exists (select 1 from clinic.ticket_lines l where l.ticket_id = "clinic"."tickets"."id" and l.kind = 'service' and l.employee_id = ${userId})`,
+      ),
+    )
+    .orderBy(asc(tickets.startsAt));
+}
+
+export type ShiftDayInput = {
+  userId: string;
+  day: string;
+  /** Null is a day off. */
+  hours: { start: number; end: number; breakStart?: number | null; breakEnd?: number | null } | null;
+  reason?: string | null;
+  /** The same on later dates too, one row each, so any one can be changed alone. */
+  recurrence?: Recurrence | null;
+};
+
+/** One date that differs: other hours, or a day off. Null hours is a day off. */
+export async function saveShiftDay(tx: Database, input: ShiftDayInput, actorId: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/u.test(input.day)) throw new ClinicError("invalid_time");
+  const hours = input.hours && {
+    startMinute: input.hours.start, endMinute: input.hours.end, breakStart: input.hours.breakStart ?? null, breakEnd: input.hours.breakEnd ?? null,
+  };
+  if (hours) checkHours(hours);
+  const days = input.recurrence ? occurrences(input.day, input.recurrence) : [input.day];
+  if (days.length === 0) throw new ClinicError("recurrence_empty");
   const values = {
-    startMinute: input.hours?.start ?? null,
-    endMinute: input.hours?.end ?? null,
+    ...(hours ?? { startMinute: null, endMinute: null, breakStart: null, breakEnd: null }),
     reason: input.reason?.trim() || null,
     updatedBy: actorId,
     updatedAt: new Date(),
   };
-  await tx
-    .insert(clinicShiftDays)
-    .values({ userId: input.userId, day: input.day, ...values })
-    .onConflictDoUpdate({ target: [clinicShiftDays.userId, clinicShiftDays.day], set: values });
+  for (const day of days) {
+    await tx
+      .insert(clinicShiftDays)
+      .values({ userId: input.userId, day, ...values })
+      .onConflictDoUpdate({ target: [clinicShiftDays.userId, clinicShiftDays.day], set: values });
+  }
+  return days.length;
+}
+
+/** The whole clinic shut on a date, or open again. */
+export async function setClosedDay(tx: Database, input: { day: string; closed: boolean; reason?: string | null }, actorId: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/u.test(input.day)) throw new ClinicError("invalid_date");
+  if (!input.closed) {
+    await tx.delete(closedDays).where(eq(closedDays.day, input.day));
+    return;
+  }
+  const reason = input.reason?.trim().slice(0, 200) || null;
+  await tx.insert(closedDays).values({ day: input.day, reason, createdBy: actorId })
+    .onConflictDoUpdate({ target: closedDays.day, set: { reason } });
 }
 
 /** Back to the usual week on that date. */
@@ -297,12 +549,17 @@ export type FormInput = {
   requirement: FormRequirement;
   expiresMonths?: number | null;
   serviceIds: string[];
+  /** Sent by itself to whoever books a service that needs it. */
+  autoSend?: boolean;
+  showLogo?: boolean;
+  /** Kept as it is, half written: not offered, not asked for. */
+  draft?: boolean;
 };
 
 const NEEDS_OPTIONS = new Set(["single", "multiple", "dropdown"]);
 
 /** Keeps only what a field may hold: this arrives as JSON from the builder. */
-export function cleanFields(fields: readonly FormField[]): FormField[] {
+export function cleanFields(fields: readonly FormField[], draft = false): FormField[] {
   const seen = new Set<string>();
   return fields.map((field) => {
     if (!FORM_FIELD_TYPES.includes(field.type) || !/^[a-z0-9-]{1,40}$/iu.test(field.id) || seen.has(field.id)) {
@@ -310,11 +567,11 @@ export function cleanFields(fields: readonly FormField[]): FormField[] {
     }
     seen.add(field.id);
     const label = String(field.label ?? "").trim().slice(0, 4000);
-    if (!label && field.type !== "separator") throw new ClinicError("form_label_required");
+    if (!label && field.type !== "separator" && !draft) throw new ClinicError("form_label_required");
     const options = NEEDS_OPTIONS.has(field.type)
       ? (field.options ?? []).map((o) => String(o).trim()).filter(Boolean)
       : undefined;
-    if (options && options.length === 0) throw new ClinicError("form_options_required");
+    if (options && options.length === 0 && !draft) throw new ClinicError("form_options_required");
     return {
       id: field.id,
       type: field.type,
@@ -327,13 +584,14 @@ export function cleanFields(fields: readonly FormField[]): FormField[] {
 
 export async function saveForm(tx: Database, input: FormInput, actorId: string) {
   if (!FORM_REQUIREMENTS.includes(input.requirement)) throw new ClinicError("form_invalid");
-  const fields = cleanFields(input.fields);
-  if (fields.length === 0) throw new ClinicError("form_empty");
+  const draft = input.draft === true;
+  const fields = cleanFields(input.fields, draft);
+  if (fields.length === 0 && !draft) throw new ClinicError("form_empty");
   const expiresMonths = input.requirement === "expires" ? (input.expiresMonths ?? 0) : null;
   if (expiresMonths != null && (!Number.isInteger(expiresMonths) || expiresMonths < 1 || expiresMonths > 60)) {
     throw new ClinicError("form_expiry_required");
   }
-  if (input.requirement !== "none" && input.serviceIds.length === 0) throw new ClinicError("form_services_required");
+  if (input.requirement !== "none" && input.serviceIds.length === 0 && !draft) throw new ClinicError("form_services_required");
   const values = {
     name: named(input.name),
     subheading: input.subheading?.trim() || null,
@@ -341,6 +599,9 @@ export async function saveForm(tx: Database, input: FormInput, actorId: string) 
     fields,
     requirement: input.requirement,
     expiresMonths,
+    autoSend: input.autoSend === true && input.requirement !== "none",
+    showLogo: input.showLogo === true,
+    draft,
   };
   const [row] = input.id
     ? await tx.update(forms).set({ ...values, updatedAt: new Date() }).where(eq(forms.id, input.id)).returning()
@@ -352,10 +613,10 @@ export async function saveForm(tx: Database, input: FormInput, actorId: string) 
   return row;
 }
 
-/** The forms in force, each with the services it is asked for. */
-export async function activeForms(tx: Database) {
+/** The forms in force, each with the services it is asked for. Drafts only for whoever is writing them. */
+export async function activeForms(tx: Database, options: { drafts?: boolean } = {}) {
   const [rows, links] = await Promise.all([
-    tx.select().from(forms).where(isNull(forms.archivedAt)).orderBy(asc(forms.name)),
+    tx.select().from(forms).where(and(isNull(forms.archivedAt), options.drafts ? undefined : eq(forms.draft, false))).orderBy(asc(forms.name)),
     tx.select().from(formServices),
   ]);
   return rows.map((f) => ({ ...f, serviceIds: links.filter((l) => l.formId === f.id).map((l) => l.serviceId) }));

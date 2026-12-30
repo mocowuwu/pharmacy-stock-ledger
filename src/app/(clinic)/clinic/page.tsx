@@ -25,7 +25,7 @@ export default async function BookPage({ searchParams }: PageProps<"/clinic">) {
   const query = await searchParams;
   const today = todayIn();
   const day = dayParam(query.day, today);
-  const view = query.view === "week" ? "week" : "day";
+  const view = query.view === "week" || query.view === "rooms" ? query.view : "day";
   const mayBook = can(session.grant, "clinic.book");
 
   const choices = await bookingChoices();
@@ -35,7 +35,9 @@ export default async function BookPage({ searchParams }: PageProps<"/clinic">) {
     // "Book" on a client's profile lands here with the client already chosen.
     mayBook && typeof query.book === "string" && isUuid(query.book) ? pickClient(query.book) : Promise.resolve(null),
   ]);
-  const employeeId = book.employees.some((e) => e.id === query.employee) ? String(query.employee) : null;
+  const asked = typeof query.employee === "string" ? query.employee.split(",") : [];
+  const people = book.employees.filter((e) => asked.includes(e.id)).map((e) => e.id);
+  const branchId = book.branches.some((b) => b.id === query.branch) ? String(query.branch) : null;
   const now = new Date();
   return (
     // The book fills the screen between the bars and scrolls inside itself.
@@ -44,11 +46,13 @@ export default async function BookPage({ searchParams }: PageProps<"/clinic">) {
       <style>{"@media print { @page { size: A4 landscape; margin: 10mm; } }"}</style>
       <BookTabs grant={session.grant} />
       <BookScreen
-        book={book} choices={choices} waitlist={waitlist} day={day} view={view} employeeId={employeeId} today={today} bookFor={bookFor}
+        book={book} choices={choices} waitlist={waitlist} day={day} view={view} people={people} branchId={branchId} today={today} bookFor={bookFor}
+        openTicket={typeof query.ticket === "string" && isUuid(query.ticket) ? query.ticket : null}
         nowMinute={parseClock(clockIn(now, pharmacyTimezone())) ?? 0} brand={settings.businessName || t("app.name")}
         rights={{
           book: mayBook, addClient: can(session.grant, "clinic.clients"), checkout: can(session.grant, "clinic.checkout"),
-          price: can(session.grant, "clinic.price"), requests: can(session.grant, "clinic.requests"),
+          price: can(session.grant, "clinic.price"), products: can(session.grant, "sales.create"),
+          records: can(session.grant, "clinic.records"), manage: can(session.grant, "clinic.manage"), requests: can(session.grant, "clinic.requests"),
         }}
       />
     </div>

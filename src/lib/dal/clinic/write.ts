@@ -1,10 +1,12 @@
 import "server-only";
 
 import { sql } from "drizzle-orm";
+import { after } from "next/server";
 import { getDb, type Database } from "@/db";
 import { recordAudit } from "@/lib/audit";
 import type { ActiveSession } from "@/lib/auth/session";
 import { can, type Permission } from "@/lib/auth/permissions";
+import { clinicRound } from "@/lib/clinic/clock";
 import { assertPermission, PermissionError } from "../session";
 import { getSettings } from "../settings";
 
@@ -51,6 +53,9 @@ export async function clinicRead(permission: Permission) {
   await getSettings();
   return { session, db: await getDb() };
 }
+
+/** Sends what a change has just written, once the answer has gone back to the screen. */
+export const sendSoon = () => after(clinicRound);
 
 export function need(session: ActiveSession, permission: Permission) {
   if (!can(session.grant, permission)) throw new PermissionError(permission);

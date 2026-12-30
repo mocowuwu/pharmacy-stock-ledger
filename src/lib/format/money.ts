@@ -166,3 +166,8 @@ export function splitInclusiveTax(
   const tax = Math.round((gross * rateBps) / (10_000 + rateBps));
   return { net: gross - tax, tax };
 }
+
+/** Basis points as a percentage: `1250` is `12,5%`, the way Indonesia writes it. */
+export function formatRateBps(rateBps: number): string {
+  return `${String(rateBps / 100).replace(".", ",")}%`;
+}

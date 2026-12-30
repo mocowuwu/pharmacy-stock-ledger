@@ -1,13 +1,16 @@
 import "server-only";
 
-import { and, asc, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNotNull, isNull, lt, ne, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import {
   balanceEntries,
   clientNotes,
   clientPhotos,
   clients,
   formResponses,
+  formFiles,
   forms,
+  ticketLines,
   tickets,
   treatmentRecords,
   users,
@@ -16,6 +19,7 @@ import { can } from "@/lib/auth/permissions";
 import { clientBalance, redeemable } from "@/lib/clinic/checkout";
 import {
   assertClientOwns,
+  changesDiscount,
   clientMatches,
   createClient,
   mergeClients,
@@ -24,9 +28,13 @@ import {
   type ClientInput,
 } from "@/lib/clinic/clients";
 import { ClinicError } from "@/lib/clinic/errors";
-import { FORM_TEXT_TYPES, type PHOTO_KINDS } from "@/lib/clinic/enums";
-import { unanswered } from "@/lib/clinic/forms";
-import { clinicRead, clinicWrite, lineNames } from "./write";
+import type { PHOTO_KINDS } from "@/lib/clinic/enums";
+import { IMAGE_MIMES, MAX_IMAGE_BYTES, sniff } from "@/lib/clinic/files";
+import { takeForm, type FormAnswers, type FormFileInput } from "@/lib/clinic/answers";
+import { membershipsOf } from "@/lib/clinic/memberships";
+import { addDay, instantAt } from "@/lib/attendance/schedule";
+import { pharmacyTimezone } from "@/lib/format/date";
+import { clinicRead, clinicWrite, lineNames, need } from "./write";
 
 const nameOf = sql<string>`trim(${clients.firstName} || ' ' || ${clients.lastName})`;
 
@@ -45,23 +53,38 @@ export async function pickClient(clientId: string) {
   return row ?? null;
 }
 
-export async function listClients(input: { query?: string; archived?: boolean; page?: number }) {
+export const CLIENT_SORTS = ["name", "recent", "newest"] as const;
+export type ClientSort = (typeof CLIENT_SORTS)[number];
+
+/** Categories and sources already in use, offered while typing a new one. */
+export async function clientWords() {
+  const { db } = await clinicRead("clinic.clients");
+  const words = async (column: typeof clients.category | typeof clients.heardFrom) =>
+    (await db.selectDistinct({ word: column }).from(clients).where(isNotNull(column))).map((r) => r.word!).sort((a, b) => a.localeCompare(b));
+  const [categories, sources] = await Promise.all([words(clients.category), words(clients.heardFrom)]);
+  return { categories, sources };
+}
+
+export async function listClients(input: { query?: string; archived?: boolean; page?: number; category?: string; sort?: ClientSort }) {
   const { db } = await clinicRead("clinic.clients");
   const size = 50;
   const where = and(
     input.archived ? and(isNotNull(clients.archivedAt), isNull(clients.mergedInto)) : isNull(clients.archivedAt),
     clientMatches(input.query ?? ""),
+    input.category ? eq(clients.category, input.category) : undefined,
   );
+  const byName = [asc(sql`lower(${clients.firstName})`), asc(sql`lower(${clients.lastName})`)];
+  const lastVisit = sql<string | null>`(select max(t.closed_at) from clinic.tickets t where t.client_id = "clinic"."clients"."id" and t.status = 'closed')`;
   const [rows, total] = await Promise.all([
     db
       .select({
         id: clients.id, number: clients.clientNumber, firstName: clients.firstName, lastName: clients.lastName,
         phone: clients.phone, email: clients.email, category: clients.category,
-        lastVisit: sql<string | null>`(select max(t.closed_at) from clinic.tickets t where t.client_id = "clinic"."clients"."id" and t.status = 'closed')`,
+        lastVisit,
       })
       .from(clients)
       .where(where)
-      .orderBy(asc(sql`lower(${clients.firstName})`), asc(sql`lower(${clients.lastName})`))
+      .orderBy(...(input.sort === "recent" ? [sql`${lastVisit} desc nulls last`] : input.sort === "newest" ? [desc(clients.createdAt)] : byName))
       .limit(size)
       .offset(((input.page ?? 1) - 1) * size),
     db.$count(clients, where),
@@ -74,7 +97,7 @@ export async function readClient(clientId: string) {
   const [client] = await db.select().from(clients).where(eq(clients.id, clientId));
   if (!client) throw new ClinicError("client_not_found");
   const records = can(session.grant, "clinic.records");
-  const [balance, notes, visits, sessions, referrer, entries, stats] = await Promise.all([
+  const [balance, notes, visits, sessions, referrer, entries, stats, member, bought, sent] = await Promise.all([
     clientBalance(db, clientId),
     db
       .select({ id: clientNotes.id, body: clientNotes.body, popup: clientNotes.popup, createdAt: clientNotes.createdAt, by: users.fullName })
@@ -87,6 +110,7 @@ export async function readClient(clientId: string) {
         id: tickets.id, number: tickets.ticketNumber, status: tickets.status, startsAt: tickets.startsAt,
         createdAt: tickets.createdAt, total: tickets.total,
         services: lineNames,
+        employees: sql<string | null>`(select string_agg(distinct e.display_name, ', ') from clinic.ticket_lines l join clinic.employees e on e.user_id = l.employee_id where l.ticket_id = "clinic"."tickets"."id")`,
       })
       .from(tickets)
       .where(eq(tickets.clientId, clientId))
@@ -118,6 +142,23 @@ export async function readClient(clientId: string) {
       })
       .from(tickets)
       .where(eq(tickets.clientId, clientId)),
+    membershipsOf(db, clientId),
+    // Products and packages on closed tickets: what somebody asks for again.
+    db
+      .select({
+        id: ticketLines.id, name: ticketLines.name, kind: ticketLines.kind, qty: ticketLines.qty, unitPrice: ticketLines.unitPrice,
+        discount: ticketLines.discount, closedAt: tickets.closedAt, ticketId: tickets.id, ticket: tickets.ticketNumber,
+      })
+      .from(ticketLines)
+      .innerJoin(tickets, eq(tickets.id, ticketLines.ticketId))
+      .where(and(eq(tickets.clientId, clientId), eq(tickets.status, "closed"), ne(ticketLines.kind, "service"), ne(ticketLines.kind, "credit")))
+      .orderBy(desc(tickets.closedAt))
+      .limit(200),
+    db
+      .select({ id: clients.id, name: nameOf, createdAt: clients.createdAt, creditedAt: clients.referralCreditedAt })
+      .from(clients)
+      .where(and(eq(clients.referredBy, clientId), isNull(clients.mergedInto)))
+      .orderBy(desc(clients.createdAt)),
   ]);
   // Health data is fetched only for someone who may read it, not hidden after.
   const health = records
@@ -137,7 +178,7 @@ export async function readClient(clientId: string) {
         photos: await db
           .select({
             id: clientPhotos.id, kind: clientPhotos.kind, caption: clientPhotos.caption,
-            createdAt: clientPhotos.createdAt, by: users.fullName,
+            createdAt: clientPhotos.createdAt, by: users.fullName, ticketId: clientPhotos.ticketId,
           })
           .from(clientPhotos)
           .innerJoin(users, eq(users.id, clientPhotos.createdBy))
@@ -152,7 +193,8 @@ export async function readClient(clientId: string) {
       }
     : null;
   return {
-    client, balance, notes, visits, sessions, entries, health,
+    client, balance, notes, visits, sessions, entries, health, memberships: member, bought, sent,
+    mayPrice: can(session.grant, "clinic.price"),
     referrer: referrer[0] ?? null,
     stats: { ...stats[0], spent: Number(stats[0].spent) },
   };
@@ -164,15 +206,52 @@ export async function saveClient(
 ) {
   return clinicWrite(
     "clinic.clients",
-    (tx, session) =>
-      input.id
-        ? updateClient(tx, input.id, input)
-        : createClient(tx, input, { actorId: session.user.id, allowDuplicate: input.allowDuplicate }),
+    async (tx, session) => {
+      const [before] = input.id
+        ? await tx
+            .select({ number: clients.clientNumber, serviceDiscountBps: clients.serviceDiscountBps, productDiscountBps: clients.productDiscountBps })
+            .from(clients)
+            .where(eq(clients.id, input.id))
+        : [];
+      // A standing discount is a price, set by whoever may set prices.
+      if (changesDiscount(input, before)) need(session, "clinic.price");
+      if (input.clientNumber && input.clientNumber.trim().toUpperCase() !== before?.number) need(session, "clinic.manage");
+      return input.id
+        ? updateClient(tx, input.id, input, session.user.id)
+        : createClient(tx, input, { actorId: session.user.id, allowDuplicate: input.allowDuplicate });
+    },
     (client) => ({
       action: input.id ? "client_edited" : "client_added", entityType: "clients", entityId: client.id,
-      after: { number: client.clientNumber },
+      after: {
+        number: client.clientNumber,
+        serviceDiscountBps: client.serviceDiscountBps, productDiscountBps: client.productDiscountBps,
+      },
     }),
   );
+}
+
+/** A phone number or an address put right while booking, with the rest left alone. */
+export async function setClientContact(input: { clientId: string; phone: string; email: string }) {
+  return clinicWrite(
+    "clinic.clients",
+    async (tx, session) => {
+      const [row] = await tx.select().from(clients).where(eq(clients.id, input.clientId));
+      if (!row) throw new ClinicError("client_not_found");
+      return updateClient(tx, row.id, { ...row, phone: input.phone, email: input.email }, session.user.id);
+    },
+    (client) => ({ action: "client_edited", entityType: "clients", entityId: client.id, after: { number: client.clientNumber } }),
+  );
+}
+
+/** The last few photos, for whoever may read records. */
+export async function recentPhotos(clientId: string) {
+  const { db } = await clinicRead("clinic.records");
+  return db
+    .select({ id: clientPhotos.id, kind: clientPhotos.kind, caption: clientPhotos.caption, createdAt: clientPhotos.createdAt })
+    .from(clientPhotos)
+    .where(and(eq(clientPhotos.clientId, clientId), isNull(clientPhotos.removedAt)))
+    .orderBy(desc(clientPhotos.createdAt))
+    .limit(12);
 }
 
 export async function setClientArchived(clientId: string, archived: boolean) {
@@ -192,7 +271,7 @@ export async function setClientArchived(clientId: string, archived: boolean) {
 }
 
 /** Merging cannot be undone from the screen, so it is a manager's. */
-export async function mergeTwoClients(input: { keepId: string; mergeId: string }) {
+export async function mergeTwoClients(input: Parameters<typeof mergeClients>[1]) {
   return clinicWrite(
     "clinic.manage",
     (tx) => mergeClients(tx, input),
@@ -215,6 +294,28 @@ export async function addClientNote(input: { clientId: string; body: string; pop
       return note;
     },
     (note) => ({ action: "client_note_added", entityType: "client_notes", entityId: note.id }),
+  );
+}
+
+/** The old wording stays in the table, taken down, and the new one replaces it. */
+export async function editClientNote(input: { noteId: string; body: string; popup: boolean }) {
+  if (!input.body.trim()) throw new ClinicError("note_required");
+  return clinicWrite(
+    "clinic.clients",
+    async (tx, session) => {
+      const [old] = await tx
+        .update(clientNotes)
+        .set({ removedAt: new Date(), removedBy: session.user.id })
+        .where(and(eq(clientNotes.id, input.noteId), isNull(clientNotes.removedAt)))
+        .returning({ clientId: clientNotes.clientId });
+      if (!old) throw new ClinicError("nothing_changed");
+      const [note] = await tx
+        .insert(clientNotes)
+        .values({ clientId: old.clientId, body: input.body.trim(), popup: input.popup, createdBy: session.user.id })
+        .returning({ id: clientNotes.id });
+      return note;
+    },
+    (note) => ({ action: "client_note_edited", entityType: "client_notes", entityId: note.id }),
   );
 }
 
@@ -257,26 +358,20 @@ export async function addTreatmentRecord(input: {
   );
 }
 
-const PHOTO_TYPES: Record<string, (b: Uint8Array) => boolean> = {
-  "image/jpeg": (b) => b[0] === 0xff && b[1] === 0xd8,
-  "image/png": (b) => b[0] === 0x89 && b[1] === 0x50,
-  "image/webp": (b) => b[0] === 0x52 && b[8] === 0x57,
-};
-
 export async function addClientPhoto(input: {
-  clientId: string; kind: (typeof PHOTO_KINDS)[number]; caption?: string | null; bytes: Uint8Array;
+  clientId: string; ticketId?: string | null; kind: (typeof PHOTO_KINDS)[number]; caption?: string | null; bytes: Uint8Array;
 }) {
-  // What the bytes are, not what the upload said they are.
-  const mime = Object.keys(PHOTO_TYPES).find((type) => PHOTO_TYPES[type](input.bytes));
+  const mime = sniff(input.bytes, IMAGE_MIMES);
   if (!mime) throw new ClinicError("photo_type");
-  if (input.bytes.length > 4 * 1024 * 1024) throw new ClinicError("photo_too_large");
+  if (input.bytes.length > MAX_IMAGE_BYTES) throw new ClinicError("photo_too_large");
   return clinicWrite(
     "clinic.records",
     async (tx, session) => {
+      await assertClientOwns(tx, input.clientId, { ticketId: input.ticketId });
       const [row] = await tx
         .insert(clientPhotos)
         .values({
-          clientId: input.clientId, kind: input.kind, caption: input.caption?.trim() || null, mime,
+          clientId: input.clientId, ticketId: input.ticketId || null, kind: input.kind, caption: input.caption?.trim() || null, mime,
           bytes: input.bytes, createdBy: session.user.id,
         })
         .returning({ id: clientPhotos.id });
@@ -311,38 +406,14 @@ export async function removeClientPhoto(id: string) {
 
 /** Anyone who works the book may hand a client the tablet; reading the answers takes `clinic.records`. */
 export async function submitForm(input: {
-  formId: string; clientId: string; ticketId?: string | null; answers: Record<string, string | string[]>;
+  formId: string; clientId: string; ticketId?: string | null; answers: FormAnswers; files?: FormFileInput[];
 }) {
   return clinicWrite(
     "clinic.view",
     async (tx, session) => {
-      const [form] = await tx.select().from(forms).where(and(eq(forms.id, input.formId), isNull(forms.archivedAt)));
+      const [form] = await tx.select().from(forms).where(eq(forms.id, input.formId));
       if (!form) throw new ClinicError("form_not_found");
-      await assertClientOwns(tx, input.clientId, { ticketId: input.ticketId });
-      // Only answers to questions on the form, and signatures only as drawn.
-      const answers: Record<string, string | string[]> = {};
-      for (const field of form.fields) {
-        if (FORM_TEXT_TYPES.includes(field.type)) continue;
-        const value = input.answers[field.id];
-        if (value == null) continue;
-        if (field.type === "signature") {
-          if (typeof value !== "string" || (value && !value.startsWith("data:image/png;base64,")) || value.length > 400_000) {
-            throw new ClinicError("form_invalid");
-          }
-          answers[field.id] = value;
-        } else if (Array.isArray(value)) answers[field.id] = value.map((v) => String(v).slice(0, 2000)).slice(0, 100);
-        else answers[field.id] = String(value).slice(0, 8000);
-      }
-      const missing = unanswered(form.fields, answers);
-      if (missing.length) throw new ClinicError("form_incomplete", { fields: missing.join(",") });
-      const [row] = await tx
-        .insert(formResponses)
-        .values({
-          formId: form.id, clientId: input.clientId, ticketId: input.ticketId || null,
-          formName: form.name, fields: form.fields, answers, takenBy: session.user.id,
-        })
-        .returning({ id: formResponses.id });
-      return row;
+      return takeForm(tx, { ...input, form, takenBy: session.user.id });
     },
     (row) => ({ action: "form_filled", entityType: "form_responses", entityId: row.id }),
   );
@@ -353,13 +424,75 @@ export async function readFormResponse(id: string) {
   const [row] = await db
     .select({
       response: formResponses, client: nameOf, clientNumber: clients.clientNumber, by: users.fullName, color: forms.color,
-      subheading: forms.subheading,
+      subheading: forms.subheading, showLogo: forms.showLogo,
     })
     .from(formResponses)
     .innerJoin(clients, eq(clients.id, formResponses.clientId))
-    .innerJoin(users, eq(users.id, formResponses.takenBy))
+    // Nobody took it when the client filled it in on their own phone.
+    .leftJoin(users, eq(users.id, formResponses.takenBy))
     .innerJoin(forms, eq(forms.id, formResponses.formId))
     .where(eq(formResponses.id, id));
-  return row ?? null;
+  if (!row) return null;
+  const files = await db
+    .select({ id: formFiles.id, fieldId: formFiles.fieldId, name: formFiles.name, mime: formFiles.mime })
+    .from(formFiles)
+    .where(eq(formFiles.responseId, id));
+  return { ...row, files };
 }
 
+/** Everybody's answers, newest first. */
+export async function listFormResponses(input: { query?: string; formId?: string; from?: string; to?: string; limit?: number }) {
+  const { db } = await clinicRead("clinic.records");
+  const zone = pharmacyTimezone();
+  return db
+    .select({
+      id: formResponses.id, form: formResponses.formName, clientId: clients.id, client: nameOf, clientNumber: clients.clientNumber,
+      createdAt: formResponses.createdAt, by: users.fullName,
+      files: sql<number>`(select count(*)::int from clinic.form_files f where f.response_id = "clinic"."form_responses"."id")`,
+    })
+    .from(formResponses)
+    .innerJoin(clients, eq(clients.id, formResponses.clientId))
+    .leftJoin(users, eq(users.id, formResponses.takenBy))
+    .where(
+      and(
+        input.query ? clientMatches(input.query) : undefined,
+        input.formId ? eq(formResponses.formId, input.formId) : undefined,
+        input.from ? gte(formResponses.createdAt, instantAt(input.from, 0, zone)) : undefined,
+        input.to ? lt(formResponses.createdAt, instantAt(addDay(input.to, 1), 0, zone)) : undefined,
+      ),
+    )
+    .orderBy(desc(formResponses.createdAt))
+    .limit(input.limit ?? 300);
+}
+
+export async function readFormFile(id: string) {
+  const { db } = await clinicRead("clinic.records");
+  const [file] = await db.select().from(formFiles).where(eq(formFiles.id, id));
+  return file ?? null;
+}
+
+/** All that came with one answer, for the download that holds them together. */
+export async function readFormFiles(responseId: string) {
+  const { db } = await clinicRead("clinic.records");
+  return db.select().from(formFiles).where(eq(formFiles.responseId, responseId));
+}
+
+/* --------------------------------------------------------------- referrals */
+
+/** Clients somebody sent, what they have spent since, and whether that was thanked for. */
+export async function listReferrals(input: { open?: boolean } = {}) {
+  const { db } = await clinicRead("clinic.clients");
+  const referrer = alias(clients, "referrer");
+  const rows = await db
+    .select({
+      id: clients.id, name: nameOf, number: clients.clientNumber, createdAt: clients.createdAt, creditedAt: clients.referralCreditedAt,
+      referrerId: referrer.id, referrer: sql<string>`trim(${referrer.firstName} || ' ' || ${referrer.lastName})`,
+      spent: sql<string>`(select coalesce(sum(t.services_total + t.products_total), 0) from clinic.tickets t where t.client_id = "clinic"."clients"."id" and t.status = 'closed')`,
+    })
+    .from(clients)
+    .innerJoin(referrer, eq(referrer.id, clients.referredBy))
+    .where(and(isNull(clients.mergedInto), input.open ? isNull(clients.referralCreditedAt) : undefined))
+    .orderBy(desc(clients.createdAt))
+    .limit(500);
+  return rows.map((r) => ({ ...r, spent: Number(r.spent) }));
+}

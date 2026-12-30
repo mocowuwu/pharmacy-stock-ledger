@@ -5,6 +5,7 @@ import { getDb } from "@/db";
 import { sessions, userPermissions, users } from "@/db/schema";
 import { assertPermission } from "./session";
 import { recordAudit } from "@/lib/audit";
+import { leaveLevelIfDifferent } from "@/lib/clinic/access";
 import { generateTemporaryPassword, hashPassword } from "@/lib/auth/password";
 import {
   PERMISSION_TEMPLATES,
@@ -249,6 +250,7 @@ export async function updateUser(id: string, input: EditUserInput) {
           })),
         );
       }
+      await leaveLevelIfDifferent(tx as never, id, permissions);
     }
   });
 

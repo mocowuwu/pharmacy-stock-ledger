@@ -1,6 +1,10 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { getTranslations } from "next-intl/server";
 import { bookingPage } from "@/lib/dal/clinic/online";
+import { Analytics } from "./_ui/Analytics";
+import { Frame, Notice } from "./_ui/Frame";
+import { Door } from "./Door";
 import { BookingFlow } from "./BookingFlow";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -8,23 +12,21 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: t("clinic.public.title", { name: name ?? t("app.name") }), robots: { index: false } };
 }
 
-export default async function BookPage() {
+export default async function BookPage({ searchParams }: PageProps<"/book">) {
   const t = await getTranslations();
-  const { name, phone, catalogue } = await bookingPage();
-  const brand = name ?? t("app.name");
+  const { catalogue, ...look } = await bookingPage();
+  // A link to one service opens with it already chosen.
+  const wanted = (await searchParams).service;
+  const service = catalogue?.services.find((s) => s.id === wanted && s.employeeIds.length > 0)?.id ?? null;
+  const brand = look.name ?? t("app.name");
   return (
-    <main className="clinic flex min-h-dvh flex-1 flex-col">
-      <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col px-4 pt-6 sm:pt-10">
-        {catalogue && catalogue.services.length > 0 ? (
-          <BookingFlow catalogue={catalogue} brand={brand} phone={phone} />
-        ) : (
-          <div className="m-auto pb-24 text-center">
-            <h1 className="text-2xl font-semibold">{brand}</h1>
-            <p className="mt-2 text-muted">{t("clinic.errors.online_off")}</p>
-            {phone && <p className="tabular mt-1 font-medium">{phone}</p>}
-          </div>
-        )}
-      </div>
-    </main>
+    <Frame named={!catalogue || catalogue.services.length === 0} brand={brand} logo={look.logo} color={look.color} action={look.gifts ? <Link href="/book/gift-cards" className="ml-auto inline-flex min-h-11 shrink-0 items-center text-sm font-medium text-accent underline underline-offset-4">{t("clinic.nav.giftCards")}</Link> : undefined}>
+      <Analytics id={look.analyticsId} />
+      {look.locked ? <Door /> : catalogue && catalogue.services.length > 0 ? (
+        <BookingFlow catalogue={catalogue} brand={brand} look={look} service={service} />
+      ) : (
+        <Notice title={t("clinic.errors.online_off")}>{look.phone && <p className="tabular font-medium">{look.phone}</p>}</Notice>
+      )}
+    </Frame>
   );
 }

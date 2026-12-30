@@ -1,46 +1,73 @@
 import "server-only";
 
-import { and, asc, desc, eq, ilike, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   batches,
   clients,
+  clinicTaxes,
   giftCardEntries,
   giftCards,
   items,
+  membershipPlans,
+  packageItems,
+  packageProducts,
   packages,
+  promotions,
+  serviceTaxes,
+  ticketLines,
   tickets,
 } from "@/db/schema";
 import { can } from "@/lib/auth/permissions";
 import { today } from "@/lib/format/date";
 import {
   adjustBalance,
-  closeTicket,
+  closeTickets,
   collectDeposit,
   giftCardBalance,
   normaliseCardCode,
   openTransaction,
+  promoteTickets,
   saveCheckoutLines,
   voidTicket,
   type ExtraLine,
   type PaymentInput,
   type ServiceEdit,
 } from "@/lib/clinic/checkout";
+import { priceOfPackage } from "@/lib/clinic/catalogue";
+import { dayRange } from "@/lib/clinic/book";
+import { editClosedTicket, type ClosedEdit } from "@/lib/clinic/closed";
 import { ClinicError } from "@/lib/clinic/errors";
+import { activeRewards } from "@/lib/clinic/loyalty";
+import { loadOptions } from "@/lib/clinic/options";
+import { ticketMoment, type TicketDiscountInput } from "@/lib/clinic/promotions";
+import { refundable, refundLine, refundsOf, type RefundInput } from "@/lib/clinic/refunds";
+import { saveTax } from "@/lib/clinic/taxes";
 import { activeTax } from "@/lib/stock/sale";
 import { clinicRead, clinicWrite, lineNames, need } from "./write";
 
-/** Tickets waiting to be paid: today's appointments and anything left open. */
-export async function openTickets() {
+/**
+ * Tickets waiting to be paid on one day; today also brings along whatever an
+ * earlier day left open, or nobody would ever see it again. A search looks at
+ * every day. `also` is one that is wanted whatever its day is.
+ */
+export async function openTickets({ day, query = "", also = null }: { day: string; query?: string; also?: string | null }) {
   const { db } = await clinicRead("clinic.checkout");
+  const at = sql`coalesce(${tickets.startsAt}, ${tickets.createdAt})`;
+  const { from, to } = dayRange(day);
+  const text = query.trim();
+  const like = `%${text.replace(/[\\%_]/gu, "\\$&")}%`;
   return db
     .select({
       id: tickets.id,
       number: tickets.ticketNumber,
       status: tickets.status,
       startsAt: tickets.startsAt,
+      endsAt: sql<Date | null>`(select max(l.ends_at) from clinic.ticket_lines l where l.ticket_id = "clinic"."tickets"."id")`.mapWith((v: string | Date) => new Date(v)),
       createdAt: tickets.createdAt,
       clientName: sql<string | null>`trim(${clients.firstName} || ' ' || ${clients.lastName})`,
+      clientId: tickets.clientId,
       lines: lineNames,
+      employees: sql<string | null>`(select string_agg(distinct e.display_name, ', ') from clinic.ticket_lines l join clinic.employees e on e.user_id = l.employee_id where l.ticket_id = "clinic"."tickets"."id")`,
       amount: sql<string>`coalesce((select sum(l.qty * l.unit_price - l.discount) from clinic.ticket_lines l where l.ticket_id = "clinic"."tickets"."id"), 0)`,
     })
     .from(tickets)
@@ -48,32 +75,86 @@ export async function openTickets() {
     .where(
       and(
         sql`${tickets.status} in ('scheduled', 'checked_in')`,
-        sql`coalesce(${tickets.startsAt}, ${tickets.createdAt}) < now() + interval '12 hours'`,
+        or(
+          also ? eq(tickets.id, also) : undefined,
+          text
+            ? or(ilike(tickets.ticketNumber, like), ilike(sql`${clients.firstName} || ' ' || ${clients.lastName}`, like), ilike(clients.phone, like))
+            : and(sql`${at} < ${to.toISOString()}`, day === today() ? undefined : sql`${at} >= ${from.toISOString()}`),
+        ),
       ),
     )
-    .orderBy(sql`${tickets.status} = 'checked_in' desc`, desc(sql`coalesce(${tickets.startsAt}, ${tickets.createdAt})`))
-    .limit(60);
+    .orderBy(at, asc(tickets.ticketNumber))
+    .limit(200);
 }
 
-export async function closedTickets(limit = 30) {
+/** Closed tickets, newest first, found by number, client name or phone. */
+export async function closedTickets(input: { query?: string; clientId?: string; status?: "closed" | "voided"; limit?: number } = {}) {
   const { db } = await clinicRead("clinic.checkout");
+  const text = input.query?.trim() ?? "";
+  const like = `%${text.replace(/[\\%_]/gu, "\\$&")}%`;
   return db
     .select({
-      id: tickets.id, number: tickets.ticketNumber, status: tickets.status, closedAt: tickets.closedAt, total: tickets.total,
+      id: tickets.id, number: tickets.ticketNumber, status: tickets.status, closedAt: tickets.closedAt, total: tickets.total, lines: lineNames,
       clientName: sql<string | null>`trim(${clients.firstName} || ' ' || ${clients.lastName})`,
     })
     .from(tickets)
     .leftJoin(clients, eq(clients.id, tickets.clientId))
-    .where(sql`${tickets.closedAt} is not null`)
+    .where(
+      and(
+        sql`${tickets.closedAt} is not null`,
+        input.clientId ? eq(tickets.clientId, input.clientId) : undefined,
+        input.status ? eq(tickets.status, input.status) : undefined,
+        text
+          ? or(ilike(tickets.ticketNumber, like), ilike(sql`${clients.firstName} || ' ' || ${clients.lastName}`, like), ilike(clients.phone, like))
+          : undefined,
+      ),
+    )
     .orderBy(desc(tickets.closedAt))
-    .limit(limit);
+    .limit(input.limit ?? 30);
 }
 
-/** How PPN is charged today, for saying so before the server works it out. */
-export async function checkoutTaxMode() {
-  const { db } = await clinicRead("clinic.checkout");
-  return (await activeTax(db, today()))?.mode ?? null;
+/**
+ * What the checkout screen needs to price a ticket as it is typed: today's
+ * PPN, the clinic's own taxes, and everything that can take something off.
+ * The server works all of it out again when the ticket is saved.
+ */
+export async function checkoutOffers(onTicket: { promotionIds: string[]; at: Date | null }) {
+  const { session, db } = await clinicRead("clinic.checkout");
+  const [tax, options, promos, rewards, plans, taxRows] = await Promise.all([
+    activeTax(db, today()),
+    loadOptions(db),
+    db
+      .select()
+      .from(promotions)
+      .where(or(eq(promotions.active, true), onTicket.promotionIds.length ? inArray(promotions.id, onTicket.promotionIds) : undefined))
+      .orderBy(asc(promotions.name)),
+    activeRewards(db),
+    db
+      .select({ id: membershipPlans.id, name: membershipPlans.name, price: membershipPlans.price, everyMonths: membershipPlans.everyMonths, taxable: membershipPlans.taxable })
+      .from(membershipPlans)
+      .where(isNull(membershipPlans.archivedAt))
+      .orderBy(asc(membershipPlans.name)),
+    db
+      .select({ serviceId: serviceTaxes.serviceId, id: clinicTaxes.id, name: clinicTaxes.name, rateBps: clinicTaxes.rateBps })
+      .from(serviceTaxes)
+      .innerJoin(clinicTaxes, eq(clinicTaxes.id, serviceTaxes.taxId))
+      .where(isNull(clinicTaxes.archivedAt)),
+  ]);
+  return {
+    tax: tax ? { mode: tax.mode, rateBps: tax.rate.rateBps } : null,
+    at: ticketMoment(onTicket.at),
+    actorId: session.user.id,
+    promotions: promos,
+    rewards: options.loyalty.enabled ? rewards : [],
+    plans,
+    serviceTaxes: taxRows,
+    giftCards: options.giftCards,
+    payments: options.payments,
+    tips: options.tickets,
+    today: today(),
+  };
 }
+export type CheckoutOffers = Awaited<ReturnType<typeof checkoutOffers>>;
 
 export async function startTransaction(clientId: string | null) {
   return clinicWrite(
@@ -98,6 +179,7 @@ export async function searchSellable(query: string) {
             brand: items.brandName,
             code: items.code,
             price: items.defaultPrice,
+            taxable: sql<boolean>`not ${items.isTaxExempt}`,
             stock: sql<number>`coalesce((select sum(b.qty_remaining) from ${batches} b where b.item_id = ${items}.id and b.status = 'active' and b.expiry_date >= ${today()}), 0)::int`,
           })
           .from(items)
@@ -111,17 +193,37 @@ export async function searchSellable(query: string) {
           .limit(12)
       : Promise.resolve([]),
     db
-      .select({ id: packages.id, name: packages.name, price: packages.price })
+      .select()
       .from(packages)
-      .where(and(isNull(packages.archivedAt), ilike(packages.name, like)))
+      .where(and(isNull(packages.archivedAt), or(ilike(packages.name, like), ilike(packages.category, like))))
       .orderBy(asc(packages.name))
       .limit(8),
   ]);
-  return { products, packages: packs };
+  const ids = packs.map((p) => p.id);
+  const [inside, goods] = ids.length
+    ? await Promise.all([
+        db.select({ packageId: packageItems.packageId, serviceId: packageItems.serviceId, qty: packageItems.qty })
+          .from(packageItems).where(inArray(packageItems.packageId, ids)),
+        db.select({ packageId: packageProducts.packageId, itemId: packageProducts.itemId, qty: packageProducts.qty })
+          .from(packageProducts).where(inArray(packageProducts.packageId, ids)),
+      ])
+    : [[], []];
+  return {
+    products,
+    packages: await Promise.all(
+      packs.map(async (p) => ({
+        id: p.id, name: p.name, taxable: p.taxable, autoRedeem: p.autoRedeem,
+        // Follows the prices inside it, unless it has one of its own.
+        price: await priceOfPackage(db, p),
+        services: inside.filter((i) => i.packageId === p.id).map(({ serviceId, qty }) => ({ serviceId, qty })),
+        products: goods.filter((i) => i.packageId === p.id).map(({ itemId, qty }) => ({ itemId, qty })),
+      })),
+    ),
+  };
 }
 
 export async function saveLines(input: {
-  ticketId: string; clientId?: string | null; services: ServiceEdit[]; extras: ExtraLine[];
+  ticketId: string; clientId?: string | null; services: ServiceEdit[]; extras: ExtraLine[]; discounts?: TicketDiscountInput;
 }) {
   return clinicWrite(
     "clinic.checkout",
@@ -136,6 +238,15 @@ export async function saveLines(input: {
   );
 }
 
+/** One promotion on or off, over every ticket of a group at once. */
+export async function promoteGroup(input: { ticketIds: string[]; promotionId: string; on: boolean }) {
+  return clinicWrite(
+    "clinic.checkout",
+    (tx, session) => promoteTickets(tx, input, { id: session.user.id }),
+    () => ({ action: "ticket_lines_saved", entityType: "tickets", entityId: input.ticketIds[0], after: { tickets: input.ticketIds, promotionId: input.promotionId, on: input.on } }),
+  );
+}
+
 export async function takeDeposit(input: { ticketId: string; payment: PaymentInput }) {
   return clinicWrite(
     "clinic.checkout",
@@ -147,14 +258,82 @@ export async function takeDeposit(input: { ticketId: string; payment: PaymentInp
   );
 }
 
-export async function closeAndPay(input: Parameters<typeof closeTicket>[1]) {
+/** Closes one ticket, or several that somebody pays for together. */
+export async function closeAndPay(input: Parameters<typeof closeTickets>[1]) {
   return clinicWrite(
     "clinic.checkout",
-    (tx, session) => closeTicket(tx, input, { id: session.user.id, isPharmacist: session.user.isPharmacist }),
+    (tx, session) => closeTickets(tx, input, { id: session.user.id, isPharmacist: session.user.isPharmacist }),
     (done) => ({
-      action: "ticket_closed", entityType: "tickets", entityId: done.ticketId,
-      after: { number: done.ticketNumber, total: done.total, saleId: done.saleId },
+      action: done.length > 1 ? "tickets_closed_together" : "ticket_closed", entityType: "tickets", entityId: done[0].ticketId,
+      after: { tickets: done.map((d) => ({ number: d.ticketNumber, total: d.total, saleId: d.saleId })) },
     }),
+  );
+}
+
+/** What on a closed ticket can still be given back, and what has been. */
+export async function readRefunds(ticketId: string) {
+  const { session, db } = await clinicRead("clinic.checkout");
+  const [lines, done] = await Promise.all([
+    can(session.grant, "clinic.refund") ? refundable(db, ticketId) : Promise.resolve([]),
+    refundsOf(db, ticketId),
+  ]);
+  return { lines: can(session.grant, "sales.return") ? lines : lines.filter((l) => l.kind !== "product"), done };
+}
+
+export async function giveRefund(input: RefundInput) {
+  return clinicWrite(
+    "clinic.refund",
+    async (tx, session) => {
+      const [line] = await tx.select({ kind: ticketLines.kind }).from(ticketLines).where(eq(ticketLines.id, input.lineId));
+      if (line?.kind === "product") need(session, "sales.return");
+      return refundLine(tx, input, { id: session.user.id, isPharmacist: session.user.isPharmacist });
+    },
+    (r) => ({
+      action: "refund_given", entityType: "tickets", entityId: input.ticketId,
+      after: { number: r.refundNumber, ticket: r.ticketNumber, amount: r.amount, tender: r.tender, reason: r.reason },
+    }),
+  );
+}
+
+export async function correctClosedTicket(input: ClosedEdit) {
+  return clinicWrite(
+    "clinic.edit_closed",
+    (tx, session) => editClosedTicket(tx, input, session.user.id),
+    (done) => ({ action: "closed_ticket_corrected", entityType: "tickets", entityId: done.ticketId, after: { number: done.ticketNumber, changed: done.changed } }),
+  );
+}
+
+/* ------------------------------------------------------------------- taxes */
+
+export async function listTaxes() {
+  const { db } = await clinicRead("clinic.manage");
+  return db
+    .select({
+      id: clinicTaxes.id, name: clinicTaxes.name, rateBps: clinicTaxes.rateBps, archivedAt: clinicTaxes.archivedAt,
+      services: sql<number>`(select count(*) from clinic.service_taxes s where s.tax_id = "clinic"."taxes"."id")::int`,
+    })
+    .from(clinicTaxes)
+    .orderBy(sql`${clinicTaxes.archivedAt} is not null`, asc(clinicTaxes.name));
+}
+
+export async function writeTax(input: Parameters<typeof saveTax>[1]) {
+  return clinicWrite(
+    "clinic.manage",
+    (tx) => saveTax(tx, input),
+    (tax) => ({ action: input.id ? "tax_edited" : "tax_added", entityType: "taxes", entityId: tax.id, after: { name: tax.name, rateBps: tax.rateBps } }),
+  );
+}
+
+/** A tax switched off stops being charged; tickets that carried it keep it. */
+export async function switchTax(id: string, off: boolean) {
+  return clinicWrite(
+    "clinic.manage",
+    async (tx) => {
+      const [tax] = await tx.update(clinicTaxes).set({ archivedAt: off ? new Date() : null }).where(eq(clinicTaxes.id, id)).returning();
+      if (!tax) throw new ClinicError("tax_not_found");
+      return tax;
+    },
+    (tax) => ({ action: off ? "tax_off" : "tax_on", entityType: "taxes", entityId: tax.id, after: { name: tax.name } }),
   );
 }
 
@@ -190,7 +369,17 @@ export async function editBalance(input: { clientId: string; delta: number; comm
 
 const cardBalance = sql<string>`coalesce((select sum(e.delta) from clinic.gift_card_entries e where e.gift_card_id = "clinic"."gift_cards"."id"), 0)`;
 
-export async function listGiftCards(query: string) {
+export const GIFT_CARD_STATES = ["outstanding", "used", "expired", "off"] as const;
+export type GiftCardState = (typeof GIFT_CARD_STATES)[number];
+
+/** What a card is good for today. One switched off stays off whatever is on it. */
+export function giftCardState(card: { disabledAt: Date | null; expiresOn: string | null; balance: number }, day = today()): GiftCardState {
+  if (card.disabledAt) return "off";
+  if (card.balance <= 0) return "used";
+  return card.expiresOn != null && card.expiresOn < day ? "expired" : "outstanding";
+}
+
+export async function listGiftCards(query: string, state?: GiftCardState) {
   const { db } = await clinicRead("clinic.checkout");
   const code = query.replace(/[\s-]/gu, "").toUpperCase();
   const rows = await db
@@ -198,12 +387,20 @@ export async function listGiftCards(query: string) {
       id: giftCards.id, code: giftCards.code, expiresOn: giftCards.expiresOn, comment: giftCards.comment,
       disabledAt: giftCards.disabledAt, createdAt: giftCards.createdAt, balance: cardBalance,
       ticketId: giftCards.ticketId,
+      online: sql<boolean>`exists (select 1 from clinic.gift_card_orders o where o.gift_card_id = "clinic"."gift_cards"."id")`,
+      lastUsed: sql<Date | null>`(select max(e.created_at) from clinic.gift_card_entries e where e.gift_card_id = "clinic"."gift_cards"."id" and e.delta < 0)`.mapWith(giftCards.createdAt),
+      lastClient: sql<string | null>`(select trim(c.first_name || ' ' || c.last_name) from clinic.gift_card_entries e join clinic.tickets t on t.id = e.ticket_id join clinic.clients c on c.id = t.client_id where e.gift_card_id = "clinic"."gift_cards"."id" order by e.created_at desc limit 1)`,
     })
     .from(giftCards)
     .where(code ? ilike(giftCards.code, `%${code.replace(/[\\%_]/gu, "\\$&")}%`) : undefined)
     .orderBy(desc(giftCards.createdAt))
-    .limit(100);
-  return rows.map((r) => ({ ...r, balance: Number(r.balance) }));
+    .limit(2000);
+  const day = today();
+  return rows
+    .map((r) => ({ ...r, balance: Number(r.balance) }))
+    .map((r) => ({ ...r, state: giftCardState(r, day) }))
+    .filter((r) => !state || r.state === state)
+    .slice(0, 200);
 }
 
 export async function lookUpGiftCard(codeInput: string) {

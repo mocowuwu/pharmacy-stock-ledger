@@ -2,11 +2,12 @@
 
 import { useState, useTransition } from "react";
 import { useTranslations } from "next-intl";
-import { inputClass } from "@/components/ui";
+import { inputClass } from "@/app/(clinic)/_ui/form";
 import { saveCategoryAction } from "../actions";
 import type { Failure } from "../result";
 import { ArchiveButton } from "../../_ui/ArchiveButton";
-import { Dialog, outline, plain, Refusal } from "../../_ui/parts";
+import { Dialog, Refusal } from "../../_ui/parts";
+import { outline, plain } from "../../_ui/styles";
 
 type Category = { id: string; name: string; color: string };
 
@@ -20,13 +21,20 @@ export function Categories({ categories }: { categories: Category[] }) {
       {open && (
         <Dialog title={t("clinic.category.title")} onClose={() => setOpen(false)}>
           <p className="mb-3 text-sm text-muted">{t("clinic.category.hint")}</p>
-          <ul className="flex flex-col gap-3">
-            {categories.map((c) => <CategoryRow key={`${c.id}-${c.name}-${c.color}`} category={c} />)}
-            <CategoryRow key={`new-${categories.length}`} category={null} />
-          </ul>
+          <CategoryRows categories={categories} />
         </Dialog>
       )}
     </>
+  );
+}
+
+/** Every category, ready to be renamed or recoloured, and an empty line for a new one. */
+export function CategoryRows({ categories }: { categories: Category[] }) {
+  return (
+    <ul className="flex flex-col gap-3">
+      {categories.map((c) => <CategoryRow key={`${c.id}-${c.name}-${c.color}`} category={c} />)}
+      <CategoryRow key={`new-${categories.length}`} category={null} />
+    </ul>
   );
 }
 
@@ -40,7 +48,7 @@ function CategoryRow({ category }: { category: Category | null }) {
   return (
     <li>
       <div className="flex items-center gap-2">
-        <input type="color" value={color} onChange={(e) => setColor(e.target.value)} aria-label={t("clinic.category.color")} className="h-11 w-11 shrink-0 cursor-pointer rounded-md border border-rule bg-surface p-1" />
+        <input type="color" value={color} onChange={(e) => setColor(e.target.value)} aria-label={t("clinic.category.color")} className="h-11 w-11 shrink-0 cursor-pointer rounded border border-line bg-surface p-1" />
         <input value={name} maxLength={80} onChange={(e) => setName(e.target.value)} placeholder={t("clinic.category.new")} aria-label={t("clinic.category.name")} className={inputClass} />
         {changed ? (
           <button type="button" className={outline} disabled={busy || !name.trim()} onClick={() => start(async () => { const r = await saveCategoryAction({ id: category?.id ?? null, name, color }); setFailure(r.ok ? null : r); })}>{t(category ? "common.save" : "clinic.checkout.add")}</button>

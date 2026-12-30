@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { getTranslations } from "next-intl/server";
-import { readClient } from "@/lib/dal/clinic/clients";
+import { can } from "@/lib/auth/permissions";
+import { clientWords, readClient } from "@/lib/dal/clinic/clients";
 import { requirePermission } from "@/lib/dal/session";
 import { isUuid } from "@/lib/format/ids";
-import { TitleBar } from "../../../../_ui/parts";
+import { column } from "../../../../_ui/styles";
 import { ClientForm } from "../../ClientForm";
+import { ClientBar } from "../ClientBar";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations();
@@ -13,20 +15,27 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function EditClientPage({ params }: PageProps<"/clinic/clients/[id]/edit">) {
-  await requirePermission("clinic.clients");
+  const session = await requirePermission("clinic.clients");
   const { id } = await params;
   if (!isUuid(id)) notFound();
-  const { client, referrer } = await readClient(id);
+  const [profile, words] = await Promise.all([readClient(id), clientWords()]);
+  const { client, referrer } = profile;
+  const mayPrice = can(session.grant, "clinic.price");
+  const mayNumber = can(session.grant, "clinic.manage");
   return (
     <>
-      <TitleBar title={`${client.firstName} ${client.lastName}`} />
-      <div className="mx-auto w-full max-w-3xl p-3 sm:p-5">
+      <ClientBar profile={profile} tab="personal" />
+      <div className={column}>
         <ClientForm
-          id={id} referrer={referrer && { ...referrer, phone: null }}
+          id={id} referrer={referrer && { ...referrer, phone: null }} words={words} mayPrice={mayPrice} mayNumber={mayNumber}
           initial={{
             firstName: client.firstName, lastName: client.lastName, phone: client.phone, email: client.email, address: client.address,
             city: client.city, birthday: client.birthday, category: client.category, heardFrom: client.heardFrom,
             remindBy: client.remindBy === "email" || client.remindBy === "none" ? client.remindBy : "whatsapp", promoOptIn: client.promoOptIn,
+            province: client.province, postalCode: client.postalCode, gender: client.gender, keyDates: client.keyDates,
+            // Left out for whoever may not set a price, so a save cannot clear it.
+            ...(mayPrice ? { serviceDiscountBps: client.serviceDiscountBps, productDiscountBps: client.productDiscountBps, discountNote: client.discountNote } : {}),
+            ...(mayNumber ? { clientNumber: client.clientNumber } : {}),
           }}
         />
       </div>

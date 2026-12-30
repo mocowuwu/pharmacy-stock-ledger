@@ -316,41 +316,90 @@ relax one without saying so explicitly.
   (its screens in `src/app/(clinic)/`, rules in `src/lib/clinic/`, permissions
   and audit in `src/lib/dal/clinic/`) uses the pharmacy's accounts, sessions,
   remote access and settings row. Its tables live in the Postgres schema
-  `clinic` (`src/db/schema/clinic.ts`), so `scripts/lock-data-api.ts` covers
+  `clinic` (`src/db/schema/clinic*.ts`), so `scripts/lock-data-api.ts` covers
   that schema too. It is off until the owner switches it on in Settings; the
   switch hides it, the `clinic.*` permissions control it. `clinic.view` alone
-  shows a person their own column and tickets; everyone else's needs
+  shows a person their own column, tickets and hours; everyone else's needs
   `clinic.view_all`, and records, photos and form answers need
   `clinic.records`, which no front desk template carries.
+- **An access level only writes a person's own permission list.** What is
+  checked is still the list. Saving a level rewrites it for everybody on it;
+  changing one person by hand takes them off the level. It needs
+  `users.manage`, and never reaches the owner. "Add Employee" goes through
+  `addLogin`: a real staff account, its password shown once.
 - **A clinic ticket never moves stock itself.** Products on it, and the
   supplies a service uses up, go through `commitSale` and `applyMovement` when
   the ticket closes, in the same transaction: expired stock is refused there as
   at the till, and voiding the ticket goes back the same way. Selling a product
   there also needs `sales.create`, and voiding a ticket that sold one also
-  needs `sales.void`.
-- **A closed ticket is final.** It is voided with a reason, never edited.
-  Payments, balances and gift cards are append-only entries whose sum is the
-  balance; nothing stores a running total. Service revenue stands only in the
-  clinic's own reports, while products stand in both, so the two are never added
-  together. Gift cards and client credit are money held, and become sales only
-  when they are spent.
+  needs `sales.void`. A purchase order (`ordering.ts`) is paper: what arrives
+  is booked in through `receiveStock`, and what is low is what the pharmacy's
+  alerts call low. `/clinic/products` shows items; they are edited in the
+  pharmacy.
+- **A closed ticket is final about money.** It is voided with a reason, or part
+  of it refunded (`refunds.ts`): a record of its own, dated the day the money
+  went back, that also takes back what it was for. A ticket with a refund cannot
+  be voided. `closed.ts` may correct who did it, the time, the type, the tip and
+  the payment type, as correcting rows; never what was sold or for how much.
+  Payments, balances, points, gift cards and package visits are append-only
+  entries whose sum is the balance; nothing stores a running total.
+- **Every discount is worked out in `discounts.ts`, in one fixed order.** The
+  line, then the client's own or their membership's (whichever is better for
+  them), then promotions, then the whole ticket, then loyalty. The screen and
+  the server both call it. Gift cards, credit and memberships are never
+  discounted.
+- **Money held is not a sale.** Gift cards, credit and deposits become sales when
+  they are used. Packages, prepaid visits and memberships are sales on the day
+  they are sold, so a visit taken out of one adds nothing to the day it happens.
+  Service revenue stands only in the clinic's
+  own reports, while products stand in both, so the two are never added
+  together. Clinic reports read one set of rows (`reporting/facts.ts`);
+  `NET_OF_TICKET` is what a ticket came to. A refund counts on the day it was
+  given. Cost and profit columns need `reports.financial`, as in the pharmacy.
+- **The clinic takes no card payments and never claims to.** An online gift card
+  order is a promise with a number: the card exists once a person says the
+  money arrived, and is sold through the ordinary checkout. Memberships are
+  renewed at the desk. Payroll works out what is owed and pays nobody; a run is
+  never edited, only voided and worked out again, and only the latest one. A
+  time entry is voided and replaced, never rewritten.
+- **Checkout takes its locks in one order**: tickets (sorted), clients (sorted),
+  gift cards, packages, memberships, supplies, batches, then the pharmacy's sale
+  number. Group checkout closes several tickets in that same order; a new lock
+  goes in its place in the list, never at the end because it was written last.
 - **Two bookings cannot hold the same person or room by accident.** Every
   write to the book goes through `src/lib/clinic/book.ts`, which locks the day
   (`lockDay`) before checking: the clash is with rows that may not exist yet, so
   no row lock can see it. A setting decides whether a clash
   is refused or warned about; a warning is passed only when the person at the
-  desk says so.
-- **`/book` is the one page open to people with no account.** It answers only
-  while the clinic and its booking page are both switched on.
-  `src/lib/dal/clinic/online.ts` checks the shape of everything sent and gives
-  back services, staff names and free times, never a client or whether one
-  exists. A booking made there is the one write without a user id: nobody was
-  signed in, so the ticket says `online` and the audit log says "booking page".
-  It is reachable only where the app is; publishing it to the internet is the
-  owner's decision and the installer does not do it.
+  desk says so. Breaks, closed days, room hours and service limits are the same
+  kind of check. A treatment over several days holds its later days as time
+  blocks tied to the ticket (`blockStands`) and is never bookable online.
+- **`/book` is the one part open to people with no account**: booking, gift
+  cards, reviews, the website, client accounts, the kiosk and the links in
+  messages. It answers only while the clinic and that part are both switched on.
+  `src/lib/dal/clinic/online.ts` and `public.ts` check the shape of everything
+  sent and give back services, staff names and free times, never a client or
+  whether one exists. A booking made there is the one write without a user id:
+  nobody was signed in, so the ticket says `online` and the audit log says
+  "booking page". It is reachable only where the app is; publishing it to the
+  internet is the owner's decision and the installer does not do it.
+- **A client's link opens one thing, and is stored nowhere.** Only its hash is
+  kept, and a waiting message holds a placeholder until it is sent
+  (`links.ts`). Which client a public page is for comes from the link or the
+  sign-in, never from what the page sent. The kiosk holds a key, not an account,
+  and answers a phone number with today's visits and a first name.
+- **Email sends itself, WhatsApp waits for a person.** Every message is a row
+  first (`messages.ts`, sent by `outbox.ts` on the clock `src/instrumentation.ts`
+  starts). Opening the chat is recorded as the sending, because the app cannot
+  see more. Campaigns reach only clients who opted in, whoever picked them. A
+  template that still says "write your news here", or a consent form still
+  holding its sample statement, cannot be sent or put to use. A review is on the
+  website only with the client's consent.
 - **Treatment records and signed forms are never rewritten.** A correction is a
-  new entry. The audit log holds ids, never what a record says, and photos are
-  served only through `/clinic/photos/[id]`, which checks `clinic.records`.
+  new entry. The audit log holds ids, never what a record says (`activity.ts`
+  shows only fields named there), and photos are served only through
+  `/clinic/photos/[id]`, which checks `clinic.records`. Pictures uploaded for
+  the website and staff are public by design and live apart from them.
 
 ## Conventions
 
@@ -487,6 +536,29 @@ yesterday" compares the till by the same time of day (`tillTakingsOn` with
 expiry calendar's bands are the alert rules' own windows and colours, and its
 neutral band is `--mark-quiet`, validated against the notice blue in both themes.
 
+**The clinic wears the original's clothes, not the pharmacy's.** Its screens
+follow the Orchid / DaySmart Spa screenshots, and a screen without one is built
+from the same parts, so nothing in `(clinic)` invents a layout. It is light
+only, set in DM Sans, with a white top bar of icons over labels
+(`_ui/TopBar.tsx`, `_ui/nav.ts`). The parts are in `_ui/`: a list is a
+`TitleBar` with tabs, a `Strip` (blue button first, then grey search and
+filters) and `Records`; one thing is a `RecordBar` with a close cross over
+centred `Panel`s and a `SaveBar`; checkout and the form builder number their
+steps in the bar. A row that needs one or two fields opens a small `Dialog`
+where it was pressed; the large appointment window keeps its button in the dark
+bar at the top. Settings have a side menu and one subject per page. A choice
+from a long list is a `Combo`. `Refusal` scrolls itself into view, because the
+button that was pressed can be far from it. Class names shared with server
+components live in `_ui/styles.ts`: a constant exported from a `"use client"`
+file reaches a server component as a reference, not as text. The public pages
+take their colours from the owner's (`src/app/book/_ui/look.ts`, `--brand*`),
+which works out readable ink for whatever was chosen. English labels keep the
+original's Title Case; Indonesian says pasien, voucher and staf throughout.
+
+**Clinic options are one JSON column with a default for every field**
+(`src/lib/clinic/options.ts`): a section that does not parse falls back alone.
+Report choices change nothing until Run Report is pressed.
+
 **Attendance is organised by clinic.** People are listed and added under
 their clinic (`/attendance/clinics`; "add a person" carries `?clinic=`), and
 `/attendance/people` only redirects there. A person still belongs to one
@@ -568,6 +640,12 @@ CONCURRENCY_DATABASE_URL=postgres://127.0.0.1:5432/pharmacy_concurrency npm test
 Without that variable `tests/concurrency.test.ts` skips. Run it before any
 release that touches `sale.ts`, `ledger.ts`, or anything that allocates a
 document number.
+
+**The clinic's doors are swept, not sampled.** `tests/clinic-dal.test.ts` calls
+every function `src/lib/dal/clinic/` exports to staff with an account that holds
+nothing, and with an attendee's, and expects a `PermissionError` from each. A new
+one is covered the day it is written; if it is meant for the public, it belongs
+in a file the test names as public.
 
 **Contend deliberately; never hope for a race.** These tests take the batch lock
 themselves and start the contenders behind it, so the contended path is

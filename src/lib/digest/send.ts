@@ -31,6 +31,8 @@ export type Mail = {
   subject: string;
   html: string;
   text: string;
+  /** Pictures the HTML shows as `cid:<cid>`, so no mail reader has to fetch them. */
+  attachments?: Array<{ filename: string; content: Buffer; contentType: string; cid: string }>;
 };
 
 export type SendResult =
@@ -76,6 +78,7 @@ export async function sendMail(
     subject: mail.subject,
     text: mail.text,
     html: mail.html,
+    attachments: mail.attachments,
   });
 
   return { delivered: true, messageId: info.messageId };

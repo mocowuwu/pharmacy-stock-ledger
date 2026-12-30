@@ -1,53 +1,49 @@
 "use client";
 
-import Link from "next/link";
-import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { useState, type ReactNode } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { formatDate } from "@/lib/format/date";
-import { Avatar, outline, Panel } from "../../_ui/parts";
+import { Records, Tick } from "../../_ui/lists";
+import { Avatar, Strip } from "../../_ui/parts";
+import { primary } from "../../_ui/styles";
+import { going } from "../../_ui/trail";
 
 type Row = { id: string; number: string; firstName: string; lastName: string; phone: string | null; email: string | null; lastVisit: string | null };
 
-export function ClientRows({ rows, total, mayMerge }: { rows: Row[]; total: number; mayMerge: boolean }) {
+/** The client list. Two ticked clients who are one person are merged with the button at the right. */
+export function ClientRows({ rows, total, mayMerge, children }: { rows: Row[]; total: number; mayMerge: boolean; children: ReactNode }) {
   const t = useTranslations();
   const locale = useLocale() as "id" | "en";
+  const router = useRouter();
   const [picked, setPicked] = useState<string[]>([]);
+  const merge = () => { const to = `/clinic/clients/merge?a=${picked[0]}&b=${picked[1]}`; going(to); router.push(to); };
   return (
     <>
-      <div className="mb-2 flex min-h-11 flex-wrap items-center justify-between gap-2 text-sm">
-        <span>{t("clinic.client.found")} <span className="tabular font-semibold">{total}</span></span>
-        {mayMerge && picked.length > 0 && (
-          picked.length === 2
-            ? <Link href={`/clinic/clients/merge?a=${picked[0]}&b=${picked[1]}`} className={outline}>{t("clinic.client.merge")}</Link>
-            : <span className="text-muted">{t("clinic.client.pickTwo")}</span>
-        )}
-      </div>
-      <Panel className="@container">
-        {rows.length === 0 && <p className="p-8 text-center text-muted">{t("clinic.client.none")}</p>}
-        <ul className="divide-y divide-rule">
-          {rows.map((r) => (
-            <li key={r.id} className="flex items-center hover:bg-accent-soft">
-              {mayMerge && (
-                <label className="flex h-14 w-11 shrink-0 items-center justify-center">
-                  <input
-                    type="checkbox" checked={picked.includes(r.id)} aria-label={t("clinic.client.select", { name: r.firstName })} className="h-5 w-5 accent-[var(--accent)]"
-                    onChange={(e) => setPicked(e.target.checked ? [...picked, r.id].slice(-2) : picked.filter((x) => x !== r.id))}
-                  />
-                </label>
-              )}
-              <Link href={`/clinic/clients/${r.id}`} className={`flex min-w-0 flex-1 items-center gap-3 py-2.5 pr-4 text-sm ${mayMerge ? "" : "pl-4"}`}>
+      <Strip end={mayMerge && <button type="button" className={primary} disabled={picked.length !== 2} title={picked.length === 1 ? t("clinic.client.pickTwo") : undefined} onClick={merge}>{t("clinic.client.merge")}</button>}>
+        {children}
+        <span className="text-sm text-muted italic">{t("clinic.client.found")} <span className="tabular">{total}</span></span>
+      </Strip>
+      <div className="px-0 sm:px-6">
+        <Records
+          columns={[{ label: t("clinic.client.firstName") }, { label: t("clinic.client.lastName"), wide: true }, { label: t("clinic.client.email") }, { label: t("clinic.client.phone") }, { label: t("clinic.client.lastVisitTitle") }]}
+          empty={t("clinic.client.none")}
+          rows={rows.map((r) => ({
+            key: r.id, href: `/clinic/clients/${r.id}`,
+            lead: (
+              <>
+                {mayMerge && <Tick checked={picked.includes(r.id)} label={t("clinic.client.select", { name: r.firstName })} onChange={(on) => setPicked(on ? [...picked, r.id].slice(-2) : picked.filter((x) => x !== r.id))} />}
                 <Avatar name={`${r.firstName} ${r.lastName}`} />
-                <span className="grid min-w-0 flex-1 gap-x-4 @2xl:grid-cols-[1.4fr_1.4fr_1fr_1fr]">
-                  <span className="truncate font-semibold">{r.firstName} {r.lastName}</span>
-                  <span className="truncate text-muted max-@2xl:hidden">{r.email}</span>
-                  <span className="tabular truncate text-muted">{r.phone ?? r.number}</span>
-                  <span className="tabular truncate text-muted max-@2xl:hidden">{r.lastVisit ? t("clinic.client.lastVisit", { date: formatDate(new Date(r.lastVisit), locale) }) : ""}</span>
-                </span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </Panel>
+              </>
+            ),
+            cells: [
+              <span key="n">{r.firstName}<span className="narrow"> {r.lastName}</span></span>, r.lastName, r.email,
+              <span key="p" className="tabular">{r.phone ?? r.number}</span>,
+              r.lastVisit ? <span key="l" className="tabular">{formatDate(new Date(r.lastVisit), locale)}</span> : null,
+            ],
+          }))}
+        />
+      </div>
     </>
   );
 }

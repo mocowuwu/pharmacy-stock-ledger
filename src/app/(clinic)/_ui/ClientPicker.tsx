@@ -1,96 +1,51 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useState, useTransition, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
-import { inputClass } from "@/components/ui";
+import { Field, inputClass } from "@/app/(clinic)/_ui/form";
 import { saveClientAction, searchClientsAction } from "../clinic/actions";
 import type { Failure } from "../clinic/result";
-import { Icon } from "./icons";
-import { outline, pill, plain, Refusal } from "./parts";
+import { Combo, Picked } from "./Combo";
+import { Refusal } from "./parts";
+import { neutral, outline, primary } from "./styles";
 
 export type PickedClient = { id: string; name: string; phone: string | null };
 
 /** Finds a client by name or phone, or adds one without leaving the booking. */
-export function ClientPicker({
-  value, onChange, canAdd, autoFocus = false,
-}: {
+export function ClientPicker({ value, onChange, canAdd, label, grey, autoFocus = false }: {
   value: PickedClient | null;
   onChange: (client: PickedClient | null) => void;
   canAdd: boolean;
+  label?: ReactNode;
+  grey?: boolean;
   autoFocus?: boolean;
 }) {
   const t = useTranslations();
-  const [query, setQuery] = useState("");
-  const [found, setFound] = useState<Array<{ id: string; firstName: string; lastName: string; phone: string | null; clientNumber: string }>>([]);
   const [adding, setAdding] = useState(false);
-  const latest = useRef(0);
-
-  useEffect(() => {
-    const text = query.trim();
-    const run = ++latest.current;
-    const timer = setTimeout(async () => {
-      const result = text.length >= 2 ? await searchClientsAction(text) : null;
-      // A slow answer to an earlier keystroke must not replace a later one.
-      if (run === latest.current) setFound(result?.ok ? result.data : []);
-    }, 180);
-    return () => clearTimeout(timer);
-  }, [query]);
-
-  if (value) {
-    return (
-      <div className="flex min-h-11 items-center justify-between gap-2 rounded-md border border-rule bg-surface-2 pl-3.5">
-        <span className="min-w-0 truncate py-1.5">
-          <span className="font-medium">{value.name}</span>
-          {value.phone && <span className="tabular ml-2 text-sm text-muted">{value.phone}</span>}
-        </span>
-        <button type="button" className={plain} onClick={() => onChange(null)}>{t("clinic.client.change")}</button>
-      </div>
-    );
-  }
-  if (adding) {
-    return (
-      <NewClient
-        initial={query}
-        onCancel={() => setAdding(false)}
-        onAdded={(client) => {
-          setAdding(false);
-          setQuery("");
-          onChange(client);
-        }}
-      />
-    );
-  }
+  const canStart = canAdd && !value && !adding;
   return (
-    <div>
-      <div className="relative">
-        <Icon name="search" size={18} className="pointer-events-none absolute top-3.5 left-3 text-faint" />
-        <input
-          type="search" value={query} onChange={(e) => setQuery(e.target.value)} autoFocus={autoFocus}
-          placeholder={t("clinic.client.search")} aria-label={t("clinic.client.search")} className={`${inputClass} pl-10`}
-        />
-      </div>
-      {found.length > 0 && (
-        <ul className="mt-1 max-h-60 divide-y divide-rule overflow-y-auto rounded-md border border-rule">
-          {found.map((c) => {
-            const name = `${c.firstName} ${c.lastName}`.trim();
-            return (
-              <li key={c.id}>
-                <button
-                  type="button" onClick={() => { onChange({ id: c.id, name, phone: c.phone }); setQuery(""); }}
-                  className="flex min-h-11 w-full items-center justify-between gap-3 px-3.5 py-2 text-left hover:bg-accent-soft"
-                >
-                  <span className="truncate font-medium">{name}</span>
-                  <span className="tabular shrink-0 text-sm text-muted">{c.phone ?? c.clientNumber}</span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+    <div className="flex min-w-0 flex-col gap-1">
+      {(label || canStart) && (
+        <div className="flex items-end justify-between gap-2">
+          <span className="text-xs text-muted">{label}</span>
+          {canStart && <button type="button" className="-my-2 min-h-11 text-sm text-accent hover:underline pointer-fine:my-0 pointer-fine:min-h-0" onClick={() => setAdding(true)}>+ {t("clinic.client.new")}</button>}
+        </div>
       )}
-      {canAdd && (
-        <button type="button" className={`${plain} mt-1`} onClick={() => setAdding(true)}>
-          <Icon name="plus" size={16} /> {t("clinic.client.new")}
-        </button>
+      {value ? (
+        <Picked label={t("clinic.client.change")} onClear={() => onChange(null)}>
+          {value.name}{value.phone && <span className="tabular ml-2 text-muted">{value.phone}</span>}
+        </Picked>
+      ) : adding ? (
+        <NewClient initial="" onCancel={() => setAdding(false)} onAdded={(client) => { setAdding(false); onChange(client); }} />
+      ) : (
+        <Combo
+          label={t("clinic.client.search")} placeholder={t("clinic.client.type")} grey={grey} autoFocus={autoFocus}
+          find={async (text) => {
+            const result = await searchClientsAction(text);
+            return result.ok ? result.data.map((c) => ({ id: c.id, name: `${c.firstName} ${c.lastName}`.trim(), end: c.phone ?? c.clientNumber })) : [];
+          }}
+          onPick={(c) => onChange({ id: c.id, name: c.name, phone: typeof c.end === "string" && c.end.startsWith("+") ? c.end : null })}
+        />
       )}
     </div>
   );
@@ -112,23 +67,22 @@ function NewClient({ initial, onAdded, onCancel }: {
       else setFailure(result);
     });
   const field = (key: keyof typeof form, type = "text") => (
-    <input
-      type={type} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })}
-      placeholder={t(`clinic.client.${key}`)} aria-label={t(`clinic.client.${key}`)} className={inputClass} autoComplete="off"
-    />
+    <Field label={t(`clinic.client.${key}`)} required={key === "firstName"}>
+      <input type={type} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} className={inputClass} autoComplete="off" />
+    </Field>
   );
   return (
-    <div className="flex flex-col gap-2.5 rounded-md border border-rule bg-surface-2 p-3">
-      <div className="grid gap-2.5 sm:grid-cols-2">
+    <div className="flex flex-col gap-2.5 rounded border border-line bg-surface p-3">
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
         {field("firstName")}{field("lastName")}{field("phone", "tel")}{field("email", "email")}
       </div>
       <Refusal failure={failure} />
       <div className="flex flex-wrap justify-end gap-2">
-        <button type="button" className={plain} onClick={onCancel}>{t("common.cancel")}</button>
+        <button type="button" className={neutral} onClick={onCancel}>{t("common.cancel")}</button>
         {failure?.code === "client_phone_exists" && (
           <button type="button" className={outline} disabled={busy} onClick={() => save(true)}>{t("clinic.client.addAnyway")}</button>
         )}
-        <button type="button" className={pill} disabled={busy} onClick={() => save(false)}>{t("clinic.client.add")}</button>
+        <button type="button" className={primary} disabled={busy} onClick={() => save(false)}>{t("clinic.client.add")}</button>
       </div>
     </div>
   );

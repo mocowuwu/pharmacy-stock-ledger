@@ -4,12 +4,13 @@ import { notFound } from "next/navigation";
 import { getLocale, getTranslations } from "next-intl/server";
 import { PrintButton } from "@/components/PrintButton";
 import { readFormResponse } from "@/lib/dal/clinic/clients";
+import { clinicLook } from "@/lib/dal/clinic/site";
 import { requirePermission } from "@/lib/dal/session";
-import { getSettings } from "@/lib/dal/settings";
 import { formatDateTime } from "@/lib/format/date";
 import { isUuid } from "@/lib/format/ids";
 import { FormView } from "../../../../_ui/FormView";
-import { TitleBar } from "../../../../_ui/parts";
+import { RecordBar } from "../../../../_ui/parts";
+import { outline } from "../../../../_ui/styles";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations();
@@ -20,7 +21,7 @@ export default async function FormResponsePage({ params }: PageProps<"/clinic/fo
   await requirePermission("clinic.records");
   const { id } = await params;
   if (!isUuid(id)) notFound();
-  const settings = await getSettings();
+  const look = await clinicLook();
   const t = await getTranslations();
   const locale = (await getLocale()) as "id" | "en";
   const row = await readFormResponse(id);
@@ -29,14 +30,15 @@ export default async function FormResponsePage({ params }: PageProps<"/clinic/fo
   return (
     <>
       <style>{"@media print { @page { size: A4; margin: 15mm; } }"}</style>
-      <TitleBar title={response.formName} actions={<PrintButton label={t("clinic.book.print")} />} />
-      <div className="mx-auto w-full max-w-3xl p-3 sm:p-5 print:max-w-none print:p-0">
-        <div className="mb-3 text-sm">
-          <p className="hidden font-semibold print:block">{settings.businessName || t("app.name")}</p>
-          <p><Link href={`/clinic/clients/${response.clientId}?tab=forms`} className="font-semibold text-accent">{row.client}</Link> <span className="tabular text-muted">{row.clientNumber}</span></p>
-          <p className="tabular text-muted">{t("clinic.form.takenBy", { when: formatDateTime(response.createdAt, locale), name: row.by })}</p>
+      <RecordBar over={t("clinic.form.one")} title={response.formName} close="/clinic/forms/responses">
+        <span className="ml-auto flex items-center gap-2 py-1.5">{row.files.length > 0 && <a href={`/clinic/forms/responses/${id}/files`} className={outline}>{t("clinic.form.downloadFiles")}</a>}<PrintButton label={t("clinic.book.print")} /></span>
+      </RecordBar>
+      <div className="flex flex-1 flex-col">
+        <div className="mx-auto w-full max-w-[42rem] px-4 py-3 text-sm sm:px-7 print:max-w-none print:p-0">
+          <p><Link href={`/clinic/clients/${response.clientId}?tab=forms`} className="font-medium text-accent">{row.client}</Link> <span className="tabular text-muted">{row.clientNumber}</span></p>
+          <p className="tabular text-muted">{row.by ? t("clinic.form.takenBy", { when: formatDateTime(response.createdAt, locale), name: row.by }) : t("clinic.form.byClient", { when: formatDateTime(response.createdAt, locale) })}</p>
         </div>
-        <FormView name={response.formName} subheading={row.subheading} color={row.color} fields={response.fields} answers={response.answers} />
+        <FormView name={response.formName} subheading={row.subheading} color={row.color} fields={response.fields} answers={response.answers} links={row.files} brand={look.brand} logo={row.showLogo ? look.logo : null} />
       </div>
     </>
   );

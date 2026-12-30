@@ -213,6 +213,19 @@ export async function updateSettings(input: SettingsInput) {
   return { ok: true };
 }
 
+/**
+ * Who the business is, changed from the clinic's own settings. Everything else
+ * is written back as it stands, through the one function that may write it.
+ */
+export async function updateBusinessDetails(input: Pick<SettingsInput, "businessName" | "businessAddress" | "businessPhone">) {
+  await assertPermission("settings.manage");
+  const now = await getSettings();
+  return updateSettings({
+    ...now, receiptLocale: now.receiptLocale as SettingsInput["receiptLocale"], taxMode: now.taxMode as SettingsInput["taxMode"], smtpPassword: null,
+    businessName: String(input.businessName ?? "").slice(0, 120), businessAddress: String(input.businessAddress ?? "").slice(0, 300), businessPhone: String(input.businessPhone ?? "").slice(0, 40),
+  });
+}
+
 /* --------------------------------------------------------------- tax rates */
 
 export async function listTaxRates() {

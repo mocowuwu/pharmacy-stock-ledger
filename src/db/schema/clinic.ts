@@ -3,36 +3,37 @@ import {
   type AnyPgColumn,
   boolean,
   check,
-  customType,
   date,
   index,
   integer,
   jsonb,
-  pgSchema,
   primaryKey,
   smallint,
   text,
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import type { ExtraTax, FormField, PackagePriceMode, WeekHours } from "@/lib/clinic/enums";
 import {
-  BALANCE_KINDS,
-  CONFIRMATIONS,
-  CONTACT_CHANNELS,
-  DEPOSIT_MODES,
-  FORM_REQUIREMENTS,
-  LINE_KINDS,
-  PAYMENT_KINDS,
-  PHOTO_KINDS,
-  RESOURCE_KINDS,
-  RULE_LEVELS,
-  TENDERS,
-  TICKET_SOURCES,
-  TICKET_STATUSES,
-  TIP_KINDS,
-  WAITLIST_STATUSES,
-  type FormField,
-} from "@/lib/clinic/enums";
+  balanceKind,
+  bytea,
+  clinic,
+  confirmation,
+  contactChannel,
+  depositMode,
+  formRequirement,
+  lineKind,
+  paymentKind,
+  photoKind,
+  resourceKind,
+  ruleLevel,
+  tender,
+  ticketSource,
+  ticketStatus,
+  tipKind,
+  waitlistStatus,
+} from "./clinic-base";
+import { membershipPlans, memberships, payrolls } from "./clinic-money";
 import { money, qty, ts } from "./columns";
 import { items } from "./catalog";
 import { taxMode } from "./enums";
@@ -55,28 +56,6 @@ import { users } from "./users";
  * is whole rupiah in BIGINT, and balances (client credit, gift cards, package
  * sessions) are sums of append-only entries, never a stored number.
  */
-export const clinic = pgSchema("clinic");
-
-const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({
-  dataType: () => "bytea",
-});
-
-export const ticketStatus = clinic.enum("ticket_status", TICKET_STATUSES);
-export const ticketSource = clinic.enum("ticket_source", TICKET_SOURCES);
-export const confirmation = clinic.enum("confirmation", CONFIRMATIONS);
-export const lineKind = clinic.enum("line_kind", LINE_KINDS);
-export const tender = clinic.enum("tender", TENDERS);
-export const paymentKind = clinic.enum("payment_kind", PAYMENT_KINDS);
-export const tipKind = clinic.enum("tip_kind", TIP_KINDS);
-export const balanceKind = clinic.enum("balance_kind", BALANCE_KINDS);
-export const waitlistStatus = clinic.enum("waitlist_status", WAITLIST_STATUSES);
-export const resourceKind = clinic.enum("resource_kind", RESOURCE_KINDS);
-export const depositMode = clinic.enum("deposit_mode", DEPOSIT_MODES);
-export const ruleLevel = clinic.enum("rule_level", RULE_LEVELS);
-export const formRequirement = clinic.enum("form_requirement", FORM_REQUIREMENTS);
-export const photoKind = clinic.enum("photo_kind", PHOTO_KINDS);
-export const contactChannel = clinic.enum("contact_channel", CONTACT_CHANNELS);
-
 /* ---------------------------------------------------------------- settings */
 
 /** One row, like the pharmacy's own settings. */
@@ -98,6 +77,14 @@ export const clinicSettings = clinic.table(
 
     /** The clinic's own list ("Referral", "Walk-in"...). Data, never translated. */
     appointmentTypes: jsonb("appointment_types").$type<string[]>().notNull().default([]),
+
+    /**
+     * Everything else the owner can set, by section. Read through
+     * `readOptions` in `src/lib/clinic/options.ts`, which fills in what is
+     * missing and drops what it does not know, so a new setting needs no
+     * migration and an old one cannot break a screen.
+     */
+    options: jsonb("options").$type<Record<string, unknown>>().notNull().default({}),
 
     /** Off until the owner turns it on: the page is for people with no account. */
     onlineEnabled: boolean("online_enabled").notNull().default(false),
@@ -139,8 +126,29 @@ export const clinicEmployees = clinic.table("employees", {
   title: text("title"),
   bio: text("bio"),
   onlineBookable: boolean("online_bookable").notNull().default(true),
+  /** Shown among the team on the clinic's own page. */
+  onSite: boolean("on_site").notNull().default(true),
   sortOrder: integer("sort_order").notNull().default(0),
   active: boolean("active").notNull().default(true),
+  /** Off for somebody who works here but takes no appointments. */
+  onBook: boolean("on_book").notNull().default(true),
+  /** Rents a chair or works for themself: kept out of the clinic's drawer and pay. */
+  contractor: boolean("contractor").notNull().default(false),
+  /** Their column's colour, when tiles are coloured by person. */
+  color: text("color"),
+  email: text("email"),
+  phone: text("phone"),
+  address: text("address"),
+  birthday: date("birthday", { mode: "string" }),
+  hiredOn: date("hired_on", { mode: "string" }),
+  leftOn: date("left_on", { mode: "string" }),
+  /** Emailed when someone books, changes or cancels with them. */
+  notifyEmail: boolean("notify_email").notNull().default(false),
+  /** The only services they do; null is every one. */
+  services: jsonb("services").$type<string[] | null>(),
+  /** Which reports they may open; null is every one their permissions allow. */
+  reports: jsonb("reports").$type<string[] | null>(),
+  branchId: uuid("branch_id").references((): AnyPgColumn => branches.id),
   createdBy: uuid("created_by")
     .notNull()
     .references(() => users.id),
@@ -159,9 +167,16 @@ export const clinicShifts = clinic.table(
     weekday: smallint("weekday").notNull(),
     startMinute: smallint("start_minute").notNull(),
     endMinute: smallint("end_minute").notNull(),
+    /** One break, or the gap in a split shift. */
+    breakStart: smallint("break_start"),
+    breakEnd: smallint("break_end"),
   },
   (t) => [
     primaryKey({ columns: [t.userId, t.weekday] }),
+    check(
+      "clinic_shifts_break",
+      sql`(${t.breakStart} is null) = (${t.breakEnd} is null) and (${t.breakStart} is null or (${t.breakStart} >= ${t.startMinute} and ${t.breakEnd} > ${t.breakStart} and ${t.breakEnd} <= ${t.endMinute}))`,
+    ),
     check(
       "clinic_shifts_sane",
       sql`${t.weekday} between 1 and 7 and ${t.startMinute} between 0 and 1439 and ${t.endMinute} between 1 and 1440 and ${t.endMinute} > ${t.startMinute}`,
@@ -180,6 +195,8 @@ export const clinicShiftDays = clinic.table(
     /** Both null is a day off. */
     startMinute: smallint("start_minute"),
     endMinute: smallint("end_minute"),
+    breakStart: smallint("break_start"),
+    breakEnd: smallint("break_end"),
     reason: text("reason"),
     updatedBy: uuid("updated_by")
       .notNull()
@@ -194,6 +211,26 @@ export const clinicShiftDays = clinic.table(
     ),
   ],
 );
+
+/** A day the whole clinic is closed. Nobody is bookable, whatever their week says. */
+export const closedDays = clinic.table("closed_days", {
+  day: date("day", { mode: "string" }).primaryKey(),
+  reason: text("reason"),
+  createdBy: uuid("created_by")
+    .notNull()
+    .references(() => users.id),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+/** A second address sharing the same clients, services and accounts. */
+export const branches = clinic.table("branches", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  address: text("address"),
+  phone: text("phone"),
+  sortOrder: integer("sort_order").notNull().default(0),
+  archivedAt: ts("archived_at"),
+});
 
 /* --------------------------------------------------------------- catalogue */
 
@@ -226,11 +263,30 @@ export const services = clinic.table(
       .references(() => serviceCategories.id),
     price: money("price").notNull(),
     durationMinutes: smallint("duration_minutes").notNull(),
+    /** A treatment over several days holds its person and room on each, at the same hour. */
+    days: smallint("days").notNull().default(1),
+    /**
+     * The part of the duration the person is not needed for -- a mask setting,
+     * numbing cream working. They can be booked for someone else then; the room
+     * stays taken.
+     */
+    setupMinutes: smallint("setup_minutes").notNull().default(0),
+    processingMinutes: smallint("processing_minutes").notNull().default(0),
+    /** Overrides the category's colour on the book. */
+    color: text("color"),
+    /** Supply cost and flat bonus, for working out commission. */
+    backbar: money("backbar").notNull().default(0),
+    backbarAfter: boolean("backbar_after").notNull().default(false),
+    bonus: money("bonus").notNull().default(0),
+    /** Numbers of visits usually sold ahead, each at its own price. */
+    prepaidOffers: jsonb("prepaid_offers").$type<Array<{ qty: number; price: number }>>().notNull().default([]),
     /** Whether PPN applies, when the business charges it at all. */
     taxable: boolean("taxable").notNull().default(false),
     depositMode: depositMode("deposit_mode").notNull().default("none"),
     /** Basis points for `percent`, rupiah for `fixed`. */
     depositValue: money("deposit_value").notNull().default(0),
+    /** Held by video: booking it makes the call's link. */
+    video: boolean("video").notNull().default(false),
     onlineBookable: boolean("online_bookable").notNull().default(false),
     sortOrder: integer("sort_order").notNull().default(0),
     archivedAt: ts("archived_at"),
@@ -244,6 +300,13 @@ export const services = clinic.table(
     uniqueIndex("clinic_services_code_idx").on(sql`lower(${t.code})`),
     index("clinic_services_category_idx").on(t.categoryId),
     check("clinic_services_sane", sql`${t.price} >= 0 and ${t.durationMinutes} between 5 and 720`),
+    // Nobody online can weigh several days against the book, so staff book those.
+    check("clinic_services_days", sql`${t.days} between 1 and 30 and (${t.days} = 1 or not ${t.onlineBookable})`),
+    check(
+      "clinic_services_processing",
+      sql`${t.setupMinutes} >= 0 and ${t.processingMinutes} >= 0 and ${t.setupMinutes} + ${t.processingMinutes} <= ${t.durationMinutes}`,
+    ),
+    check("clinic_services_pay", sql`${t.backbar} >= 0 and ${t.bonus} >= 0`),
     check(
       "clinic_services_deposit",
       sql`${t.depositValue} >= 0 and (${t.depositMode} <> 'percent' or ${t.depositValue} <= 10000) and (${t.depositMode} <> 'none' or ${t.depositValue} = 0)`,
@@ -263,6 +326,57 @@ export const serviceEmployees = clinic.table(
       .references(() => clinicEmployees.userId),
   },
   (t) => [primaryKey({ columns: [t.serviceId, t.userId] })],
+);
+
+/** One person's own price or length for a service. Null keeps the service's. */
+export const serviceStaffTerms = clinic.table(
+  "service_staff_terms",
+  {
+    serviceId: uuid("service_id")
+      .notNull()
+      .references(() => services.id),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => clinicEmployees.userId),
+    price: money("price"),
+    durationMinutes: smallint("duration_minutes"),
+    backbar: money("backbar"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.serviceId, t.userId] }),
+    check(
+      "clinic_service_staff_terms_sane",
+      sql`(${t.price} is not null or ${t.durationMinutes} is not null or ${t.backbar} is not null) and coalesce(${t.backbar}, 0) >= 0 and (${t.price} is null or ${t.price} >= 0) and (${t.durationMinutes} is null or ${t.durationMinutes} between 5 and 720)`,
+    ),
+  ],
+);
+
+/**
+ * A tax or charge of the clinic's own, besides PPN: a regional levy, a service
+ * charge. Always added on top. PPN stays the pharmacy's setting.
+ */
+export const clinicTaxes = clinic.table(
+  "taxes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    rateBps: integer("rate_bps").notNull(),
+    archivedAt: ts("archived_at"),
+  },
+  (t) => [check("clinic_taxes_rate", sql`${t.rateBps} between 1 and 10000`)],
+);
+
+export const serviceTaxes = clinic.table(
+  "service_taxes",
+  {
+    serviceId: uuid("service_id")
+      .notNull()
+      .references(() => services.id),
+    taxId: uuid("tax_id")
+      .notNull()
+      .references(() => clinicTaxes.id),
+  },
+  (t) => [primaryKey({ columns: [t.serviceId, t.taxId] })],
 );
 
 /** What one session uses up. Leaves stock when the ticket closes. */
@@ -289,6 +403,10 @@ export const resources = clinic.table("resources", {
   id: uuid("id").primaryKey().defaultRandom(),
   name: text("name").notNull(),
   kind: resourceKind("kind").notNull().default("room"),
+  category: text("category"),
+  /** When it can be used, by weekday. Null is whenever the clinic is open. */
+  hours: jsonb("hours").$type<WeekHours | null>(),
+  branchId: uuid("branch_id").references(() => branches.id),
   sortOrder: integer("sort_order").notNull().default(0),
   archivedAt: ts("archived_at"),
 });
@@ -312,7 +430,13 @@ export const packages = clinic.table(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     name: text("name").notNull(),
+    /** `fixed` is a price of its own; the others follow what is inside. */
+    priceMode: text("price_mode").$type<PackagePriceMode>().notNull().default("fixed"),
     price: money("price").notNull(),
+    discountBps: integer("discount_bps").notNull().default(0),
+    category: text("category"),
+    /** Uses one of each service on the ticket that sells it. */
+    autoRedeem: boolean("auto_redeem").notNull().default(false),
     taxable: boolean("taxable").notNull().default(false),
     archivedAt: ts("archived_at"),
     createdBy: uuid("created_by")
@@ -320,7 +444,10 @@ export const packages = clinic.table(
       .references(() => users.id),
     createdAt: ts("created_at").notNull().defaultNow(),
   },
-  (t) => [check("clinic_packages_price", sql`${t.price} >= 0`)],
+  (t) => [
+    check("clinic_packages_price", sql`${t.price} >= 0 and ${t.discountBps} between 0 and 10000`),
+    check("clinic_packages_mode", sql`${t.priceMode} in ('fixed', 'percent', 'full')`),
+  ],
 );
 
 export const packageItems = clinic.table(
@@ -337,6 +464,22 @@ export const packageItems = clinic.table(
   (t) => [
     primaryKey({ columns: [t.packageId, t.serviceId] }),
     check("clinic_package_items_qty", sql`${t.qty} > 0`),
+  ],
+);
+
+/** Pharmacy items inside a package. No foreign key to the item: see the top. */
+export const packageProducts = clinic.table(
+  "package_products",
+  {
+    packageId: uuid("package_id")
+      .notNull()
+      .references(() => packages.id),
+    itemId: uuid("item_id").notNull(),
+    qty: integer("qty").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.packageId, t.itemId] }),
+    check("clinic_package_products_qty", sql`${t.qty} > 0`),
   ],
 );
 
@@ -361,6 +504,21 @@ export const clients = clinic.table(
     remindBy: contactChannel("remind_by").notNull().default("whatsapp"),
     /** Agreed to be sent promotions. Off unless they said so. */
     promoOptIn: boolean("promo_opt_in").notNull().default(false),
+    /** They pressed "unsubscribe". Only they can undo it. */
+    unsubscribedAt: ts("unsubscribed_at"),
+    province: text("province"),
+    postalCode: text("postal_code"),
+    gender: text("gender"),
+    /** Taken off every service or product they buy, in basis points. */
+    serviceDiscountBps: integer("service_discount_bps").notNull().default(0),
+    productDiscountBps: integer("product_discount_bps").notNull().default(0),
+    /** Why they have it: "family of staff", "VIP". */
+    discountNote: text("discount_note"),
+    /** Days worth remembering beside a birthday: an anniversary, a surgery. */
+    keyDates: jsonb("key_dates").$type<Array<{ label: string; day: string }>>().notNull().default([]),
+    /** When whoever referred them was thanked for it. */
+    referralCreditedAt: ts("referral_credited_at"),
+    referralCreditedBy: uuid("referral_credited_by").references(() => users.id),
     /** Folded into another profile. The row stays, so an old link still resolves. */
     mergedInto: uuid("merged_into").references((): AnyPgColumn => clients.id),
     archivedAt: ts("archived_at"),
@@ -374,7 +532,11 @@ export const clients = clinic.table(
     uniqueIndex("clinic_clients_number_idx").on(t.clientNumber),
     index("clinic_clients_name_idx").on(sql`lower(${t.firstName})`, sql`lower(${t.lastName})`),
     index("clinic_clients_phone_idx").on(t.phone),
-    check("clinic_clients_staff_named", sql`${t.source} = 'online' or ${t.createdBy} is not null`),
+    check("clinic_clients_staff_named", sql`${t.source} <> 'staff' or ${t.createdBy} is not null`),
+    check(
+      "clinic_clients_discounts",
+      sql`${t.serviceDiscountBps} between 0 and 10000 and ${t.productDiscountBps} between 0 and 10000`,
+    ),
     check("clinic_clients_not_self", sql`${t.mergedInto} is null or ${t.mergedInto} <> ${t.id}`),
   ],
 );
@@ -487,6 +649,22 @@ export const tickets = clinic.table(
     notes: text("notes"),
     seriesId: uuid("series_id"),
     depositRequired: money("deposit_required").notNull().default(0),
+    /** Who sent them this time, when it is not on their profile. */
+    referredBy: uuid("referred_by").references(() => clients.id),
+    /** Where to go, for a home visit. */
+    address: text("address"),
+    /** The video call, for a consultation held online. */
+    meetingUrl: text("meeting_url"),
+
+    /** Leaves out the client's own and their membership's discount, this once. */
+    skipStanding: boolean("skip_standing").notNull().default(false),
+    /** Off the whole ticket: a percentage, or an amount. */
+    ticketDiscountBps: integer("ticket_discount_bps").notNull().default(0),
+    ticketDiscount: money("ticket_discount").notNull().default(0),
+
+    /** Tickets paid together share this, and name who paid. */
+    groupId: uuid("group_id"),
+    payerClientId: uuid("payer_client_id").references(() => clients.id),
 
     checkedInAt: ts("checked_in_at"),
 
@@ -501,6 +679,9 @@ export const tickets = clinic.table(
     servicesTax: money("services_tax"),
     taxMode: taxMode("tax_mode"),
     taxRateBps: integer("tax_rate_bps"),
+    /** The clinic's own taxes, on top, as they stood. */
+    extraTax: money("extra_tax").notNull().default(0),
+    extraTaxes: jsonb("extra_taxes").$type<Array<ExtraTax & { amount: number }>>().notNull().default([]),
     total: money("total"),
     /** The pharmacy sale its products left on. No foreign key: see the top. */
     saleId: uuid("sale_id"),
@@ -523,7 +704,7 @@ export const tickets = clinic.table(
     index("clinic_tickets_client_idx").on(t.clientId),
     index("clinic_tickets_closed_idx").on(t.closedAt),
     index("clinic_tickets_requested_idx").on(t.createdAt).where(sql`${t.status} = 'requested'`),
-    check("clinic_tickets_staff_named", sql`${t.source} = 'online' or ${t.createdBy} is not null`),
+    check("clinic_tickets_staff_named", sql`${t.source} <> 'staff' or ${t.createdBy} is not null`),
     check(
       "clinic_tickets_span",
       sql`(${t.startsAt} is null) = (${t.endsAt} is null) and (${t.startsAt} is null or ${t.endsAt} > ${t.startsAt})`,
@@ -531,6 +712,10 @@ export const tickets = clinic.table(
     check(
       "clinic_tickets_blocks",
       sql`${t.blockBefore} between 0 and 60 and ${t.blockAfter} between 0 and 60`,
+    ),
+    check(
+      "clinic_tickets_discount",
+      sql`${t.ticketDiscountBps} between 0 and 10000 and ${t.ticketDiscount} >= 0 and (${t.ticketDiscountBps} = 0 or ${t.ticketDiscount} = 0)`,
     ),
     check("clinic_tickets_notes_short", sql`length(${t.notes}) <= 300`),
     check(
@@ -569,15 +754,38 @@ export const ticketLines = clinic.table(
     resourceId: uuid("resource_id").references(() => resources.id),
     startsAt: ts("starts_at"),
     endsAt: ts("ends_at"),
+    /** While it sets: the person is free, the room is not. */
+    freeFrom: ts("free_from"),
+    freeTo: ts("free_to"),
 
     qty: qty("qty").notNull().default(1),
     unitPrice: money("unit_price").notNull(),
-    /** Off the whole line, in rupiah. */
+    /**
+     * Off the whole line, in rupiah: what staff typed (`manualDiscount`) plus
+     * every automatic discount, which `ticket_discounts` lists one by one.
+     */
     discount: money("discount").notNull().default(0),
+    manualDiscount: money("manual_discount").notNull().default(0),
+    extraTaxes: jsonb("extra_taxes").$type<ExtraTax[]>().notNull().default([]),
     taxable: boolean("taxable").notNull().default(false),
 
     /** Paid for already: this line uses one session of a package they own. */
     redeemsItemId: uuid("redeems_item_id").references((): AnyPgColumn => clientPackageItems.id),
+    /**
+     * Covered by a package this same ticket sells. Which of the client's
+     * packages that is exists only once it closes, and is then written into
+     * `redeemsItemId`.
+     */
+    usesPackageId: uuid("uses_package_id").references(() => packages.id),
+    /** Visits of one service sold ahead, without a package made for it. */
+    prepaidServiceId: uuid("prepaid_service_id").references(() => services.id),
+    prepaidQty: integer("prepaid_qty"),
+    /** On a service: covered by the visits this same ticket sells. */
+    usesPrepaid: boolean("uses_prepaid").notNull().default(false),
+    /** A new membership or, with `membershipId`, the next period of one. */
+    membershipPlanId: uuid("membership_plan_id").references((): AnyPgColumn => membershipPlans.id),
+    /** On a service: covered by this membership, and free. */
+    membershipId: uuid("membership_id").references((): AnyPgColumn => memberships.id),
     giftCardCode: text("gift_card_code"),
     giftCardExpiresOn: date("gift_card_expires_on", { mode: "string" }),
   },
@@ -588,9 +796,10 @@ export const ticketLines = clinic.table(
     check(
       "clinic_ticket_lines_kind",
       sql`(${t.kind} = 'service') = (${t.serviceId} is not null)
-        and (${t.kind} = 'package') = (${t.packageId} is not null)
+        and (${t.kind} = 'package') = (${t.packageId} is not null or ${t.prepaidServiceId} is not null)
         and (${t.kind} = 'product') = (${t.itemId} is not null)
-        and (${t.kind} = 'gift_card') = (${t.giftCardCode} is not null)`,
+        and (${t.kind} = 'gift_card') = (${t.giftCardCode} is not null)
+        and (${t.kind}::text = 'membership') = (${t.membershipPlanId} is not null)`,
     ),
     check(
       "clinic_ticket_lines_money",
@@ -598,7 +807,20 @@ export const ticketLines = clinic.table(
     ),
     check(
       "clinic_ticket_lines_redeemed_free",
-      sql`${t.redeemsItemId} is null or (${t.kind} = 'service' and ${t.unitPrice} = 0)`,
+      sql`(${t.redeemsItemId} is null and ${t.usesPackageId} is null and not ${t.usesPrepaid}) or (${t.kind} in ('service', 'product') and ${t.unitPrice} = 0)`,
+    ),
+    check(
+      "clinic_ticket_lines_prepaid",
+      sql`(${t.prepaidServiceId} is null) = (${t.prepaidQty} is null) and (${t.prepaidQty} is null or (${t.prepaidQty} > 0 and ${t.packageId} is null and ${t.qty} = 1))`,
+    ),
+    check(
+      "clinic_ticket_lines_member_free",
+      sql`${t.membershipId} is null or ${t.kind}::text = 'membership' or (${t.kind} = 'service' and ${t.unitPrice} = 0 and ${t.redeemsItemId} is null)`,
+    ),
+    check("clinic_ticket_lines_manual", sql`${t.manualDiscount} between 0 and ${t.discount}`),
+    check(
+      "clinic_ticket_lines_free_time",
+      sql`(${t.freeFrom} is null) = (${t.freeTo} is null) and (${t.freeFrom} is null or (${t.freeFrom} >= ${t.startsAt} and ${t.freeTo} > ${t.freeFrom} and ${t.freeTo} <= ${t.endsAt}))`,
     ),
     check(
       "clinic_ticket_lines_span",
@@ -617,6 +839,8 @@ export const ticketPayments = clinic.table(
       .references(() => tickets.id),
     kind: paymentKind("kind").notNull().default("payment"),
     tender: tender("tender").notNull(),
+    /** The clinic's own payment type, when `tender` is `lainnya`. */
+    tenderName: text("tender_name"),
     /** Positive in, negative back to the client. */
     amount: money("amount").notNull(),
     giftCardId: uuid("gift_card_id").references((): AnyPgColumn => giftCards.id),
@@ -631,7 +855,7 @@ export const ticketPayments = clinic.table(
     index("clinic_ticket_payments_created_idx").on(t.createdAt),
     check(
       "clinic_ticket_payments_sign",
-      sql`(${t.kind} = 'refund' and ${t.amount} < 0) or (${t.kind} <> 'refund' and ${t.amount} > 0)`,
+      sql`(${t.kind} = 'refund' and ${t.amount} < 0) or (${t.kind}::text = 'correction' and ${t.amount} <> 0) or (${t.kind} in ('payment', 'deposit') and ${t.amount} > 0)`,
     ),
     check(
       "clinic_ticket_payments_gift_card",
@@ -652,6 +876,14 @@ export const ticketTips = clinic.table(
       .references(() => clinicEmployees.userId),
     kind: tipKind("kind").notNull().default("withheld"),
     amount: money("amount").notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    /** Handed over to them, by hand or with a payroll. */
+    settledAt: ts("settled_at"),
+    settledBy: uuid("settled_by").references(() => users.id),
+    payrollId: uuid("payroll_id").references((): AnyPgColumn => payrolls.id),
+    /** Replaced by a correction to the split. */
+    removedAt: ts("removed_at"),
+    removedBy: uuid("removed_by").references(() => users.id),
   },
   (t) => [
     index("clinic_ticket_tips_ticket_idx").on(t.ticketId),
@@ -691,6 +923,8 @@ export const timeBlocks = clinic.table(
     endsAt: ts("ends_at").notNull(),
     description: text("description"),
     seriesId: uuid("series_id"),
+    /** Held for a later day of this appointment; free again once that is off the book. */
+    ticketId: uuid("ticket_id").references((): AnyPgColumn => tickets.id),
     createdBy: uuid("created_by")
       .notNull()
       .references(() => users.id),
@@ -700,6 +934,7 @@ export const timeBlocks = clinic.table(
   },
   (t) => [
     index("clinic_time_blocks_starts_idx").on(t.startsAt),
+    index("clinic_time_blocks_ticket_idx").on(t.ticketId),
     check("clinic_time_blocks_one_owner", sql`(${t.employeeId} is null) <> (${t.resourceId} is null)`),
     check("clinic_time_blocks_span", sql`${t.endsAt} > ${t.startsAt}`),
     check("clinic_time_blocks_removal", sql`(${t.removedAt} is null) = (${t.removedBy} is null)`),
@@ -719,12 +954,18 @@ export const waitlist = clinic.table(
     preferredDay: date("preferred_day", { mode: "string" }),
     fromMinute: smallint("from_minute"),
     toMinute: smallint("to_minute"),
+    /** More days and times that would suit them. */
+    alternatives: jsonb("alternatives")
+      .$type<Array<{ day: string; from: number | null; to: number | null }>>()
+      .notNull()
+      .default([]),
+    /** They walked in and are sitting here now. */
+    arrivedAt: ts("arrived_at"),
     comment: text("comment"),
     status: waitlistStatus("status").notNull().default("waiting"),
     ticketId: uuid("ticket_id").references(() => tickets.id),
-    createdBy: uuid("created_by")
-      .notNull()
-      .references(() => users.id),
+    /** Null when the client put themself on it at the kiosk. */
+    createdBy: uuid("created_by").references(() => users.id),
     createdAt: ts("created_at").notNull().defaultNow(),
     endedAt: ts("ended_at"),
     endedBy: uuid("ended_by").references(() => users.id),
@@ -771,9 +1012,8 @@ export const clientPackages = clinic.table(
     clientId: uuid("client_id")
       .notNull()
       .references(() => clients.id),
-    packageId: uuid("package_id")
-      .notNull()
-      .references(() => packages.id),
+    /** Null for prepaid visits of one service. */
+    packageId: uuid("package_id").references(() => packages.id),
     ticketId: uuid("ticket_id")
       .notNull()
       .references(() => tickets.id),
@@ -792,14 +1032,15 @@ export const clientPackageItems = clinic.table(
     clientPackageId: uuid("client_package_id")
       .notNull()
       .references(() => clientPackages.id),
-    serviceId: uuid("service_id")
-      .notNull()
-      .references(() => services.id),
+    /** A service or, no foreign key, a pharmacy item. */
+    serviceId: uuid("service_id").references(() => services.id),
+    itemId: uuid("item_id"),
     serviceName: text("service_name").notNull(),
     qty: integer("qty").notNull(),
   },
   (t) => [
     index("clinic_client_package_items_package_idx").on(t.clientPackageId),
+    check("clinic_client_package_items_one", sql`(${t.serviceId} is null) <> (${t.itemId} is null)`),
     check("clinic_client_package_items_qty", sql`${t.qty} > 0`),
   ],
 );
@@ -812,9 +1053,9 @@ export const packageUses = clinic.table(
     itemId: uuid("item_id")
       .notNull()
       .references(() => clientPackageItems.id),
-    ticketId: uuid("ticket_id")
-      .notNull()
-      .references(() => tickets.id),
+    /** Null for a correction to the count, which says why. */
+    ticketId: uuid("ticket_id").references(() => tickets.id),
+    comment: text("comment"),
     qty: integer("qty").notNull(),
     createdBy: uuid("created_by")
       .notNull()
@@ -822,6 +1063,10 @@ export const packageUses = clinic.table(
     createdAt: ts("created_at").notNull().defaultNow(),
   },
   (t) => [
+    check(
+      "clinic_package_uses_explained",
+      sql`${t.ticketId} is not null or length(trim(coalesce(${t.comment}, ''))) > 0`,
+    ),
     index("clinic_package_uses_item_idx").on(t.itemId),
     check("clinic_package_uses_not_zero", sql`${t.qty} <> 0`),
   ],
@@ -885,6 +1130,11 @@ export const forms = clinic.table(
     fields: jsonb("fields").$type<FormField[]>().notNull().default([]),
     requirement: formRequirement("requirement").notNull().default("none"),
     expiresMonths: smallint("expires_months"),
+    /** Sent by itself when a booking needs it. */
+    autoSend: boolean("auto_send").notNull().default(false),
+    showLogo: boolean("show_logo").notNull().default(false),
+    /** Still being written: not offered, not asked for. */
+    draft: boolean("draft").notNull().default(false),
     archivedAt: ts("archived_at"),
     createdBy: uuid("created_by")
       .notNull()
@@ -932,14 +1182,32 @@ export const formResponses = clinic.table(
     formName: text("form_name").notNull(),
     fields: jsonb("fields").$type<FormField[]>().notNull(),
     answers: jsonb("answers").$type<Record<string, string | string[]>>().notNull(),
-    /** The account whose device it was filled in on. */
-    takenBy: uuid("taken_by")
-      .notNull()
-      .references(() => users.id),
+    /** The account whose device it was filled in on; null when they used a link. */
+    takenBy: uuid("taken_by").references(() => users.id),
     createdAt: ts("created_at").notNull().defaultNow(),
   },
   (t) => [
     index("clinic_form_responses_client_idx").on(t.clientId, t.formId),
     index("clinic_form_responses_ticket_idx").on(t.ticketId),
+  ],
+);
+
+/** A file a client attached to an answer. Kept with the record, like a photo. */
+export const formFiles = clinic.table(
+  "form_files",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    responseId: uuid("response_id")
+      .notNull()
+      .references(() => formResponses.id),
+    fieldId: text("field_id").notNull(),
+    name: text("name").notNull(),
+    mime: text("mime").notNull(),
+    bytes: bytea("bytes").notNull(),
+  },
+  (t) => [
+    index("clinic_form_files_response_idx").on(t.responseId),
+    check("clinic_form_files_mime", sql`${t.mime} in ('image/jpeg', 'image/png', 'image/webp', 'application/pdf')`),
+    check("clinic_form_files_size", sql`octet_length(${t.bytes}) between 1 and 6291456`),
   ],
 );

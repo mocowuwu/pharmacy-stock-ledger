@@ -39,7 +39,7 @@ export type Guide = {
   /** Sidebar entries the on-screen tour walks through for this guide. */
   tour: readonly string[];
   /** For a screen the tour cannot reach: a plain link there instead. */
-  opens?: "/clinic";
+  opens?: "/clinic" | "/clinic/checkout" | "/clinic/clients" | "/clinic/settings" | "/clinic/reports";
   sections: readonly GuideSection[];
 };
 
@@ -131,14 +131,100 @@ export const GUIDES: readonly Guide[] = [
     tour: [],
     opens: "/clinic",
     sections: [
+      { id: "around" },
       { id: "book", permissions: ["clinic.book"], tip: true },
+      { id: "change", permissions: ["clinic.book"] },
       { id: "visit" },
-      { id: "clients", permissions: ["clinic.clients"], warn: true },
+      { id: "waitlist", permissions: ["clinic.book"] },
+      { id: "clock" },
+    ],
+  },
+  {
+    key: "clinicCheckout",
+    icon: "sell",
+    permissions: ["clinic.checkout", "clinic.drawer"],
+    module: "clinic",
+    tour: [],
+    opens: "/clinic/checkout",
+    sections: [
+      { id: "pay", permissions: ["clinic.checkout"], tip: true },
+      { id: "discounts", permissions: ["clinic.checkout"] },
+      { id: "held", permissions: ["clinic.checkout"], warn: true },
+      { id: "group", permissions: ["clinic.checkout"] },
+      { id: "wrong", permissions: ["clinic.edit_closed", "clinic.refund", "clinic.void"], warn: true },
+      { id: "drawer", permissions: ["clinic.drawer"] },
+    ],
+  },
+  {
+    key: "clinicClients",
+    icon: "users",
+    permissions: ["clinic.clients"],
+    module: "clinic",
+    tour: [],
+    opens: "/clinic/clients",
+    sections: [
+      { id: "profile" },
+      { id: "balance", permissions: ["clinic.balance"] },
       { id: "records", permissions: ["clinic.records"], tip: true },
-      { id: "checkout", permissions: ["clinic.checkout"], warn: true },
-      { id: "online", permissions: ["clinic.requests"] },
-      { id: "setup", permissions: ["clinic.manage"], tip: true },
-      { id: "reports", permissions: ["clinic.reports"], warn: true },
+      { id: "forms" },
+      { id: "merge", permissions: ["clinic.manage"], warn: true },
+    ],
+  },
+  {
+    key: "clinicOnline",
+    icon: "app",
+    permissions: ["clinic.requests", "clinic.book", "clinic.marketing", "clinic.manage"],
+    module: "clinic",
+    tour: [],
+    opens: "/clinic",
+    sections: [
+      { id: "requests", permissions: ["clinic.requests"] },
+      { id: "messages", permissions: ["clinic.book"] },
+      { id: "campaigns", permissions: ["clinic.marketing"], warn: true },
+      { id: "reviews", permissions: ["clinic.marketing"] },
+      { id: "giftOrders", permissions: ["clinic.checkout"] },
+      { id: "page", permissions: ["clinic.manage"], warn: true },
+    ],
+  },
+  {
+    key: "clinicTeam",
+    icon: "users",
+    permissions: ["clinic.manage", "clinic.payroll"],
+    module: "clinic",
+    tour: [],
+    opens: "/clinic",
+    sections: [
+      { id: "add", permissions: ["clinic.manage"] },
+      { id: "hours", permissions: ["clinic.manage"] },
+      { id: "access", permissions: ["users.manage"] },
+      { id: "pay", permissions: ["clinic.payroll"], warn: true },
+    ],
+  },
+  {
+    key: "clinicSetup",
+    icon: "settings",
+    permissions: ["clinic.manage"],
+    module: "clinic",
+    tour: [],
+    opens: "/clinic/settings",
+    sections: [
+      { id: "services", tip: true },
+      { id: "offers" },
+      { id: "forms", warn: true },
+      { id: "orders" },
+      { id: "settings" },
+    ],
+  },
+  {
+    key: "clinicReports",
+    icon: "reports",
+    permissions: ["clinic.reports"],
+    module: "clinic",
+    tour: [],
+    opens: "/clinic/reports",
+    sections: [
+      { id: "dashboard" },
+      { id: "run", warn: true },
     ],
   },
   {

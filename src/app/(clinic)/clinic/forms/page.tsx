@@ -5,40 +5,43 @@ import { can } from "@/lib/auth/permissions";
 import { listForms, listServices } from "@/lib/dal/clinic/catalogue";
 import { requirePermission } from "@/lib/dal/session";
 import { ArchiveButton } from "../../_ui/ArchiveButton";
-import { Panel, pill, plain, TitleBar } from "../../_ui/parts";
+import { Icon } from "../../_ui/icons";
+import { Records, SearchBox } from "../../_ui/lists";
+import { TitleBar } from "../../_ui/parts";
+import { create } from "../../_ui/styles";
+import { formTabs } from "./tabs";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations();
   return { title: t("clinic.nav.forms") };
 }
 
-export default async function FormsPage() {
+export default async function FormsPage({ searchParams }: PageProps<"/clinic/forms">) {
   const session = await requirePermission("clinic.view");
   const manage = can(session.grant, "clinic.manage");
+  const text = String((await searchParams).q ?? "").trim().toLowerCase();
   const t = await getTranslations();
-  const [forms, { services }] = await Promise.all([listForms(), listServices()]);
+  const [forms, { services }] = await Promise.all([listForms({ drafts: manage }), listServices()]);
   return (
     <>
-      <TitleBar title={t("clinic.nav.forms")} actions={manage ? <Link href="/clinic/forms/new" className={pill}>{t("clinic.builder.new")}</Link> : undefined} />
-      <div className="mx-auto w-full max-w-4xl p-3 sm:p-5">
-        <p className="mb-3 text-sm text-muted">{t("clinic.builder.intro")}</p>
-        <Panel className="overflow-hidden">
-          <ul className="divide-y divide-rule">
-            {forms.map((f) => (
-              <li key={f.id} className="flex flex-wrap items-center justify-between gap-2 border-l-4 px-4 py-3 text-sm" style={{ borderLeftColor: f.color }}>
-                <span className="min-w-0 flex-1 basis-60">
-                  <span className="block font-semibold">{f.name}</span>
-                  <span className="block text-muted">
-                    {t(`clinic.builder.requirement.${f.requirement}`, { n: f.expiresMonths ?? 0 })}
-                    {f.requirement !== "none" && ` · ${f.serviceIds.map((id) => services.find((s) => s.id === id)?.name).filter(Boolean).join(", ")}`}
-                  </span>
-                </span>
-                {manage && <span className="flex"><Link href={`/clinic/forms/${f.id}`} className={plain}>{t("common.edit")}</Link><ArchiveButton kind="form" id={f.id} archived={false} /></span>}
-              </li>
-            ))}
-            {forms.length === 0 && <li className="p-8 text-center text-muted">{t("clinic.form.none")}</li>}
-          </ul>
-        </Panel>
+      <TitleBar title={t("clinic.nav.forms")} tabs={formTabs(t, can(session.grant, "clinic.records"))}>
+        {manage && <Link href="/clinic/forms/new" className={create}><Icon name="plus" size={18} /> {t("clinic.builder.new")}</Link>}
+        <SearchBox placeholder={t("clinic.form.search")} />
+      </TitleBar>
+      <div className="sm:px-6">
+        <Records
+          columns={[{ label: t("clinic.builder.name") }, { label: t("clinic.form.asked") }, { label: t("clinic.nav.services") }, { label: t("common.status") }, ...(manage ? [{ label: "", end: true }] : [])]}
+          rows={forms.filter((f) => f.name.toLowerCase().includes(text)).map((f) => ({
+            key: f.id, href: manage ? `/clinic/forms/${f.id}` : undefined,
+            lead: <span aria-hidden="true" className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded text-white" style={{ background: f.color }}><Icon name="forms" size={18} /></span>,
+            cells: [
+              f.name, t(`clinic.builder.requirement.${f.requirement}`, { n: f.expiresMonths ?? 0 }),
+              f.requirement === "none" ? "" : f.serviceIds.map((id) => services.find((s) => s.id === id)?.name).filter(Boolean).join(", "),
+              t(f.draft ? "clinic.builder.draft" : "clinic.form.inUse"), ...(manage ? [<ArchiveButton key="a" kind="form" id={f.id} archived={false} />] : []),
+            ],
+          }))}
+          empty={text ? t("clinic.checkout.noMatch") : t("clinic.form.none")}
+        />
       </div>
     </>
   );

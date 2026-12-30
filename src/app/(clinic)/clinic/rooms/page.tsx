@@ -1,36 +1,45 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { getTranslations } from "next-intl/server";
-import { listResources } from "@/lib/dal/clinic/catalogue";
+import { listBranches, listResources } from "@/lib/dal/clinic/catalogue";
 import { requirePermission } from "@/lib/dal/session";
-import { ArchiveButton } from "../../_ui/ArchiveButton";
-import { Panel, TitleBar } from "../../_ui/parts";
-import { RoomButton } from "./RoomButton";
+import { Icon } from "../../_ui/icons";
+import { FilterSelect, Records } from "../../_ui/lists";
+import { TitleBar } from "../../_ui/parts";
+import { create } from "../../_ui/styles";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations();
   return { title: t("clinic.nav.resources") };
 }
 
-export default async function RoomsPage() {
+export default async function RoomsPage({ searchParams }: PageProps<"/clinic/rooms">) {
   await requirePermission("clinic.manage");
   const t = await getTranslations();
-  const rooms = await listResources();
+  const query = await searchParams;
+  const [rooms, places] = await Promise.all([listResources(), listBranches()]);
+  const categories = [...new Set(rooms.map((r) => r.category).filter((c): c is string => c != null))];
+  const archived = query.show === "archived";
+  const rows = rooms.filter((r) => (r.archivedAt != null) === archived && (!query.category || r.category === query.category));
   return (
     <>
-      <TitleBar title={t("clinic.nav.resources")} actions={<RoomButton initial={null} />} />
-      <div className="mx-auto w-full max-w-3xl p-3 sm:p-5">
-        <p className="mb-3 text-sm text-muted">{t("clinic.room.intro")}</p>
-        <Panel>
-          <ul className="divide-y divide-rule">
-            {rooms.map((r) => (
-              <li key={r.id} className={`flex min-h-14 items-center justify-between gap-2 px-4 text-sm ${r.archivedAt ? "text-faint" : ""}`}>
-                <span><span className="font-medium">{r.name}</span> <span className="text-muted">· {t(`clinic.room.kind.${r.kind}`)}{r.archivedAt ? ` · ${t("clinic.client.archived")}` : ""}</span></span>
-                <span className="flex">{!r.archivedAt && <RoomButton initial={{ id: r.id, name: r.name, kind: r.kind }} />}<ArchiveButton kind="resource" id={r.id} archived={r.archivedAt != null} /></span>
-              </li>
-            ))}
-            {rooms.length === 0 && <li className="p-8 text-center text-muted">{t("clinic.room.none")}</li>}
-          </ul>
-        </Panel>
+      <TitleBar title={t("clinic.nav.resources")}>
+        <Link href="/clinic/rooms/new" className={create}><Icon name="plus" size={18} /> {t("clinic.room.new")}</Link>
+        {categories.length > 0 && <FilterSelect name="category" label={t("clinic.room.category")} options={[{ value: "", label: t("clinic.service.everyCategory") }, ...categories.map((c) => ({ value: c, label: c }))]} />}
+        <FilterSelect name="show" label={t("common.status")} options={[{ value: "", label: t("clinic.catalogue.active") }, { value: "archived", label: t("clinic.catalogue.archived") }]} />
+      </TitleBar>
+      <div className="sm:px-6">
+        <Records
+          columns={[{ label: t("common.name") }, { label: t("clinic.room.kindLabel") }, { label: t("clinic.room.category") }, ...(places.length ? [{ label: t("clinic.branch.one") }] : []), { label: t("clinic.nav.services") }, { label: t("clinic.room.available") }]}
+          rows={rows.map((r) => ({
+            key: r.id, href: `/clinic/rooms/${r.id}`,
+            cells: [
+              r.name, t(`clinic.room.kind.${r.kind}`), r.category ?? "", ...(places.length ? [places.find((b) => b.id === r.branchId)?.name ?? t("clinic.branch.any")] : []),
+              r.services.length > 0 ? r.services.join(", ") : t("clinic.room.anyService"), t(r.hours ? "clinic.room.limited" : "clinic.promotion.always"),
+            ],
+          }))}
+          empty={t(archived ? "clinic.catalogue.noArchived" : rooms.length ? "clinic.checkout.noMatch" : "clinic.room.none")}
+        />
       </div>
     </>
   );

@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { useTranslations } from "next-intl";
 import { archiveAction } from "../clinic/actions";
 import type { Failure } from "../clinic/result";
-import { plain } from "./parts";
+import { plain } from "./styles";
 
 /** Puts something away, or brings it back. Nothing here is ever deleted. */
 export function ArchiveButton({ kind, id, archived }: { kind: Parameters<typeof archiveAction>[0]; id: string; archived: boolean }) {

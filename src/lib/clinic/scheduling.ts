@@ -44,11 +44,33 @@ export type ProposedLine = Span & {
   resourceName: string | null;
   /** The service needs a room or machine; false when it needs none. */
   needsResource: boolean;
+  /** The room is not available at that hour, whoever else is in it. */
+  resourceClosed?: boolean;
   /** Whether this person is allowed to do this service. */
   allowed: boolean;
   /** Their working hours that day in minutes, null on a day off. */
-  shift: { start: number; end: number } | null;
+  shift: Shift | null;
+  /** While something sets or soaks in, the person is free and the room is not. */
+  free?: Span | null;
 };
+
+/** A working day, with the break or the gap of a split shift taken out. */
+export type Shift = { start: number; end: number; breakStart?: number | null; breakEnd?: number | null };
+
+/** The times somebody is needed for: all of it, or the two ends of it. */
+export function handsOn(line: Span & { free?: Span | null }): Span[] {
+  if (!line.free) return [{ start: line.start, end: line.end }];
+  return [{ start: line.start, end: line.free.start }, { start: line.free.end, end: line.end }].filter((s) => s.end > s.start);
+}
+
+/** When the person is free during a service, or null when they never are. */
+export function freeWindow(
+  start: Date, minutes: number, service: { setupMinutes: number; processingMinutes: number },
+): Span | null {
+  const from = Math.min(service.setupMinutes, minutes);
+  const to = Math.min(from + service.processingMinutes, minutes);
+  return to > from ? { start: minutesFrom(start, from), end: minutesFrom(start, to) } : null;
+}
 
 /** Before 07:00 or after 22:00 is nearly always a mistyped hour. */
 const ODD_BEFORE = 7 * 60;
@@ -85,16 +107,23 @@ export function bookingIssues(
       end: line.end.getTime() === last ? minutesFrom(line.end, padding.after) : line.end,
     };
     const others = lines.filter((_, i) => i !== index);
+    const needed = handsOn({ ...padded, free: line.free });
 
     if (
-      busy.some((b) => b.employeeId === line.employeeId && overlaps(b, padded)) ||
-      others.some((o) => o.employeeId === line.employeeId && overlaps(o, line))
+      busy.some((b) => b.employeeId === line.employeeId && needed.some((n) => overlaps(b, n))) ||
+      others.some((o) => o.employeeId === line.employeeId && handsOn(o).some((a) => handsOn(line).some((b) => overlaps(a, b))))
     ) {
       add("overlap", line.day, line.employeeName);
     }
 
     const endMinute = line.startMinute + minutesBetween(line.start, line.end);
-    if (!line.shift || line.startMinute < line.shift.start || endMinute > line.shift.end) {
+    const rest = line.shift?.breakStart != null
+      ? { start: minutesFrom(line.start, line.shift.breakStart - line.startMinute), end: minutesFrom(line.start, line.shift.breakEnd! - line.startMinute) }
+      : null;
+    if (
+      !line.shift || line.startMinute < line.shift.start || endMinute > line.shift.end ||
+      (rest && handsOn(line).some((n) => overlaps(n, rest)))
+    ) {
       add("notWorking", line.day, line.employeeName);
     }
     if (line.start < now.instant || line.day > addDay(now.day, MAX_AHEAD_DAYS)) {
@@ -109,7 +138,7 @@ export function bookingIssues(
       add("resource", line.day, line.serviceName);
     } else if (
       line.resourceId &&
-      (busy.some((b) => b.resourceId === line.resourceId && overlaps(b, padded)) ||
+      (line.resourceClosed || busy.some((b) => b.resourceId === line.resourceId && overlaps(b, padded)) ||
         others.some((o) => o.resourceId === line.resourceId && overlaps(o, line)))
     ) {
       add("resource", line.day, line.resourceName ?? line.serviceName);
@@ -194,7 +223,7 @@ export function occurrences(firstDay: string, rule: Recurrence): string[] {
  * `busy` is what already occupies this person, as minutes of the same day.
  */
 export function freeStarts(input: {
-  shift: { start: number; end: number } | null;
+  shift: Shift | null;
   busy: ReadonlyArray<{ start: number; end: number }>;
   duration: number;
   interval: number;
@@ -202,10 +231,12 @@ export function freeStarts(input: {
   notBefore?: number;
 }): number[] {
   if (!input.shift || input.duration <= 0) return [];
+  const { breakStart, breakEnd } = input.shift;
+  const busy = breakStart != null && breakEnd != null ? [...input.busy, { start: breakStart, end: breakEnd }] : input.busy;
   const starts: number[] = [];
   for (let at = input.shift.start; at + input.duration <= input.shift.end; at += input.interval) {
     if (input.notBefore != null && at < input.notBefore) continue;
-    if (!input.busy.some((b) => at < b.end && b.start < at + input.duration)) starts.push(at);
+    if (!busy.some((b) => at < b.end && b.start < at + input.duration)) starts.push(at);
   }
   return starts;
 }

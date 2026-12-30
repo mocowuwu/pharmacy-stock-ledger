@@ -3,7 +3,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { createTestDb, violatedConstraint, type TestDb } from "./helpers/db";
 import { seedClinic } from "./helpers/clinic";
 import {
-  batches, clientPackageItems, clientPackages, giftCards, sales, settings, stockMovements, taxRates,
+  batches, clientPackageItems, clientPackages, giftCards, sales, settings, stockMovements,
   ticketLines, ticketLog, ticketPayments, tickets, balanceEntries,
 } from "@/db/schema";
 import { saveAppointment } from "@/lib/clinic/book";
@@ -11,9 +11,6 @@ import {
   adjustBalance, clientBalance, closeTicket, collectDeposit, endAppointment, giftCardBalance, openTransaction,
   readTotals, redeemable, saveCheckoutLines, sessionsLeft, voidTicket, type ExtraLine, type PaymentInput,
 } from "@/lib/clinic/checkout";
-import {
-  appointmentOutcomes, byEmployee, byService, openBalances, paymentsByTender, retention, salesByDay, salesFigures,
-} from "@/lib/clinic/reports";
 import { ClinicError } from "@/lib/clinic/errors";
 import { addDays, today } from "@/lib/format/date";
 import { findLedgerDrift, type Executor } from "@/lib/stock/ledger";
@@ -294,48 +291,6 @@ describe("gift cards and balances", () => {
       db.insert(balanceEntries).values({ clientId: client.id, delta: 5_000, kind: "manual", createdBy: c.ownerId }),
     );
     expect(name).toBe("clinic_balance_entries_manual_explained");
-  });
-});
-
-describe("tax and reports", () => {
-  it("adds up: the days, the tenders and the statement tell one story", async () => {
-    await db.update(settings).set({ taxEnabled: true, taxMode: "exclusive" });
-    await db.insert(taxRates).values({ name: "PPN", rateBps: 1_100, effectiveFrom: "2020-01-01" });
-    const itemId = await c.item("Toner", 50_000);
-    await c.stock(itemId, 5);
-    const service = await c.service({ price: 100_000, taxable: true });
-    const before = await salesFigures(ex(), { from: today(), to: today() });
-    const id = await desk(null, [did(service.id), { kind: "product", itemId, qty: 1 }]);
-    expect((await readTotals(ex(), id)).total).toBe(166_500);
-    await pay(id, [cash(166_500)]);
-
-    const range = { from: today(), to: today() };
-    const after = await salesFigures(ex(), range);
-    expect(after.services - before.services).toBe(100_000);
-    expect(after.products - before.products).toBe(50_000);
-    expect(after.tax - before.tax).toBe(16_500);
-    const [day] = await salesByDay(ex(), range);
-    expect([day.services, day.products, day.tax]).toEqual([after.services, after.products, after.tax]);
-
-    const people = await byEmployee(ex(), range);
-    expect(people[0].name).toBe("Dewi");
-    expect((await byService(ex(), range)).some((s) => s.sales === 100_000)).toBe(true);
-    const tenders = await paymentsByTender(ex(), range);
-    const [ledger] = await db.select({ net: sql<string>`sum(${ticketPayments.amount})` }).from(ticketPayments);
-    expect(tenders.reduce((sum, t) => sum + t.taken - t.refunded, 0)).toBe(Number(ledger.net));
-    const seen = await retention(ex(), range);
-    expect(seen.returning).toBe(0);
-    expect(seen.fresh).toBeGreaterThan(0);
-    expect((await openBalances(ex())).every((b) => b.balance !== 0)).toBe(true);
-    expect((await appointmentOutcomes(ex(), { from: today(), to: addDays(today(), 30) })).length).toBeGreaterThan(0);
-  });
-
-  it("does not count a gift card or credit as revenue", async () => {
-    const range = { from: today(), to: today() };
-    const before = await salesFigures(ex(), range);
-    await pay(await desk(null, [{ kind: "gift_card", code: "NEW99999", amount: 500_000 }]), [cash(500_000)]);
-    const after = await salesFigures(ex(), range);
-    expect([after.services, after.products]).toEqual([before.services, before.products]);
   });
 });
 

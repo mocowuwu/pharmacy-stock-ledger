@@ -2,13 +2,14 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
 import { createTestDb, violatedConstraint, type TestDb } from "./helpers/db";
 import { seedClinic } from "./helpers/clinic";
-import { clients, clinicSettings, ticketLines, ticketLog, tickets, waitlist } from "@/db/schema";
+import { clients, clinicSettings, services, ticketLines, ticketLog, tickets, timeBlocks, waitlist } from "@/db/schema";
 import {
   checkIn, decideRequest, loadSettings, moveAppointment, removeTimeBlock, saveAppointment, saveTimeBlock,
   type BookingInput,
 } from "@/lib/clinic/book";
 import { mergeClients, searchClients } from "@/lib/clinic/clients";
 import { saveShiftDay } from "@/lib/clinic/catalogue";
+import { endAppointment } from "@/lib/clinic/checkout";
 import { bookOnline, onlineCatalogue, onlineSlots } from "@/lib/clinic/online";
 import { ClinicError } from "@/lib/clinic/errors";
 import { addDays, today } from "@/lib/format/date";
@@ -298,5 +299,56 @@ describe("what the schema refuses", () => {
        where con.contype = 'f' and ns.nspname = 'clinic' and pns.nspname = 'public'
          and parent.relname <> 'users'`);
     expect(rows.map((r) => r.child)).toEqual(["service_consumables"]);
+  });
+});
+
+describe("a treatment over several days", () => {
+  const on = (n: number) => addDays(today(), 60 + n);
+  const holds = (ticketId: string) =>
+    db.select({ start: timeBlocks.startsAt, who: timeBlocks.employeeId, room: timeBlocks.resourceId, text: timeBlocks.description }).from(timeBlocks)
+      .where(and(eq(timeBlocks.ticketId, ticketId), sql`${timeBlocks.removedAt} is null`)).orderBy(timeBlocks.startsAt);
+
+  it("holds the person and the room on each day, and gives them back when it is cancelled", async () => {
+    const room = await c.room("Ruang laser");
+    const service = await c.service({ days: 3, resourceIds: [room.id] });
+    const other = await c.service({ resourceIds: [room.id] });
+    const [saved] = await book({ serviceId: service.id, day: on(0) });
+    const kept = await holds(saved.id);
+    expect(kept).toHaveLength(4);
+    expect(kept.filter((k) => k.who === c.dewi)).toHaveLength(2);
+    expect(kept.filter((k) => k.room === room.id)).toHaveLength(2);
+    expect(kept[0].text).toContain("2/3");
+    // The third day is as taken as the first, for her and for the room.
+    const clash = await refusal(book({ serviceId: other.id, day: on(2) }));
+    expect(clash.code).toBe("booking_warnings");
+    expect((await refusal(book({ serviceId: other.id, day: on(2), employeeId: c.rani }))).code).toBe(clash.code);
+
+    await inTx((tx) => endAppointment(tx, { ticketId: saved.id, as: "cancelled", reason: "x", refund: "keep" }, c.ownerId));
+    await expect(book({ serviceId: other.id, day: on(2) })).resolves.toHaveLength(1);
+  });
+
+  it("takes its days along when it moves, without standing in its own way", async () => {
+    const service = await c.service({ days: 2 });
+    const [saved] = await book({ serviceId: service.id, day: on(10) });
+    await inTx((tx) => moveAppointment(tx, { ticketId: saved.id, day: on(11), startMinute: 600 }, { id: c.ownerId }));
+    const kept = await holds(saved.id);
+    expect(kept).toHaveLength(1);
+    expect(kept[0].start.getTime() - new Date((await db.select({ at: tickets.startsAt }).from(tickets).where(eq(tickets.id, saved.id)))[0].at!).getTime()).toBe(86_400_000);
+  });
+
+  it("is refused where a later day is already taken, and when it would repeat into itself", async () => {
+    const service = await c.service({ days: 2 });
+    const plain = await c.service();
+    await book({ serviceId: plain.id, day: on(21) });
+    expect((await refusal(book({ serviceId: service.id, day: on(20) }))).code).toBe("booking_warnings");
+    const weekday = new Date(`${on(30)}T00:00:00Z`).getUTCDay() || 7;
+    const daily = { frequency: "weekly" as const, interval: 1, weekdays: [weekday, (weekday % 7) + 1], until: on(33) };
+    expect((await refusal(book({ serviceId: service.id, day: on(30), recurrence: daily }))).code).toBe("recurrence_overlap");
+  });
+
+  it("is never offered online", async () => {
+    const service = await c.service({ days: 2, onlineBookable: true });
+    expect(service.onlineBookable).toBe(false);
+    expect(await violatedConstraint(db.update(services).set({ onlineBookable: true }).where(eq(services.id, service.id)))).toBe("clinic_services_days");
   });
 });

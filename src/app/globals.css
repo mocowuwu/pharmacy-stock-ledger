@@ -82,7 +82,8 @@
   }
 }
 
-:root[data-theme="dark"] {
+:root[data-theme="dark"],
+.night {
   --bg: #0f0d16;
   --surface: #17141f;
   --surface-2: #1e1a2a;
@@ -145,7 +146,8 @@
   }
 }
 
-:root[data-theme="dark"] {
+:root[data-theme="dark"],
+.night {
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-raised: 0 1px 2px rgba(0, 0, 0, 0.45), 0 8px 20px -6px rgba(0, 0, 0, 0.5);
   --shadow-pop: 0 2px 6px rgba(0, 0, 0, 0.5), 0 16px 36px -10px rgba(0, 0, 0, 0.65);
@@ -156,60 +158,289 @@
 /*
  * The clinic.
  * -----------
- * A workspace of its own at /clinic, so it has its own accent: a clear blue on
- * white with dark violet icons, against the pharmacy's purple. Only tokens
- * change -- every shared component picks them up -- and the status colours stay
- * the validated ones above. `--navy` is the dialog header, dark in both themes.
+ * A workspace of its own at /clinic, drawn after the program it replaces: white
+ * pages, one blue, dark violet icons, thin grey frames with small corners, and
+ * grey-filled search and filter fields. It is light whatever the device is set
+ * to, as that program is; only the reception tablet has a dark look, which the
+ * owner chooses (`.night`). Every token is written out here, because the dark
+ * theme above would otherwise reach in.
+ *
+ * `--line` frames a card, `--rule` divides rows, `--field` outlines something
+ * to fill in, `--fill` is behind search and filters, `--navy` heads the
+ * appointment window.
  */
 .clinic {
-  --bg: #f3f4f7;
+  color-scheme: light;
+  --bg: #ffffff;
   --surface: #ffffff;
-  --surface-2: #f3f4f7;
-  --rule: #dfe2e8;
-  --accent: #2f62d9;
-  --accent-soft: #e6edfc;
+  --surface-2: #f5f6f8;
+  --ink: #212121;
+  --muted: #616161;
+  --faint: #767676;
+  --rule: #e0e0e0;
+  --line: #bdbdbd;
+  --field: #6b6b6b;
+  --fill: #e4e4e4;
+  --strip: #fbfbfb;
+  --band: #f2f0f4;
+  --accent: #3c6ce7;
+  --accent-soft: #ebf0fd;
   --accent-contrast: #ffffff;
-  --clinic-icon: #3a1f63;
-  --navy: #232b3f;
-  --off-hours: #eceef2;
+  --critical: #b3261e;
+  --critical-soft: #fbeae8;
+  --warning: #d98a00;
+  --warning-ink: #8a5a00;
+  --warning-soft: #fdf2de;
+  --notice: #1f6fb2;
+  --notice-soft: #e7f1fa;
+  --mark-quiet: #c5c0d6;
+  --clinic-icon: #2e144f;
+  --navy: #190e30;
+  --off-hours: #e4e4e4;
   --ring: color-mix(in oklab, var(--accent) 22%, transparent);
-  --shadow-card: 0 1px 2px rgba(23, 27, 38, 0.06);
-  --shadow-raised: 0 2px 8px -2px rgba(23, 27, 38, 0.16);
-  --shadow-pop: 0 12px 40px -8px rgba(23, 27, 38, 0.3);
+  --shadow-card: 0 0 #0000;
+  --shadow-raised: 0 1px 4px rgba(0, 0, 0, 0.2);
+  --shadow-pop: 0 4px 18px rgba(0, 0, 0, 0.28);
+  --edge: 0 0 #0000;
+  /* Headings and names are regular or medium here, never heavy. */
+  --font-weight-semibold: 500;
   background: var(--bg);
   color: var(--ink);
+  font-family: var(--font-clinic), var(--font-jakarta-sans), sans-serif;
+  letter-spacing: 0;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .clinic {
-    --bg: #10131a;
-    --surface: #181c26;
-    --surface-2: #1f2430;
-    --rule: #2c3342;
-    --accent: #7fa4f7;
-    --accent-soft: #1e2a47;
-    --accent-contrast: #0c1222;
-    --clinic-icon: #c3b1ea;
-    --navy: #0b0e15;
-    --off-hours: #12151d;
-    --shadow-pop: 0 16px 40px -8px rgba(0, 0, 0, 0.7);
-    color-scheme: dark;
-  }
+/* The page behind it, which shows when a phone is pulled past its end. */
+:root:has(.clinic) {
+  color-scheme: light;
+  --bg: #ffffff;
 }
 
-:root[data-theme="dark"] .clinic {
+.clinic.night {
   color-scheme: dark;
   --bg: #10131a;
   --surface: #181c26;
   --surface-2: #1f2430;
+  --ink: #edeaf6;
+  --muted: #a9a4bb;
+  --faint: #8d87a3;
   --rule: #2c3342;
+  --line: #3a4356;
+  --field: #69728a;
+  --fill: #262c3a;
+  --strip: #151922;
+  --band: #0c0f15;
   --accent: #7fa4f7;
   --accent-soft: #1e2a47;
   --accent-contrast: #0c1222;
+  --critical: #ff8a80;
+  --critical-soft: #2e1614;
+  --warning: #afa637;
+  --warning-ink: #c9bf4a;
+  --warning-soft: #262214;
+  --notice: #4e97d8;
+  --notice-soft: #14202e;
   --clinic-icon: #c3b1ea;
-  --navy: #0b0e15;
-  --off-hours: #12151d;
   --shadow-pop: 0 16px 40px -8px rgba(0, 0, 0, 0.7);
+}
+
+/* One arrow for every list, the size and place the original has it. */
+.clinic select:not([multiple]):not(.opacity-0) {
+  appearance: none;
+  padding-right: 1.9rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 5'%3E%3Cpath fill='%23616161' d='M0 0h10L5 5z'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.7rem center;
+  background-size: 0.6rem;
+  text-overflow: ellipsis;
+}
+
+/* The rounder outline the pharmacy puts on whatever has focus undoes a pill. */
+.clinic :focus-visible {
+  border-radius: revert-layer;
+}
+
+/*
+ * The clinic's own colour, on the pages its clients see. Buttons and the chosen
+ * day carry it as it is, with ink that can be read on it (`brandStyle`); words,
+ * borders and focus use `--brand`, the same colour dark enough for white paper.
+ * On a dark page it is lightened instead, so a link is never dark blue on black.
+ */
+.clinic.branded {
+  --ink: #1a0d30;
+  --rule: #eaeaee;
+  --accent: var(--brand);
+  --accent-contrast: #ffffff;
+  --accent-soft: var(--brand-pale);
+  --button: var(--brand-fill);
+  --button-ink: var(--brand-ink);
+  --font-weight-semibold: 700;
+}
+
+.clinic.night.branded {
+  --ink: #edeaf6;
+  --rule: #2c3342;
+  --accent: color-mix(in oklab, var(--brand) 50%, white);
+  --accent-contrast: #0c1222;
+  --accent-soft: color-mix(in oklab, var(--brand) 30%, var(--surface));
+  --button: var(--accent);
+  --button-ink: #0c1222;
+}
+
+/*
+ * The clinic's list. One table: on a box too narrow for its columns each row
+ * becomes a card, the first cell its heading and every other cell a labelled
+ * line. It measures its own box, not the screen, and paper always gets the
+ * table.
+ */
+.clinic .records {
+  width: 100%;
+  font-size: 0.875rem;
+}
+.clinic .records thead {
+  display: none;
+}
+.clinic .records tbody,
+.clinic .records tfoot {
+  display: block;
+}
+.clinic .records tr {
+  position: relative;
+  display: block;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--rule);
+}
+.clinic .records td {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.125rem 0;
+  text-align: right;
+}
+.clinic .records td::before {
+  content: attr(data-label);
+  color: var(--muted);
+  text-align: left;
+}
+.clinic .records td[data-label=""] {
+  justify-content: flex-start;
+  text-align: left;
+}
+.clinic .records td[data-label=""]::before,
+.clinic .records td.wide,
+.clinic .records td:empty {
+  display: none;
+}
+/* The whole row opens the record; anything else to press sits above it. */
+.clinic .records .open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.clinic .records :is(button:not(.open), input, select, label, a:not(.open)) {
+  position: relative;
+  z-index: 1;
+}
+
+@container (min-width: 44rem) {
+  .clinic .records {
+    display: table;
+    border-collapse: collapse;
+  }
+  .clinic .records thead {
+    display: table-header-group;
+  }
+  .clinic .records tbody {
+    display: table-row-group;
+  }
+  .clinic .records tfoot {
+    display: table-footer-group;
+  }
+  .clinic .records tr {
+    display: table-row;
+    padding: 0;
+  }
+  .clinic .records :is(td, th) {
+    display: table-cell;
+    padding: 0.625rem 0.75rem;
+    text-align: left;
+    vertical-align: middle;
+  }
+  .clinic .records th {
+    padding-block: 0.75rem 0.5rem;
+    color: var(--muted);
+    font-weight: 400;
+    white-space: nowrap;
+  }
+  .clinic .records td::before,
+  .clinic .records .narrow {
+    display: none;
+  }
+  .clinic .records td.wide {
+    display: table-cell;
+  }
+  .clinic .records .tabular {
+    white-space: nowrap;
+  }
+  .clinic .records td:empty {
+    display: table-cell;
+  }
+  .clinic .records :is(td, th).end {
+    text-align: right;
+  }
+  .clinic .records :is(td, th):first-child {
+    padding-left: 1.25rem;
+  }
+  .clinic .records :is(td, th):last-child {
+    padding-right: 1.25rem;
+  }
+}
+
+@media print {
+  .clinic .records {
+    display: table;
+    border-collapse: collapse;
+  }
+  .clinic .records thead {
+    display: table-header-group;
+  }
+  .clinic .records tbody {
+    display: table-row-group;
+  }
+  .clinic .records tfoot {
+    display: table-footer-group;
+  }
+  .clinic .records tr {
+    display: table-row;
+  }
+  .clinic .records :is(td, th) {
+    display: table-cell;
+    padding: 0.25rem 0.5rem;
+    text-align: left;
+  }
+  .clinic .records td::before,
+  .clinic .records .narrow {
+    display: none;
+  }
+  .clinic .records td.wide {
+    display: table-cell;
+  }
+  .clinic .records .tabular {
+    white-space: nowrap;
+  }
+  .clinic .records :is(td, th).end {
+    text-align: right;
+  }
+}
+
+/* A click on the menu answers at once, before the next screen has arrived. */
+@keyframes clinic-loading {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(350%);
+  }
 }
 
 @theme inline {
@@ -239,8 +470,18 @@
   --color-clinic-icon: var(--clinic-icon);
   --color-navy: var(--navy);
   --color-off-hours: var(--off-hours);
+  --color-line: var(--line);
+  --color-field: var(--field);
+  --color-fill: var(--fill);
+  --color-strip: var(--strip);
+  --color-band: var(--band);
   --font-sans: var(--font-jakarta-sans);
   --font-mono: var(--font-geist-mono);
+}
+
+/* A browser lets a fieldset grow as wide as its content, off the side of a phone. */
+fieldset {
+  min-width: 0;
 }
 
 body {

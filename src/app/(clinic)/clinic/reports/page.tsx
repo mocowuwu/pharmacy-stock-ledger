@@ -1,63 +1,61 @@
 import type { Metadata } from "next";
-import { getLocale, getTranslations } from "next-intl/server";
-import { PrintLetterhead, RangePicker, ReportActions } from "@/app/(app)/reports/RangePicker";
-import { clinicExportModel } from "@/lib/clinic/export";
-import { clinicReport } from "@/lib/dal/clinic/reports";
+import Link from "next/link";
+import { getTranslations } from "next-intl/server";
+import { REPORT_CATEGORIES, type ReportCategory } from "@/lib/clinic/reporting/catalogue";
+import { reportLibrary } from "@/lib/dal/clinic/reports";
 import { requirePermission } from "@/lib/dal/session";
-import { getSettings } from "@/lib/dal/settings";
-import { formatDate, formatDateTime } from "@/lib/format/date";
-import { formatMoney } from "@/lib/format/money";
-import { resolveRange } from "@/lib/reports/catalogue";
-import { Panel, TitleBar } from "../../_ui/parts";
+import { Icon, type IconName } from "../../_ui/icons";
+import { Records } from "../../_ui/lists";
+import { TitleBar } from "../../_ui/parts";
+import { Star } from "./_ui/Star";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations();
   return { title: t("clinic.nav.reports") };
 }
 
-export default async function ClinicReportsPage({ searchParams }: PageProps<"/clinic/reports">) {
-  const session = await requirePermission("clinic.reports");
-  const settings = await getSettings();
+const ICONS: Record<ReportCategory, IconName> = {
+  sales: "money", clients: "clients", services: "services", products: "orders", employees: "employees", giftCards: "giftCards", online: "bookingPage", accounting: "expenses", marketing: "campaigns",
+};
+
+/** The library: categories on the left, their reports on the right, a star to keep one at hand. */
+export default async function ReportsPage({ searchParams }: PageProps<"/clinic/reports">) {
+  await requirePermission("clinic.view");
   const t = await getTranslations();
-  const locale = (await getLocale()) as "id" | "en";
-  const query = await searchParams;
-  const text = (key: string) => (typeof query[key] === "string" ? (query[key] as string) : undefined);
-  const range = resolveRange({ preset: text("preset"), from: text("from"), to: text("to") });
-  const model = clinicExportModel(t, await clinicReport(range));
-  const number = new Intl.NumberFormat(locale);
-  const show = (value: string | number | null | undefined, format?: string) =>
-    value == null ? "" : typeof value === "string" ? value : format === "money" ? (value < 0 ? `−${formatMoney(-value)}` : formatMoney(value)) : number.format(value);
-  const period = range.from === range.to ? formatDate(range.from, locale) : `${formatDate(range.from, locale)} – ${formatDate(range.to, locale)}`;
+  const asked = (await searchParams).show;
+  const reports = await reportLibrary();
+  const favorites = reports.filter((r) => r.starred);
+  const present = REPORT_CATEGORIES.filter((c) => reports.some((r) => r.category === c));
+  const show = asked === "favorites" ? "favorites" : present.find((c) => c === asked) ?? (favorites.length > 0 ? "favorites" : present[0]);
+  const list = show === "favorites" ? favorites : reports.filter((r) => r.category === show);
   return (
     <>
-      <style>{"@media print { @page { size: A4; margin: 14mm; } }"}</style>
-      <TitleBar title={t("clinic.nav.reports")} actions={<ReportActions basePath="/clinic/reports" {...range} />} />
-      <div className="mx-auto w-full max-w-6xl p-3 sm:p-5 print:max-w-none print:p-0">
-        <PrintLetterhead business={settings.businessName || t("app.name")} address={settings.businessAddress} title={t("clinic.nav.reports")} period={period} printedBy={t("reports.printedBy", { name: session.user.fullName, when: formatDateTime(new Date(), locale) })} />
-        <RangePicker basePath="/clinic/reports" {...range} />
-        <dl className="mb-4 grid grid-cols-2 gap-3 @container sm:grid-cols-4">
-          {model.summary.map((s) => (
-            <Panel key={s.label} className="p-3.5"><dt className="text-sm text-muted">{s.label}</dt><dd className="mt-0.5 text-lg font-semibold sm:text-xl">{show(s.value, s.format)}</dd></Panel>
+      <TitleBar title={t("clinic.nav.reports")} />
+      <div className="flex flex-1 flex-col md:flex-row">
+        <nav aria-label={t("clinic.report.categories")} className="flex shrink-0 overflow-x-auto border-rule max-md:border-b md:w-52 md:flex-col md:border-r md:py-3">
+          {(["favorites", ...present] as const).map((key) => (
+            <Link key={key} href={`/clinic/reports?show=${key}`} aria-current={show === key ? "page" : undefined} className={`flex min-h-11 shrink-0 items-center px-5 text-sm font-medium whitespace-nowrap pointer-fine:min-h-9 ${show === key ? "bg-accent-soft text-accent" : "hover:bg-surface-2"}`}>
+              {t(`clinic.report.category.${key}`)}
+            </Link>
           ))}
-        </dl>
-        <div className="flex flex-col gap-4">
-          {model.tables.map((table) => (
-            <Panel key={table.title} title={table.title} className="break-inside-avoid-page">
-              {table.rows.length === 0 ? <p className="p-5 text-center text-sm text-muted">{t("reports.noData")}</p> : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead><tr className="border-b border-rule text-left text-xs text-muted">{table.columns.map((c) => <th key={c.label} scope="col" className={`px-4 py-2.5 font-medium whitespace-nowrap ${c.format ? "text-right" : ""}`}>{c.label}</th>)}</tr></thead>
-                    <tbody className="divide-y divide-rule">
-                      {table.rows.map((row, i) => <tr key={i}>{row.map((value, x) => <td key={x} className={`px-4 py-2.5 ${table.columns[x].format ? "tabular text-right whitespace-nowrap" : "min-w-28"}`}>{show(/^\d{4}-\d{2}-\d{2}$/u.test(String(value)) ? formatDate(String(value), locale) : value, table.columns[x].format)}</td>)}</tr>)}
-                    </tbody>
-                    {table.totals && <tfoot><tr className="border-t border-rule font-semibold">{table.totals.map((value, x) => <td key={x} className={`px-4 py-2.5 ${table.columns[x].format ? "tabular text-right whitespace-nowrap" : ""}`}>{show(value, table.columns[x].format)}</td>)}</tr></tfoot>}
-                  </table>
-                </div>
-              )}
-            </Panel>
-          ))}
+        </nav>
+        <div className="min-w-0 flex-1 sm:px-4">
+          <Records
+            columns={[{ label: t("clinic.report.nameAndHint") }, { label: t("clinic.report.pick.category"), wide: true }, { label: "" }]}
+            rows={list.map((r) => {
+              const title = t(`clinic.report.names.${r.key}.title`);
+              return {
+                key: r.key, href: `/clinic/reports/${r.key}`, lead: <Icon name={ICONS[r.category]} size={20} className="text-(--clinic-icon) max-sm:hidden" />,
+                cells: [
+                  <span key="n" className="block max-w-xl pr-10 @min-[44rem]:pr-0">{title}<span className="block text-[0.8125rem] text-muted">{t(`clinic.report.names.${r.key}.hint`)}</span></span>,
+                  t(`clinic.report.category.${r.category}`),
+                  <span key="s" className="absolute top-1.5 right-1.5 @min-[44rem]:static"><Star report={r.key} name={title} on={r.starred} /></span>,
+                ],
+              };
+            })}
+            empty={t("clinic.report.noFavorites")}
+          />
         </div>
-        <ul className="mt-4 flex list-disc flex-col gap-1 pl-5 text-sm text-muted">{model.notes.map((n) => <li key={n}>{n}</li>)}</ul>
       </div>
     </>
   );

@@ -2,19 +2,30 @@ import { and, asc, desc, eq, ilike, inArray, isNull, ne, or, sql, type SQL } fro
 import type { Database } from "@/db/client";
 import {
   balanceEntries,
+  clientAccounts,
+  clientLinks,
   clientNotes,
   clientPackages,
   clientPhotos,
   clients,
   formResponses,
+  loyaltyEntries,
+  memberships,
+  messages,
+  reviews,
   tickets,
   treatmentRecords,
   waitlist,
 } from "@/db/schema";
 import { today } from "@/lib/format/date";
 import { lockNumberSeries } from "@/lib/stock/numbering";
+import { OPEN_STATUSES } from "./enums";
 import { ClinicError } from "./errors";
+import type { MergeField } from "./enums";
+import { creditReferral } from "./loyalty";
+import { membershipsOf, runningMembership } from "./memberships";
 import { normalisePhone } from "./phone";
+import { repriceTicket } from "./pricing";
 
 /** Client profiles: finding, saving and merging them. */
 
@@ -31,7 +42,18 @@ export type ClientInput = {
   referredBy?: string | null;
   remindBy?: "whatsapp" | "email" | "none";
   promoOptIn?: boolean;
+  province?: string | null;
+  postalCode?: string | null;
+  gender?: string | null;
+  /** Off every service or product they buy. Left out, they keep what they have. */
+  serviceDiscountBps?: number;
+  productDiscountBps?: number;
+  discountNote?: string | null;
+  /** The clinic's own number for them. Left out or blank keeps or allocates one. */
+  clientNumber?: string | null;
+  keyDates?: Array<{ label: string; day: string }>;
 };
+
 
 const blank = (value: string | null | undefined) => value?.trim() || null;
 
@@ -48,6 +70,11 @@ export function parseClient(input: ClientInput) {
   if (birthday && (!/^\d{4}-\d{2}-\d{2}$/u.test(birthday) || birthday > today())) {
     throw new ClinicError("invalid_birthday");
   }
+  const bps = (value: number | undefined) => {
+    if (value === undefined) return undefined;
+    if (!Number.isInteger(value) || value < 0 || value > 10_000) throw new ClinicError("invalid_discount");
+    return value;
+  };
   return {
     firstName,
     lastName: input.lastName?.trim() ?? "",
@@ -61,7 +88,56 @@ export function parseClient(input: ClientInput) {
     referredBy: blank(input.referredBy),
     remindBy: input.remindBy ?? ("whatsapp" as const),
     promoOptIn: input.promoOptIn ?? false,
+    province: blank(input.province),
+    postalCode: blank(input.postalCode),
+    gender: blank(input.gender),
+    // Undefined leaves the column alone, for whoever may not set a price.
+    serviceDiscountBps: bps(input.serviceDiscountBps),
+    productDiscountBps: bps(input.productDiscountBps),
+    discountNote: input.discountNote === undefined ? undefined : blank(input.discountNote),
+    keyDates: input.keyDates === undefined ? undefined : keyDates(input.keyDates),
   };
+}
+
+function keyDates(list: Array<{ label: string; day: string }>) {
+  const kept = list.map((d) => ({ label: d.label.trim().slice(0, 80), day: d.day })).filter((d) => d.label || d.day);
+  if (kept.some((d) => !d.label || !/^\d{4}-\d{2}-\d{2}$/u.test(d.day))) throw new ClinicError("invalid_date");
+  return kept.slice(0, 20);
+}
+
+/** A number typed by hand, for a clinic that brings its own card numbers. */
+async function ownNumber(tx: Database, typed: string | null | undefined, clientId: string | null) {
+  const number = typed?.trim().toUpperCase();
+  if (!number) return null;
+  if (!/^[A-Z0-9][A-Z0-9./-]{0,19}$/u.test(number)) throw new ClinicError("client_number_invalid");
+  await lockNumberSeries(tx, "clinic_client", "all");
+  const [taken] = await tx.select({ id: clients.id }).from(clients).where(eq(clients.clientNumber, number));
+  if (taken && taken.id !== clientId) throw new ClinicError("client_number_taken", { number });
+  return number;
+}
+
+/** Whether a save would change what a client pays. */
+export function changesDiscount(
+  input: ClientInput,
+  before: { serviceDiscountBps: number; productDiscountBps: number } = { serviceDiscountBps: 0, productDiscountBps: 0 },
+) {
+  return (
+    (input.serviceDiscountBps ?? before.serviceDiscountBps) !== before.serviceDiscountBps ||
+    (input.productDiscountBps ?? before.productDiscountBps) !== before.productDiscountBps
+  );
+}
+
+/**
+ * A client's unpaid tickets, held. Always before the client's own row, which
+ * is the order closing a ticket takes them in.
+ */
+async function lockOpenTickets(tx: Database, clientIds: string[]) {
+  return tx
+    .select({ id: tickets.id })
+    .from(tickets)
+    .where(and(inArray(tickets.clientId, clientIds), inArray(tickets.status, [...OPEN_STATUSES])))
+    .orderBy(asc(tickets.id))
+    .for("update");
 }
 
 async function nextClientNumber(tx: Database): Promise<string> {
@@ -70,6 +146,8 @@ async function nextClientNumber(tx: Database): Promise<string> {
   const [last] = await tx
     .select({ number: clients.clientNumber })
     .from(clients)
+    // Numbers typed by hand are not part of the count.
+    .where(sql`${clients.clientNumber} ~ '^P[0-9]{6}$'`)
     .orderBy(desc(clients.clientNumber))
     .limit(1);
   return `P${String(last ? Number(last.number.slice(1)) + 1 : 1).padStart(6, "0")}`;
@@ -83,7 +161,7 @@ async function nextClientNumber(tx: Database): Promise<string> {
 export async function createClient(
   tx: Database,
   input: ClientInput,
-  options: { actorId: string | null; allowDuplicate?: boolean },
+  options: { actorId: string | null; allowDuplicate?: boolean; source?: "online" | "kiosk" },
 ) {
   const values = parseClient(input);
   if (values.phone && !options.allowDuplicate) {
@@ -94,28 +172,35 @@ export async function createClient(
       .limit(1);
     if (twin) throw new ClinicError("client_phone_exists", { name: `${twin.name} ${twin.last}`.trim(), number: twin.number });
   }
-  const clientNumber = await nextClientNumber(tx);
+  const clientNumber = (await ownNumber(tx, input.clientNumber, null)) ?? (await nextClientNumber(tx));
   const [client] = await tx
     .insert(clients)
     .values({
       ...values,
       clientNumber,
       createdBy: options.actorId,
-      source: options.actorId ? "staff" : "online",
+      source: options.actorId ? "staff" : (options.source ?? "online"),
     })
     .returning();
+  if (options.actorId) await creditReferral(tx, client, options.actorId);
   return client;
 }
 
-export async function updateClient(tx: Database, clientId: string, input: ClientInput) {
+export async function updateClient(tx: Database, clientId: string, input: ClientInput, actorId: string) {
   const values = parseClient(input);
   if (values.referredBy === clientId) values.referredBy = null;
+  const open = await lockOpenTickets(tx, [clientId]);
+  const [before] = await tx.select().from(clients).where(eq(clients.id, clientId)).for("update");
+  const clientNumber = (await ownNumber(tx, input.clientNumber, clientId)) ?? undefined;
   const [client] = await tx
     .update(clients)
-    .set({ ...values, updatedAt: new Date() })
+    .set({ ...values, clientNumber, updatedAt: new Date() })
     .where(and(eq(clients.id, clientId), isNull(clients.mergedInto)))
     .returning();
   if (!client) throw new ClinicError("client_not_found");
+  // Appointments still to be paid pick up a change in what their client pays.
+  if (changesDiscount(input, before)) for (const ticket of open) await repriceTicket(tx, ticket.id);
+  await creditReferral(tx, client, actorId);
   return client;
 }
 
@@ -124,11 +209,13 @@ export async function updateClient(tx: Database, clientId: string, input: Client
  *
  * What the duplicate holds -- visits, balance, packages, records -- moves to
  * the profile that stays; nothing about it changes but whose it is. Contact
- * details already on the surviving profile win, and gaps are filled from the
- * duplicate. The duplicate is archived and points at where it went.
+ * details already on the surviving profile win unless `take` says otherwise,
+ * and gaps are filled from the duplicate. The duplicate is archived and points
+ * at where it went.
  */
-export async function mergeClients(tx: Database, input: { keepId: string; mergeId: string }) {
+export async function mergeClients(tx: Database, input: { keepId: string; mergeId: string; take?: readonly MergeField[] }) {
   if (input.keepId === input.mergeId) throw new ClinicError("merge_same_client");
+  await lockOpenTickets(tx, [input.keepId, input.mergeId]);
   const rows = await tx
     .select()
     .from(clients)
@@ -139,24 +226,69 @@ export async function mergeClients(tx: Database, input: { keepId: string; mergeI
   const gone = rows.find((r) => r.id === input.mergeId);
   if (!keep || !gone || keep.mergedInto || gone.mergedInto) throw new ClinicError("client_not_found");
 
+  const running = [await runningMembership(tx, keep.id), await runningMembership(tx, gone.id)];
+  // One of them has to be ended by somebody who knows which: the client is
+  // paying for both.
+  if (running[0] && running[1]) throw new ClinicError("merge_two_memberships");
+
   for (const table of [
     tickets, clientNotes, treatmentRecords, clientPhotos, balanceEntries, clientPackages, formResponses, waitlist,
+    loyaltyEntries, messages, reviews,
   ]) {
     await tx.update(table).set({ clientId: keep.id }).where(eq(table.clientId, gone.id));
   }
+  // One that lapsed without being closed off would count as a second running
+  // one on the profile that stays.
+  for (const id of [keep.id, gone.id]) {
+    for (const m of await membershipsOf(tx, id)) {
+      if (m.state === "ended" && !m.endedOn) {
+        await tx.update(memberships).set({ endedOn: today() }).where(eq(memberships.id, m.id));
+      }
+    }
+  }
+  await tx.update(memberships).set({ clientId: keep.id }).where(eq(memberships.clientId, gone.id));
+  await tx.update(tickets).set({ payerClientId: keep.id }).where(eq(tickets.payerClientId, gone.id));
+  await tx.update(tickets).set({ referredBy: keep.id }).where(eq(tickets.referredBy, gone.id));
+  // The duplicate's links and sign-in stop working rather than open the wrong
+  // profile.
+  await tx.update(clientLinks).set({ expiresAt: new Date() }).where(eq(clientLinks.clientId, gone.id));
+  await tx.update(clientAccounts).set({ disabledAt: new Date() }).where(eq(clientAccounts.clientId, gone.id));
   await tx.update(clients).set({ referredBy: keep.id }).where(and(eq(clients.referredBy, gone.id), ne(clients.id, keep.id)));
+  // Which profile a detail comes from: the one that stays, unless staff picked
+  // the other, and always the one that has it when only one does.
+  const from = (field: MergeField) => (input.take?.includes(field) ? [gone, keep] : [keep, gone]);
+  const pick = <K extends keyof typeof keep>(field: MergeField, key: K) => {
+    const [first, second] = from(field);
+    return first[key] || second[key];
+  };
+  const home = from("address").find((c) => c.address || c.city || c.province || c.postalCode) ?? keep;
+  const hasDiscount = (c: typeof keep) => c.serviceDiscountBps + c.productDiscountBps > 0;
+  const discount = from("discount").find(hasDiscount) ?? keep;
   await tx
     .update(clients)
     .set({
-      lastName: keep.lastName || gone.lastName,
-      phone: keep.phone ?? gone.phone,
-      email: keep.email ?? gone.email,
-      address: keep.address ?? gone.address,
-      city: keep.city ?? gone.city,
-      birthday: keep.birthday ?? gone.birthday,
-      category: keep.category ?? gone.category,
-      heardFrom: keep.heardFrom ?? gone.heardFrom,
+      firstName: from("name")[0].firstName,
+      // A missing surname is filled in only for the same first name: otherwise
+      // "Ayu" and "Siti Rahma" would become a person called Ayu Rahma.
+      lastName: input.take?.includes("name")
+        ? gone.lastName
+        : keep.lastName || (keep.firstName.toLowerCase() === gone.firstName.toLowerCase() ? gone.lastName : ""),
+      phone: pick("phone", "phone"),
+      email: pick("email", "email"),
+      address: home.address,
+      city: home.city,
+      birthday: pick("birthday", "birthday"),
+      category: pick("category", "category"),
+      heardFrom: pick("heardFrom", "heardFrom"),
       referredBy: keep.referredBy === gone.id ? null : keep.referredBy,
+      province: home.province,
+      postalCode: home.postalCode,
+      gender: keep.gender ?? gone.gender,
+      serviceDiscountBps: discount.serviceDiscountBps,
+      productDiscountBps: discount.productDiscountBps,
+      discountNote: discount.discountNote,
+      keyDates: [...keep.keyDates, ...gone.keyDates.filter((d) => !keep.keyDates.some((k) => k.label === d.label && k.day === d.day))],
+      referralCreditedAt: keep.referralCreditedAt ?? gone.referralCreditedAt,
       archivedAt: null,
       updatedAt: new Date(),
     })

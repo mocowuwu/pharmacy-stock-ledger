@@ -1,0 +1,260 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { eq } from "drizzle-orm";
+import { createTestDb, type TestDb } from "./helpers/db";
+import { seedClinic } from "./helpers/clinic";
+import {
+  auditLog, clients, giftCards, items, settings, ticketLines, ticketPromotions, tickets, userPermissions, users,
+} from "@/db/schema";
+import { ALL_PERMISSIONS, type Permission } from "@/lib/auth/permissions";
+import type { ActiveSession } from "@/lib/auth/session";
+import type { ExtraLine } from "@/lib/clinic/checkout";
+import { bookAppointment } from "@/lib/dal/clinic/book";
+import {
+  closeAndPay, closedTickets, giftCardState, listGiftCards, openTickets, registerGiftCard, saveLines, setGiftCardDisabled, startTransaction,
+  voidClosedTicket, type GiftCardState,
+} from "@/lib/dal/clinic/checkout";
+import { setClientContact } from "@/lib/dal/clinic/clients";
+import { editGiftCard, writePromotion } from "@/lib/dal/clinic/offers";
+import { listProducts, productOrdering } from "@/lib/dal/clinic/orders";
+import { addLogin, readAccess, setAccessLevel, writeAccessLevel } from "@/lib/dal/clinic/staff";
+import { PermissionError } from "@/lib/dal/session";
+import { updateBusinessDetails } from "@/lib/dal/settings";
+import { addDays, today } from "@/lib/format/date";
+import type { Executor } from "@/lib/stock/ledger";
+
+/**
+ * The clinic's data layer with somebody signed in: what each person may read
+ * and change, which is the one thing the rules' own tests cannot see.
+ */
+const here = vi.hoisted(() => ({ db: null as unknown, who: null as unknown }));
+vi.mock("@/db", async (original) => ({ ...(await original<typeof import("@/db")>()), getDb: async () => here.db }));
+vi.mock("@/lib/auth/session", async (original) => ({
+  ...(await original<typeof import("@/lib/auth/session")>()),
+  readSessionCookie: async () => "token",
+  resolveSession: async () => here.who,
+}));
+vi.mock("next/server", async (original) => ({ ...(await original<typeof import("next/server")>()), after: () => {} }));
+
+let db: TestDb;
+let close: () => Promise<void>;
+let c: Awaited<ReturnType<typeof seedClinic>>;
+const ex = () => db as unknown as Executor;
+
+function signIn(id: string, permissions: readonly Permission[] | "owner", kind: "staff" | "attendee" = "staff") {
+  here.who = {
+    sessionId: "s", grant: { isOwner: permissions === "owner", permissions: new Set(permissions === "owner" ? [] : permissions) },
+    user: { id, username: "x", fullName: "X", isOwner: permissions === "owner", kind, isPharmacist: false, mustChangePassword: false, locale: "id", tutorialSeenAt: new Date() },
+  } as unknown as ActiveSession;
+}
+
+beforeAll(async () => {
+  ({ db, close } = await createTestDb());
+  here.db = db;
+  c = await seedClinic(ex());
+  await db.insert(settings).values({ id: 1, clinicEnabled: true }).onConflictDoNothing();
+});
+afterAll(async () => { await close(); });
+beforeEach(() => signIn(c.ownerId, "owner"));
+
+
+const junk = "00000000-0000-4000-8000-000000000000";
+const words = (text: string) => new TextEncoder().encode(text);
+const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+
+/** Pages for people with no account: they answer to a link, a cookie or a kiosk's key, and have tests of their own. */
+const OPEN = ["online.ts", "portal.ts", "public.ts", "shop.ts", "website.ts", "desk.ts", "write.ts"];
+/** Not a door: words on a page, a picture anybody may see, and a sum. */
+const HARMLESS = ["clinicLook", "publicImage", "giftCardState", "ClinicError"];
+/** These look at what they were given first, so they are given something good. */
+const GOOD: Record<string, unknown[]> = {
+  addClientNote: [{ clientId: junk, body: "x", popup: false }], editClientNote: [{ noteId: junk, body: "x", popup: false }],
+  addTreatmentRecord: [{ clientId: junk, treatment: "x" }], addClientPhoto: [{ clientId: junk, kind: "before", bytes: png }],
+  registerGiftCard: [{ code: "ABCD1234", amount: 1, comment: "x" }], editGiftCard: [{ id: junk, balance: 1, expiresOn: null, comment: "", reason: "x" }],
+  writeImport: [{ kind: "clients", mapping: { firstName: 0 }, dates: "dmy", rule: "skip" }, words("Name\nAyu")],
+  writeReview: [{ clientId: junk, stars: 5 }], replyToReview: [{ reviewId: junk, reply: "x" }],
+  addImage: [{ kind: "logo", bytes: png }], writeReportList: [junk, []], writeTimeEntry: [{ userId: junk, day: "2026-12-01", inMinute: 540, outMinute: 600 }],
+};
+
+describe("who may use the clinic's data", () => {
+  const files = import.meta.glob("../src/lib/dal/clinic/*.ts");
+  const doors = async () => {
+    const all: Array<{ name: string; call: () => Promise<unknown> }> = [];
+    for (const [path, load] of Object.entries(files)) {
+      const file = path.split("/").pop()!;
+      if (OPEN.includes(file)) continue;
+      for (const [name, value] of Object.entries((await load()) as Record<string, unknown>)) {
+        if (typeof value !== "function" || HARMLESS.includes(name)) continue;
+        all.push({ name: `${file} ${name}`, call: async () => (value as (...a: unknown[]) => unknown)(...(GOOD[name] ?? [{}, {}, {}])) });
+      }
+    }
+    return all;
+  };
+  const answers = async () => {
+    const wrong: string[] = [];
+    for (const door of await doors()) {
+      const said = await door.call().then(() => "let in", (error: Error) => error.name);
+      if (said !== "PermissionError") wrong.push(`${door.name}: ${said}`);
+    }
+    return wrong;
+  };
+
+  it("turns away somebody signed in with no permission, at every door", async () => {
+    expect((await doors()).length).toBeGreaterThan(150);
+    signIn(c.dewi, []);
+    expect(await answers()).toEqual([]);
+  });
+  it("turns away an attendance account whatever it holds", async () => {
+    signIn(c.dewi, ALL_PERMISSIONS, "attendee");
+    expect(await answers()).toEqual([]);
+  });
+});
+
+/* ------------------------------------------------------- booking and tickets */
+
+const day = addDays(today(), 12);
+const at = (serviceId: string, startMinute: number, employeeId = c.dewi) => [{ serviceId, employeeId, startMinute, durationMinutes: 60 }];
+const promo = (name: string) => writePromotion({
+  name, percent: true, value: 1_000, scope: "all", afterTax: false, serviceIds: [], itemIds: [], packageIds: [], employeeIds: [], categories: [], combinable: true,
+});
+
+describe("booking with things on the ticket", () => {
+  it("puts products and promotions on it, each with its own right", async () => {
+    const [service, client] = [await c.service({ price: 100_000 }), await c.client("Ayu", "08125550001")];
+    const itemId = await c.item("Toner", 50_000);
+    await c.stock(itemId, 3);
+    const p = await promo("Hemat");
+    const input = { clientId: client.id, day, lines: at(service.id, 600) };
+    const toner: ExtraLine[] = [{ kind: "product", itemId, qty: 1 }];
+
+    signIn(c.dewi, ["clinic.view", "clinic.book"]);
+    await expect(bookAppointment({ ...input, extras: toner })).rejects.toThrow(PermissionError);
+    await expect(bookAppointment({ ...input, promotionIds: [p.id] })).rejects.toThrow(PermissionError);
+    signIn(c.dewi, ["clinic.view", "clinic.book", "clinic.checkout"]);
+    await expect(bookAppointment({ ...input, extras: toner })).rejects.toThrow(PermissionError);
+    // A refusal leaves nothing behind, not even the booking itself.
+    expect(await db.$count(tickets, eq(tickets.clientId, client.id))).toBe(0);
+
+    signIn(c.dewi, ["clinic.view", "clinic.book", "clinic.checkout", "sales.create"]);
+    const [visit] = await bookAppointment({ ...input, extras: toner, promotionIds: [p.id] });
+    expect((await db.select({ kind: ticketLines.kind }).from(ticketLines).where(eq(ticketLines.ticketId, visit.id))).map((l) => l.kind).sort()).toEqual(["product", "service"]);
+    expect(await db.$count(ticketPromotions, eq(ticketPromotions.ticketId, visit.id))).toBe(1);
+
+    // Edited: the promotion goes when it is unticked, and stays when nobody mentions it.
+    await bookAppointment({ ...input, ticketId: visit.id, lines: at(service.id, 660) });
+    expect(await db.$count(ticketPromotions, eq(ticketPromotions.ticketId, visit.id))).toBe(1);
+    await bookAppointment({ ...input, ticketId: visit.id, promotionIds: [] });
+    expect(await db.$count(ticketPromotions, eq(ticketPromotions.ticketId, visit.id))).toBe(0);
+  });
+
+  it("changes only the phone and email from the booking window", async () => {
+    const client = await c.client("Bela", "08125550002");
+    await db.update(clients).set({ category: "VIP", promoOptIn: true, keyDates: [{ label: "Nikah", day: "2020-02-02" }], serviceDiscountBps: 500 }).where(eq(clients.id, client.id));
+    await setClientContact({ clientId: client.id, phone: "08125550099", email: "bela@example.com" });
+    const [row] = await db.select().from(clients).where(eq(clients.id, client.id));
+    expect(row).toMatchObject({ firstName: "Bela", email: "bela@example.com", category: "VIP", promoOptIn: true, keyDates: [{ label: "Nikah", day: "2020-02-02" }], serviceDiscountBps: 500 });
+    expect(row.phone).toContain("8125550099");
+    await expect(setClientContact({ clientId: junk, phone: "", email: "" })).rejects.toThrow("client_not_found");
+  });
+});
+
+describe("the lists of tickets", () => {
+  it("show today's open ones, any by name, and closed or voided apart", async () => {
+    const [service, client] = [await c.service({ price: 80_000 }), await c.client("Citra", "08125550003")];
+    const later = (await bookAppointment({ clientId: client.id, day: addDays(day, 1), lines: at(service.id, 600) }))[0];
+    const now = await startTransaction(client.id);
+    await saveLines({ ticketId: now.id, services: [], extras: [{ kind: "service", serviceId: service.id, employeeId: c.dewi, qty: 1 }] });
+
+    const ids = async (input: Parameters<typeof openTickets>[0]) => (await openTickets(input)).map((t) => t.id);
+    expect(await ids({ day: today() })).toEqual([now.id]);
+    expect(await ids({ day: addDays(day, 1) })).toEqual([later.id]);
+    expect((await ids({ day: today(), query: "citra" })).sort()).toEqual([later.id, now.id].sort());
+    expect((await ids({ day: today(), also: later.id })).sort()).toEqual([later.id, now.id].sort());
+    expect(await ids({ day: today(), query: "100%" })).toEqual([]);
+    const [shown] = await openTickets({ day: today() });
+    expect([Number(shown.amount), shown.clientName, shown.employees]).toEqual([80_000, "Citra", "Dewi"]);
+
+    await closeAndPay({ ticketIds: [now.id], payerClientId: null, payments: [{ tender: "tunai", amount: 80_000 }] });
+    expect(await ids({ day: today() })).toEqual([]);
+    expect((await closedTickets({ clientId: client.id, status: "closed" })).map((t) => t.id)).toEqual([now.id]);
+    await voidClosedTicket({ ticketId: now.id, reason: "Salah", refund: "original" });
+    expect(await closedTickets({ clientId: client.id, status: "closed" })).toEqual([]);
+    expect((await closedTickets({ query: "citra", status: "voided" })).map((t) => t.id)).toEqual([now.id]);
+  });
+});
+
+describe("gift cards", () => {
+  it("are listed by what is left, and by whether they still work", async () => {
+    const card = async (code: string, amount: number, expiresOn: string | null = null) => (await registerGiftCard({ code, amount, expiresOn, comment: "Lama" })).id;
+    const [good, off, late, spent] = [
+      await card("GOOD-0001", 50_000), await card("STOP-0002", 60_000), await card("LATE-0003", 70_000, addDays(today(), 30)), await card("DONE-0004", 80_000),
+    ];
+    await setGiftCardDisabled(off, true);
+    await db.update(giftCards).set({ expiresOn: addDays(today(), -1) }).where(eq(giftCards.id, late));
+    await editGiftCard({ id: spent, balance: 0, expiresOn: null, comment: "", reason: "Dipakai" });
+    const ids = async (state?: GiftCardState) => (await listGiftCards("", state)).map((g) => g.id);
+    expect([await ids("outstanding"), await ids("off"), await ids("expired"), await ids("used")]).toEqual([[good], [off], [late], [spent]]);
+    expect((await listGiftCards("good 0001")).map((g) => g.balance)).toEqual([50_000]);
+    // Switched off says more than expired or empty, and the last day still counts.
+    const state = { disabledAt: null, expiresOn: "2026-12-31", balance: 1 };
+    expect([giftCardState(state, "2026-12-31"), giftCardState(state, "2027-01-01"), giftCardState({ ...state, disabledAt: new Date() }, "2027-01-01")]).toEqual(["outstanding", "expired", "off"]);
+  });
+});
+
+/* ------------------------------------------------------- people and business */
+
+describe("accounts made in the clinic", () => {
+  it("get their level's rights and a password shown once", async () => {
+    const level = await writeAccessLevel({ name: "Resepsionis", permissions: ["clinic.view", "clinic.book"] });
+    const made = await addLogin({ fullName: "Sari", username: "sari", access: level.id });
+    expect(made.temporaryPassword.length).toBeGreaterThan(7);
+    const [user] = await db.select().from(users).where(eq(users.id, made.userId));
+    expect(user).toMatchObject({ isOwner: false, mustChangePassword: true, kind: "staff" });
+    expect(user.passwordHash).not.toContain(made.temporaryPassword);
+    const held = async () => (await db.select().from(userPermissions).where(eq(userPermissions.userId, made.userId))).map((p) => p.permission).sort();
+    expect(await held()).toEqual(["clinic.book", "clinic.view"]);
+
+    // The level changes, and so does everybody on it; off it, they keep what they are given.
+    await writeAccessLevel({ id: level.id, name: "Resepsionis", permissions: ["clinic.view"] });
+    expect(await held()).toEqual(["clinic.view"]);
+    await setAccessLevel({ userId: made.userId, levelId: null, permissions: ["clinic.view", "clinic.checkout", "not.a.right"] });
+    expect(await held()).toEqual(["clinic.checkout", "clinic.view"]);
+    await writeAccessLevel({ id: level.id, name: "Resepsionis", permissions: ["clinic.manage"] });
+    expect(await held()).toEqual(["clinic.checkout", "clinic.view"]);
+    expect((await readAccess(made.userId)).permissions.sort()).toEqual(["clinic.checkout", "clinic.view"]);
+
+    // Nobody puts the owner on a level, and the password is written down nowhere.
+    await expect(setAccessLevel({ userId: c.ownerId, levelId: level.id })).rejects.toThrow("level_owner");
+    expect(JSON.stringify(await db.select().from(auditLog))).not.toContain(made.temporaryPassword);
+  });
+});
+
+describe("the business details", () => {
+  it("change those three and nothing else in Settings", async () => {
+    await db.update(settings).set({ smtpPassword: "rahasia", taxMode: "exclusive", receiptFooter: "Terima kasih" });
+    const [before] = await db.select().from(settings);
+    await updateBusinessDetails({ businessName: "Klinik Contoh", businessAddress: "Jl. Contoh 1", businessPhone: "0361 555" });
+    const [now] = await db.select().from(settings);
+    expect(now).toEqual({ ...before, businessName: "Klinik Contoh", businessAddress: "Jl. Contoh 1", businessPhone: "0361 555", updatedAt: now.updatedAt, updatedBy: now.updatedBy });
+  });
+});
+
+describe("products", () => {
+  it("are read with what is on the shelf and on the way", async () => {
+    const itemId = await c.item("Serum 100%", 90_000);
+    await c.stock(itemId, 4);
+    const hidden = await c.item("Serum lama", 1_000);
+    await db.update(items).set({ status: "archived" }).where(eq(items.id, hidden));
+    signIn(c.dewi, ["items.view"]);
+    expect((await listProducts({ query: "serum" })).rows.map((r) => [r.id, r.onHand])).toEqual([[itemId, 4]]);
+    expect((await listProducts({ query: "serum", archived: true })).rows.map((r) => r.id)).toEqual([hidden]);
+    expect((await listProducts({ query: "%" })).rows.map((r) => r.id)).toEqual([itemId]);
+    expect(await listProducts({ query: "tidak ada" })).toEqual({ rows: [], pages: 1 });
+    expect(await productOrdering(itemId)).toMatchObject({ auto: true, holdUntil: null, onHand: 4, onOrder: 0 });
+  });
+
+  it("turn a page at fifty", async () => {
+    for (let n = 0; n < 51; n++) await c.item(`Zed ${String(n).padStart(2, "0")}`);
+    const [first, second] = [await listProducts({ query: "zed" }), await listProducts({ query: "zed", page: 2 })];
+    expect([first.pages, first.rows.length, second.rows.map((r) => r.name)]).toEqual([2, 50, ["Zed 50"]]);
+  });
+});
