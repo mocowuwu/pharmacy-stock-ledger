@@ -139,6 +139,13 @@ export const settings = pgTable(
     panelEnabled: boolean("panel_enabled").notNull().default(false),
 
     /**
+     * The clinic: appointments, clients and treatments, at `/clinic`. Off by
+     * default -- most pharmacies have no treatment room, and turning it on is
+     * when the business starts holding patients' data.
+     */
+    clinicEnabled: boolean("clinic_enabled").notNull().default(false),
+
+    /**
      * Whether a new Panel order starts with PPN on. Only meaningful once the
      * pharmacy charges PPN at all (`taxEnabled`); the order form can still switch
      * it per order, so this is a default and not a rule.

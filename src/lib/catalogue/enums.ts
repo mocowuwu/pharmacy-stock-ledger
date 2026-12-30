@@ -60,6 +60,11 @@ export const MOVEMENT_TYPES = [
   "return",
   "adjust",
   "dispose",
+  // Used up during a clinic treatment, and put back when that ticket is voided
+  // because the treatment did not happen. Neither a sale nor a loss: filed
+  // under either, the sales or the expiry-loss report would be wrong.
+  "treatment",
+  "treatment_void",
 ] as const;
 
 export const BATCH_STATUSES = [

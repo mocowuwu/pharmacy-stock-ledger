@@ -32,7 +32,9 @@ export type MovementType =
   | "sale_void"
   | "return"
   | "adjust"
-  | "dispose";
+  | "dispose"
+  | "treatment"
+  | "treatment_void";
 
 export type MovementInput = {
   batchId: string;
@@ -79,8 +81,11 @@ export type LedgerErrorCode =
   | "reason_required"
   | "pharmacist_required";
 
-/** Movements that take stock out for a reason other than disposal. */
-const OUTWARD_REQUIRING_SELLABLE = new Set<MovementType>(["sale"]);
+/**
+ * Movements that take stock out for a reason other than disposal. What goes
+ * into a patient is held to the same rule as what is sold: never expired.
+ */
+const OUTWARD_REQUIRING_SELLABLE = new Set<MovementType>(["sale", "treatment"]);
 
 /** Movements whose reason is not self-evident from the type. */
 const REASON_REQUIRED = new Set<MovementType>(["adjust", "dispose"]);

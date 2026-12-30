@@ -120,6 +120,13 @@
       "when": 1796666432483,
       "tag": "0016_attendance_optional_notes",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798619927332,
+      "tag": "0017_clinic",
+      "breakpoints": true
     }
   ]
 }

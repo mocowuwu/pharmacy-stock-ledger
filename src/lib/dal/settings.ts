@@ -61,6 +61,7 @@ export const getSettings = cache(async () => {
       disposeEnabled: true,
       importEnabled: false,
       panelEnabled: false,
+      clinicEnabled: false,
       panelTaxDefault: false,
       panelApprovalRequired: false,
       businessTagline: null,
@@ -110,6 +111,7 @@ export type SettingsInput = {
   disposeEnabled: boolean;
   importEnabled: boolean;
   panelEnabled: boolean;
+  clinicEnabled: boolean;
   panelTaxDefault: boolean;
   panelApprovalRequired: boolean;
   digestEnabled: boolean;
@@ -175,6 +177,7 @@ export async function updateSettings(input: SettingsInput) {
       disposeEnabled: input.disposeEnabled,
       importEnabled: input.importEnabled,
       panelEnabled: input.panelEnabled,
+      clinicEnabled: input.clinicEnabled,
       panelTaxDefault: input.panelTaxDefault,
       panelApprovalRequired: input.panelApprovalRequired,
       digestEnabled: input.digestEnabled,

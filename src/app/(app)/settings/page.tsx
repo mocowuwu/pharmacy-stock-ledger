@@ -75,6 +75,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
     dispose: "disposeEnabled",
     import: "importEnabled",
     panel: "panelEnabled",
+    clinic: "clinicEnabled",
   };
 
   return (

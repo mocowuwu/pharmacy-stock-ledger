@@ -2,7 +2,7 @@ import "server-only";
 
 import { and, desc, eq, sql } from "drizzle-orm";
 import { getDb } from "@/db";
-import { batches, items, returns, returnLines, sales, saleLines, users } from "@/db/schema";
+import { batches, items, returns, returnLines, sales, saleLines, tickets, users } from "@/db/schema";
 import { assertPermission } from "./session";
 import { addDays, today } from "@/lib/format/date";
 import { panelTakingsByDay } from "@/lib/panel/amounts";
@@ -83,13 +83,22 @@ export async function voidSale(saleId: string, reason: string) {
   const session = await assertPermission("sales.void");
   const db = await getDb();
 
-  const result = await db.transaction(async (tx) =>
-    reverseSale(tx as unknown as typeof db, {
+  const result = await db.transaction(async (tx) => {
+    // The products half of a clinic ticket. Voiding it alone would leave the
+    // ticket closed and paid for medicine that went back on the shelf; the
+    // ticket's own void reverses both.
+    const [ticket] = await tx
+      .select({ id: tickets.id })
+      .from(tickets)
+      .where(eq(tickets.saleId, saleId))
+      .limit(1);
+    if (ticket) throw new SaleError("sale_on_clinic_ticket");
+    return reverseSale(tx as unknown as typeof db, {
       saleId,
       reason,
       actorId: session.user.id,
-    }),
-  );
+    });
+  });
 
   await recordAudit({
     userId: session.user.id,

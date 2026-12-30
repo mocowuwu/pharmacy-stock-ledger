@@ -13,6 +13,7 @@ import {
   sales,
   saleLines,
   stockCounts,
+  tickets,
   stockMovements,
   suppliers,
   users,
@@ -1299,7 +1300,8 @@ export async function movementLedger(
         ${sales.saleNumber},
         ${returns.returnNumber},
         ${disposals.disposalNumber},
-        ${stockCounts.countNumber}
+        ${stockCounts.countNumber},
+        ${tickets.ticketNumber}
       )`,
     })
     .from(stockMovements)
@@ -1328,6 +1330,15 @@ export async function movementLedger(
       and(
         eq(stockMovements.refType, sql`'stock_counts'`),
         eq(stockCounts.id, stockMovements.refId),
+      ),
+    )
+    // Supplies used in a clinic treatment. The number only: who was treated is
+    // not this report's business.
+    .leftJoin(
+      tickets,
+      and(
+        eq(stockMovements.refType, sql`'clinic_tickets'`),
+        eq(tickets.id, stockMovements.refId),
       ),
     )
     .where(where)

@@ -10,6 +10,11 @@ import { commitSale, SaleError } from "@/lib/stock/sale";
 import { applyMovement, findLedgerDrift, receiveStock, type Executor } from "@/lib/stock/ledger";
 import { addDays, today } from "@/lib/format/date";
 import { commitHistoryRows, HistoryImportError, type ValidatedHistoryRow } from "@/lib/history/import";
+import { seedClinic } from "./helpers/clinic";
+import { loadSettings } from "@/lib/clinic/book";
+import { closeTicket, openTransaction, redeemable, saveCheckoutLines, type ExtraLine } from "@/lib/clinic/checkout";
+import { bookOnline } from "@/lib/clinic/online";
+import { ClinicError } from "@/lib/clinic/errors";
 
 /**
  * Real concurrency, which needs a real Postgres server.
@@ -306,5 +311,119 @@ describe.skipIf(!URL)("two tills at once", () => {
     expect(new Set(numbers).size).toBe(numbers.length);
     expect(numbers.length).toBeGreaterThan(0);
     expect(await findLedgerDrift(ex())).toHaveLength(0);
+  });
+
+  /**
+   * The clinic's shared things: an hour of somebody's time, the last session of
+   * a package, a gift card. Each contender is queued behind the lock itself.
+   */
+  describe("the clinic", () => {
+    let clinicSeed: Awaited<ReturnType<typeof seedClinic>>;
+    const inTx = <T>(run: (tx: Executor) => Promise<T>) =>
+      db.transaction((tx) => run(tx as unknown as Executor));
+
+    beforeAll(async () => {
+      await db.execute("truncate table clinic.service_categories, clinic.clients, clinic.settings cascade");
+      clinicSeed = await seedClinic(ex());
+      await loadSettings(ex());
+      await db.update(schema.clinicSettings).set({ onlineEnabled: true });
+    });
+
+    /** Holds whatever a statement locks until released. */
+    async function hold(statement: string, params: unknown[]) {
+      const client = await pool.connect();
+      await client.query("begin");
+      await client.query(statement, params);
+      return async () => {
+        await client.query("commit");
+        client.release();
+      };
+    }
+
+    async function contend(release: () => Promise<void>, runs: Array<Promise<unknown>>) {
+      const results = Promise.allSettled(runs);
+      expect(await settled(results)).toBe(false);
+      await release();
+      const outcome = await results;
+      return {
+        won: outcome.filter((r) => r.status === "fulfilled").length,
+        codes: outcome
+          .filter((r) => r.status === "rejected")
+          .map((r) => (r.reason instanceof ClinicError ? r.reason.code : String(r.reason))),
+      };
+    }
+
+    const ticketWith = (clientId: string | null, extras: ExtraLine[]) =>
+      inTx(async (tx) => {
+        const ticket = await openTransaction(tx, { clientId }, clinicSeed.ownerId);
+        await saveCheckoutLines(
+          tx, { ticketId: ticket.id, services: [], extras }, { id: clinicSeed.ownerId, mayPrice: true },
+        );
+        return ticket.id;
+      });
+
+    it("gives one slot to one of five people asking for it at once", async () => {
+      const service = await clinicSeed.service({ employeeIds: [clinicSeed.dewi] });
+      const day = addDays(today(), 10);
+      const release = await hold("select pg_advisory_xact_lock(hashtext($1)::bigint)", [`clinic-book:${day}`]);
+      const { won, codes } = await contend(
+        release,
+        Array.from({ length: 5 }, (_, i) =>
+          inTx((tx) =>
+            bookOnline(tx, {
+              day, minute: 600, choices: [{ serviceId: service.id, employeeId: null }],
+              client: { firstName: `Klien ${i}`, phone: `08120000100${i}` }, acceptPolicy: true,
+            }),
+          ),
+        ),
+      );
+      expect(won).toBe(1);
+      expect(codes).toEqual(Array(4).fill("slot_taken"));
+    });
+
+    it("spends the last session of a package once", async () => {
+      const service = await clinicSeed.service();
+      const pack = await clinicSeed.pack(service.id, 1, 100_000);
+      const client = await clinicSeed.client("Sesi");
+      const bought = await ticketWith(client.id, [{ kind: "package", packageId: pack.id, qty: 1 }]);
+      await inTx((tx) =>
+        closeTicket(tx, { ticketId: bought, payments: [{ tender: "tunai", amount: 100_000 }] }, { id: clinicSeed.ownerId }),
+      );
+      const [session] = await redeemable(ex(), client.id);
+      const line: ExtraLine = {
+        kind: "service", serviceId: service.id, employeeId: clinicSeed.dewi, qty: 1, redeemsItemId: session.itemId,
+      };
+      const visits = [await ticketWith(client.id, [line]), await ticketWith(client.id, [line])];
+      const release = await hold("select id from clinic.client_package_items where id = $1 for update", [session.itemId]);
+      const { won, codes } = await contend(
+        release,
+        visits.map((ticketId) => inTx((tx) => closeTicket(tx, { ticketId, payments: [] }, { id: clinicSeed.ownerId }))),
+      );
+      expect([won, codes]).toEqual([1, ["package_used_up"]]);
+    });
+
+    it("does not let two checkouts spend one gift card", async () => {
+      const service = await clinicSeed.service({ price: 80_000 });
+      const sold = await ticketWith(null, [{ kind: "gift_card", code: "RACE1234", amount: 100_000 }]);
+      await inTx((tx) =>
+        closeTicket(tx, { ticketId: sold, payments: [{ tender: "tunai", amount: 100_000 }] }, { id: clinicSeed.ownerId }),
+      );
+      const line: ExtraLine = { kind: "service", serviceId: service.id, employeeId: clinicSeed.dewi, qty: 1 };
+      const visits = [await ticketWith(null, [line]), await ticketWith(null, [line])];
+      const release = await hold("select id from clinic.gift_cards where code = $1 for update", ["RACE1234"]);
+      const { won, codes } = await contend(
+        release,
+        visits.map((ticketId) =>
+          inTx((tx) =>
+            closeTicket(
+              tx,
+              { ticketId, payments: [{ tender: "gift_card", amount: 80_000, giftCardCode: "RACE1234" }] },
+              { id: clinicSeed.ownerId },
+            ),
+          ),
+        ),
+      );
+      expect([won, codes]).toEqual([1, ["gift_card_short"]]);
+    });
   });
 });

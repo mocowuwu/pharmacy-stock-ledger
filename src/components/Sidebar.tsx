@@ -176,6 +176,12 @@ const ICONS: Record<string, ReactNode> = {
       <rect x="15" y="15" width="4" height="4" rx="0.5" />
     </>
   ),
+  clinic: (
+    <>
+      <rect x="4" y="5" width="16" height="15.5" rx="2" />
+      <path d="M4 9.5h16M8 3v4M16 3v4M12 12v5M9.5 14.5h5" />
+    </>
+  ),
   // Not menu entries: the Tutorials page's first two guides.
   start: (
     <>

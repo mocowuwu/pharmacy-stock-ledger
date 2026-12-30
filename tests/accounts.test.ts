@@ -149,6 +149,7 @@ describe("module switches", () => {
       disposeEnabled: false,
       importEnabled: true,
       panelEnabled: true,
+      clinicEnabled: false,
     });
     expect(flags).toEqual({
       returns: true,
@@ -161,6 +162,7 @@ describe("module switches", () => {
       dispose: false,
       import: true,
       panel: true,
+      clinic: false,
     });
   });
 

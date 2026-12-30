@@ -34,6 +34,8 @@ const NAV: Array<{
   // Orders the pharmacy places for doctors are sold, so the entry sits with selling,
   // directly under the till, and not with the stock screens: it never touches stock.
   { key: "panel", href: "/panel", group: "sales", permissions: ["panel.view"] },
+  // Its own area with its own menu; the way back is in that menu.
+  { key: "clinic", href: "/clinic", group: "home", permissions: ["clinic.view"] },
   { key: "sales", href: "/sales", group: "sales", permissions: ["sales.create"] },
   { key: "returns", href: "/returns", group: "sales", permissions: ["sales.return"] },
   { key: "items", href: "/items", group: "stock", permissions: ["items.view"] },
@@ -116,7 +118,8 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
 
   return (
     <TutorialProvider
-      chapters={entries}
+      // The clinic is another layout: a tour that walked into it would end there.
+      chapters={entries.filter((entry) => entry.key !== "clinic")}
       isOwner={session.user.isOwner}
       seen={session.user.tutorialSeenAt !== null}
       onSeen={markTutorialSeenAction}

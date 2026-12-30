@@ -38,6 +38,8 @@ export type Guide = {
   ownerOnly?: boolean;
   /** Sidebar entries the on-screen tour walks through for this guide. */
   tour: readonly string[];
+  /** For a screen the tour cannot reach: a plain link there instead. */
+  opens?: "/clinic";
   sections: readonly GuideSection[];
 };
 
@@ -119,6 +121,24 @@ export const GUIDES: readonly Guide[] = [
       { id: "approve", permissions: ["panel.approve"], tip: true },
       { id: "void", permissions: ["panel.void"], warn: true },
       { id: "export", tip: true },
+    ],
+  },
+  {
+    key: "clinic",
+    icon: "clinic",
+    permissions: ["clinic.view"],
+    module: "clinic",
+    tour: [],
+    opens: "/clinic",
+    sections: [
+      { id: "book", permissions: ["clinic.book"], tip: true },
+      { id: "visit" },
+      { id: "clients", permissions: ["clinic.clients"], warn: true },
+      { id: "records", permissions: ["clinic.records"], tip: true },
+      { id: "checkout", permissions: ["clinic.checkout"], warn: true },
+      { id: "online", permissions: ["clinic.requests"] },
+      { id: "setup", permissions: ["clinic.manage"], tip: true },
+      { id: "reports", permissions: ["clinic.reports"], warn: true },
     ],
   },
   {

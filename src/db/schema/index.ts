@@ -12,3 +12,4 @@ export * from "./settings";
 export * from "./panel";
 export * from "./dashboard";
 export * from "./attendance";
+export * from "./clinic";

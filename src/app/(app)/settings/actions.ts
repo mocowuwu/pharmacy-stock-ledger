@@ -45,6 +45,7 @@ export async function saveSettings(formData: FormData) {
       disposeEnabled: formData.get("disposeEnabled") === "on",
       importEnabled: formData.get("importEnabled") === "on",
       panelEnabled: formData.get("panelEnabled") === "on",
+      clinicEnabled: formData.get("clinicEnabled") === "on",
       panelTaxDefault: formData.get("panelTaxDefault") === "on",
       panelApprovalRequired: formData.get("panelApprovalRequired") === "on",
       digestEnabled: formData.get("digestEnabled") === "on",

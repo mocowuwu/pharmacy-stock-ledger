@@ -110,7 +110,8 @@ export async function runAlertJob(
       lastSoldAt: sql<string>`(max(${stockMovements.createdAt}) at time zone ${pharmacyTimezone()})::date`,
     })
     .from(stockMovements)
-    .where(eq(stockMovements.type, "sale"))
+    // An item used up in the clinic's treatments is moving, whoever paid for it.
+    .where(inArray(stockMovements.type, ["sale", "treatment"]))
     .groupBy(stockMovements.itemId);
 
   const lastSoldByItem = new Map(lastSales.map((r) => [r.itemId, r.lastSoldAt]));
@@ -129,7 +130,7 @@ export async function runAlertJob(
       .from(stockMovements)
       .where(
         and(
-          inArray(stockMovements.type, ["sale", "sale_void"]),
+          inArray(stockMovements.type, ["sale", "sale_void", "treatment", "treatment_void"]),
           sql`(${stockMovements.createdAt} at time zone ${pharmacyTimezone()})::date between ${since} and ${on}`,
         ),
       )

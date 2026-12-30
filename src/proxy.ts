@@ -16,6 +16,13 @@ import { SESSION_COOKIE, STALE_SESSION_PARAM } from "@/lib/auth/session";
 const PUBLIC_PATHS = ["/login"];
 
 /**
+ * Open to anybody, signed in or not: the clinic's booking page. Whether it is
+ * switched on, and what a visitor may see or send, is decided in
+ * `src/lib/dal/clinic/online.ts`.
+ */
+const OPEN_PATHS = ["/book"];
+
+/**
  * A redirect to the address the client actually used.
  *
  * Not `new URL(path, request.url)`: Next builds `request.url` from the address
@@ -40,6 +47,7 @@ function redirectTo(request: NextRequest, location: string): NextResponse {
 
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  if (OPEN_PATHS.includes(pathname)) return NextResponse.next();
   const hasCookie = Boolean(request.cookies.get(SESSION_COOKIE)?.value);
   const isPublic = PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 

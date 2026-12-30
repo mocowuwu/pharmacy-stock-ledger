@@ -312,6 +312,46 @@ relax one without saying so explicitly.
   Approving a new phone retires the old one; that is what stops a colleague
   checking in for someone else.
 
+- **The clinic is a second area of the same app, not a second app.** `/clinic`
+  (its screens in `src/app/(clinic)/`, rules in `src/lib/clinic/`, permissions
+  and audit in `src/lib/dal/clinic/`) uses the pharmacy's accounts, sessions,
+  remote access and settings row. Its tables live in the Postgres schema
+  `clinic` (`src/db/schema/clinic.ts`), so `scripts/lock-data-api.ts` covers
+  that schema too. It is off until the owner switches it on in Settings; the
+  switch hides it, the `clinic.*` permissions control it. `clinic.view` alone
+  shows a person their own column and tickets; everyone else's needs
+  `clinic.view_all`, and records, photos and form answers need
+  `clinic.records`, which no front desk template carries.
+- **A clinic ticket never moves stock itself.** Products on it, and the
+  supplies a service uses up, go through `commitSale` and `applyMovement` when
+  the ticket closes, in the same transaction: expired stock is refused there as
+  at the till, and voiding the ticket goes back the same way. Selling a product
+  there also needs `sales.create`, and voiding a ticket that sold one also
+  needs `sales.void`.
+- **A closed ticket is final.** It is voided with a reason, never edited.
+  Payments, balances and gift cards are append-only entries whose sum is the
+  balance; nothing stores a running total. Service revenue stands only in the
+  clinic's own reports, while products stand in both, so the two are never added
+  together. Gift cards and client credit are money held, and become sales only
+  when they are spent.
+- **Two bookings cannot hold the same person or room by accident.** Every
+  write to the book goes through `src/lib/clinic/book.ts`, which locks the day
+  (`lockDay`) before checking: the clash is with rows that may not exist yet, so
+  no row lock can see it. A setting decides whether a clash
+  is refused or warned about; a warning is passed only when the person at the
+  desk says so.
+- **`/book` is the one page open to people with no account.** It answers only
+  while the clinic and its booking page are both switched on.
+  `src/lib/dal/clinic/online.ts` checks the shape of everything sent and gives
+  back services, staff names and free times, never a client or whether one
+  exists. A booking made there is the one write without a user id: nobody was
+  signed in, so the ticket says `online` and the audit log says "booking page".
+  It is reachable only where the app is; publishing it to the internet is the
+  owner's decision and the installer does not do it.
+- **Treatment records and signed forms are never rewritten.** A correction is a
+  new entry. The audit log holds ids, never what a record says, and photos are
+  served only through `/clinic/photos/[id]`, which checks `clinic.records`.
+
 ## Conventions
 
 **Authorization lives in the DAL** (`src/lib/dal/`), next to the data. Hiding a
