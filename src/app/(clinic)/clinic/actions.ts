@@ -1,6 +1,5 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { IMAGE_KINDS } from "@/lib/clinic/enums";
 import { ClinicError } from "@/lib/clinic/errors";
@@ -16,9 +15,8 @@ import * as offers from "@/lib/dal/clinic/offers";
 import * as reports from "@/lib/dal/clinic/reports";
 import * as site from "@/lib/dal/clinic/site";
 import * as staff from "@/lib/dal/clinic/staff";
-import { updateBusinessDetails } from "@/lib/dal/settings";
 import { readFormBody } from "./form-body";
-import { attempt } from "./result";
+import { attempt, change } from "./result";
 
 /**
  * The clinic's server actions. Each only names a DAL function: the permission
@@ -26,13 +24,6 @@ import { attempt } from "./result";
  */
 
 type Args<F extends (...args: never[]) => unknown> = Parameters<F>;
-
-/** Runs a change and lets every clinic screen pick it up. */
-async function change<T>(run: () => Promise<T>) {
-  const result = await attempt(run);
-  if (result.ok) revalidatePath("/clinic", "layout");
-  return result;
-}
 
 /* ---- the book */
 export async function loadTicket(id: string) {
@@ -140,6 +131,9 @@ export async function startTransactionAction(clientId: string | null) {
 }
 export async function searchSellableAction(query: string) {
   return attempt(() => checkout.searchSellable(query));
+}
+export async function batchesToSellAction(itemId: string) {
+  return attempt(() => checkout.batchesToSell(itemId));
 }
 export async function saveLinesAction(...args: Args<typeof checkout.saveLines>) {
   return change(() => checkout.saveLines(...args));
@@ -393,9 +387,6 @@ export async function clearShiftDayAction(...args: Args<typeof catalogue.removeS
 }
 export async function saveSettingsAction(...args: Args<typeof catalogue.writeClinicSettings>) {
   return change(async () => void (await catalogue.writeClinicSettings(...args)));
-}
-export async function saveBusinessAction(...args: Args<typeof updateBusinessDetails>) {
-  return change(async () => void (await updateBusinessDetails(...args)));
 }
 export async function saveFormAction(...args: Args<typeof catalogue.writeForm>) {
   return change(async () => (await catalogue.writeForm(...args)).id);

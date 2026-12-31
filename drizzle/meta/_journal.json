@@ -134,6 +134,13 @@
       "when": 1798636449221,
       "tag": "0018_clinic_full",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798688549018,
+      "tag": "0019_clinic_batch_choice",
+      "breakpoints": true
     }
   ]
 }

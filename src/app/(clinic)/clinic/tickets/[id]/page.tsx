@@ -123,7 +123,7 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/c
               {!voided && ticket.client && sending.links && can(session.grant, "clinic.marketing") && <SendBy what={{ kind: "review", ticketId: id }} label={t("clinic.review.askNow")} phone={ticket.client.phone} email={ticket.client.email} mail={sending.mail} className={plain} />}
               {ticket.client && can(session.grant, "clinic.book") && <Link className={plain} href={`/clinic?book=${ticket.client.id}`}>{t("clinic.receipt.rebook")}</Link>}
               {ticket.client && can(session.grant, "clinic.clients") && <Link className={plain} href={`/clinic/clients/${ticket.client.id}`}>{t("clinic.client.viewProfile")}</Link>}
-              {ticket.saleId && can(session.grant, "sales.create") && <Link className={plain} href={`/sales/${ticket.saleId}`}>{t("clinic.receipt.pharmacySale")}</Link>}
+              {ticket.saleId && can(session.grant, "sales.create") && <Link className={plain} href={`/clinic/products/sales/${ticket.saleId}`}>{t("clinic.receipt.pharmacySale")}</Link>}
               {can(session.grant, "clinic.checkout") && <Link className={plain} href="/clinic/checkout">{t("clinic.receipt.toCheckout")}</Link>}
             </div>
           </Panel>

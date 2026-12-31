@@ -275,6 +275,13 @@ export async function updateUser(id: string, input: EditUserInput) {
   return { userId: id };
 }
 
+/** Who somebody is, without touching what they may do: that is a screen of its own in the clinic. */
+export async function updateAccount(id: string, input: Omit<EditUserInput, "permissions">) {
+  const now = await getUser(id);
+  if (!now) throw new UserError("user_not_found");
+  return updateUser(id, { ...input, permissions: now.permissions });
+}
+
 /**
  * Suspends or reactivates an account.
  *

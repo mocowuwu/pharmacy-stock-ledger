@@ -5,12 +5,11 @@ import { itemsToOrder, orderList } from "@/lib/dal/clinic/orders";
 import { requirePermission } from "@/lib/dal/session";
 import { formatDate, today } from "@/lib/format/date";
 import { formatMoney } from "@/lib/format/money";
-import { Icon } from "../../_ui/icons";
-import { Records } from "../../_ui/lists";
-import { ReminderChoice } from "../../_ui/ReorderReminder";
-import { TitleBar } from "../../_ui/parts";
-import { create } from "../../_ui/styles";
-import { productTabs } from "../products/tabs";
+import { Head } from "../../../_ui/Head";
+import { Icon } from "../../../_ui/icons";
+import { Records } from "../../../_ui/lists";
+import { ReminderChoice } from "../../../_ui/ReorderReminder";
+import { create } from "../../../_ui/styles";
 import { ToOrder } from "./ToOrder";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -19,15 +18,14 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function OrdersPage({ searchParams }: PageProps<"/clinic/orders">) {
-  const session = await requirePermission("clinic.manage");
+  await requirePermission("clinic.manage");
   const [t, locale, { show }] = [await getTranslations(), (await getLocale()) as "id" | "en", await searchParams];
   const view = show === "open" || show === "complete" ? show : null;
   return (
     <>
-      <TitleBar title={t("clinic.nav.products")} tabs={productTabs(t, session.grant, view ?? "items")} actions={!view && <ReminderChoice />}>
+      <Head title={t(`clinic.stock.item.${view ?? "toOrder"}`)} hint={!view && t("clinic.order.intro")} end={!view && <ReminderChoice />}>
         <Link href="/clinic/orders/new" className={create}><Icon name="plus" size={18} /> {t("clinic.order.new")}</Link>
-        {!view && <p className="text-sm text-muted">{t("clinic.order.intro")}</p>}
-      </TitleBar>
+      </Head>
       <div className="sm:px-6">{view ? <Orders rows={await orderList(view)} locale={locale} t={t} /> : <ToOrder rows={await itemsToOrder()} today={today()} />}</div>
     </>
   );

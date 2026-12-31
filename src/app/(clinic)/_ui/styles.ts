@@ -20,5 +20,7 @@ export const plain = `${base} rounded px-2 text-accent hover:underline`;
 export const danger = `${base} rounded border border-critical bg-surface px-4 text-critical hover:bg-critical-soft`;
 export const iconButton =
   "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted hover:bg-accent-soft hover:text-accent disabled:opacity-40 pointer-fine:h-8 pointer-fine:w-8";
+/** The camera beside a search field. The pharmacy's button, in the clinic's outline. */
+export const scanButton = "min-h-11 shrink-0 rounded! border-field! py-1.5! text-foreground! pointer-fine:min-h-9";
 /** The body of a record or a form: one column down the middle of the page. */
 export const column = "mx-auto flex w-full max-w-[52rem] flex-col gap-5 p-3 sm:px-5 sm:py-6";

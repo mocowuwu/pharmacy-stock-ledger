@@ -33,7 +33,7 @@ export default async function ImportPage() {
           <Panel title={t("clinic.nav.products")} className="print:hidden">
             <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-1 pb-5">
               <p className="min-w-0 flex-1 basis-64 text-sm text-muted">{t("clinic.import.products")}</p>
-              <Link href="/items/import" className={outline}>{t("clinic.import.productsOpen")}</Link>
+              <Link href="/clinic/products/import" className={outline}>{t("clinic.import.productsOpen")}</Link>
             </div>
           </Panel>
         )}

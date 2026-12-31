@@ -6,6 +6,7 @@ import { can } from "@/lib/auth/permissions";
 import { APP_VERSION } from "@/lib/app-download";
 import { attendanceInstallLink } from "@/lib/attendance/address";
 import { APP_USER_AGENT_MARK } from "@/lib/offline/contract";
+import { serverAddress } from "@/lib/server-address";
 import { Alert, Card, PageHeader, SectionHeading, buttonPrimaryLarge, buttonSecondary } from "@/components/ui";
 
 /**
@@ -13,23 +14,12 @@ import { Alert, Card, PageHeader, SectionHeading, buttonPrimaryLarge, buttonSeco
  * the people who may change Settings: a cashier setting up the till phone
  * needs this page, and the app grants nobody anything their account does not
  * already have.
- *
- * The address shown is the one this page was opened on, which is exactly
- * what the phone's setup screen asks for.
  */
-async function serverAddress(): Promise<string> {
-  const h = await headers();
-  const host = h.get("x-forwarded-host") ?? h.get("host") ?? "";
-  const forwarded = h.get("x-forwarded-proto");
-  const proto = forwarded ?? (/^(localhost|127\.|\[::1\])/u.test(host) ? "http" : host.endsWith(".ts.net") ? "https" : "http");
-  return `${proto}://${host}`;
-}
-
 export default async function AndroidAppPage({ searchParams }: PageProps<"/settings/app">) {
   const session = await requireSession({ allowAttendee: true });
   const t = await getTranslations("androidApp");
   const query = await searchParams;
-  const address = await serverAddress();
+  const address = serverAddress(await headers());
   const agent = (await headers()).get("user-agent") ?? "";
   const inAppVersion = agent.includes(APP_USER_AGENT_MARK)
     ? agent.slice(agent.indexOf(APP_USER_AGENT_MARK) + APP_USER_AGENT_MARK.length).split(/\s/u)[0]

@@ -1,8 +1,16 @@
+import { revalidatePath } from "next/cache";
+import { AlertConfigError } from "@/lib/alerts/config";
+import { AlertError } from "@/lib/dal/alerts";
+import { ImportError } from "@/lib/dal/import";
+import { OfflineReviewError } from "@/lib/dal/offline";
 import { AuthenticationError, PermissionError } from "@/lib/dal/session";
 import { SettingsError } from "@/lib/dal/settings";
 import { UserError } from "@/lib/dal/users";
 import { ClinicError } from "@/lib/clinic/errors";
 import type { BookingIssue } from "@/lib/clinic/scheduling";
+import { HistoryImportError } from "@/lib/history/import";
+import { PanelError } from "@/lib/panel/entries";
+import { CountError } from "@/lib/stock/count";
 import { LedgerError } from "@/lib/stock/ledger";
 import { SaleError } from "@/lib/stock/sale";
 
@@ -16,8 +24,15 @@ export type Failure = {
   code: string;
   detail?: Record<string, string | number>;
   issues?: BookingIssue[];
+  /** What is wrong with each field of a form, as codes under `errors`. */
+  fields?: Record<string, string>;
 };
 export type Result<T> = { ok: true; data: T } | Failure;
+
+/** The pharmacy's own refusals. They keep the words its screens use. */
+const PHARMACY = [
+  SaleError, LedgerError, UserError, SettingsError, CountError, AlertError, AlertConfigError, OfflineReviewError, PanelError, ImportError, HistoryImportError,
+];
 
 export async function attempt<T>(run: () => Promise<T>): Promise<Result<T>> {
   try {
@@ -31,12 +46,19 @@ export async function attempt<T>(run: () => Promise<T>): Promise<Result<T>> {
     if (error instanceof PermissionError || error instanceof AuthenticationError) {
       return { ok: false, error: "errors.not_allowed", code: "not_allowed" };
     }
-    // The pharmacy's own refusals: expired stock, not enough of it, a sale
-    // already returned. They keep the words the till uses.
-    if (error instanceof SaleError || error instanceof LedgerError || error instanceof UserError || error instanceof SettingsError) {
-      return { ok: false, error: `errors.${error.code}`, code: error.code };
+    if (PHARMACY.some((kind) => error instanceof kind)) {
+      const { code, detail } = error as { code: string; detail?: Record<string, unknown> };
+      const said = Object.entries(detail ?? {}).filter((e): e is [string, string | number] => typeof e[1] === "string" || typeof e[1] === "number");
+      return { ok: false, error: `errors.${code}`, code, detail: Object.fromEntries(said) };
     }
     console.error(error);
     return { ok: false, error: "errors.unknown", code: "unknown" };
   }
+}
+
+/** Runs a change and lets every clinic screen pick it up. */
+export async function change<T>(run: () => Promise<T>) {
+  const result = await attempt(run);
+  if (result.ok) revalidatePath("/clinic", "layout");
+  return result;
 }

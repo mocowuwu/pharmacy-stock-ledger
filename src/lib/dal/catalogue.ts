@@ -105,6 +105,9 @@ async function allocateCode(genericName: string): Promise<string> {
 
 export async function createItem(input: ItemInput) {
   const session = await assertPermission("items.create");
+  // The same line `updateItem` draws: whoever may not set a price adds the
+  // item without one, whichever form they came from.
+  if (input.defaultPrice !== 0) await assertPermission("items.set_price");
   const db = await getDb();
 
   const code = input.code

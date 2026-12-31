@@ -27,7 +27,7 @@ import {
   tickets,
 } from "@/db/schema";
 import { today } from "@/lib/format/date";
-import { allocateFefo } from "@/lib/stock/fefo";
+import { allocateFefo, fefoOrder, isSellable } from "@/lib/stock/fefo";
 import { applyMovement } from "@/lib/stock/ledger";
 import { activeTax, commitSale, reverseSale } from "@/lib/stock/sale";
 import { loadTerms, lockOpenTicket, nextTicketNumber, paidSoFar, writeLog } from "./book";
@@ -53,7 +53,13 @@ import { ticketTotals, type TicketTotals } from "./totals";
 /** Movements for supplies point back at the ticket with this. */
 export const TICKET_REF = "clinic_tickets";
 
-export type CheckoutActor = { id: string; isPharmacist?: boolean; mayPrice?: boolean };
+export type CheckoutActor = {
+  id: string;
+  isPharmacist?: boolean;
+  mayPrice?: boolean;
+  /** May sell another batch than the first to expire. */
+  mayBatch?: boolean;
+};
 
 /**
  * What makes a visit or a product free: something the client already owns
@@ -73,7 +79,11 @@ export type Coverage = {
  * `employeeId` on anything but a service is who sold it.
  */
 export type ExtraLine =
-  | ({ kind: "product"; itemId: string; employeeId?: string | null; qty: number; unitPrice?: number | null; discount?: number } & Coverage)
+  | ({
+      kind: "product"; itemId: string; employeeId?: string | null; qty: number; unitPrice?: number | null; discount?: number;
+      /** Another batch than the first to expire, and why. */
+      batchId?: string | null; batchReason?: string | null;
+    } & Coverage)
   | { kind: "package"; packageId: string; employeeId?: string | null; qty: number; unitPrice?: number | null; discount?: number }
   | { kind: "gift_card"; code: string; amount: number; expiresOn?: string | null }
   | { kind: "credit"; amount: number }
@@ -219,7 +229,7 @@ export async function saveCheckoutLines(
 
   let order = 100;
   for (const extra of input.extras) {
-    const values = await extraLine(tx, extra, own, clientId, price, discount);
+    const values = await extraLine(tx, extra, own, clientId, price, discount, actor);
     await tx.insert(ticketLines).values({
       ticketId: ticket.id, sortOrder: order, employeeId: "employeeId" in extra ? extra.employeeId || null : null, ...values, manualDiscount: "discount" in values ? values.discount : 0,
     });
@@ -249,6 +259,32 @@ export async function saveCheckoutLines(
 
 type OwnLine = typeof ticketLines.$inferSelect;
 
+/**
+ * The batch somebody chose for a product, or null for the usual one. The till's
+ * rules: never an expired one, and skipping the first to expire takes the right
+ * to and a reason. The sale itself checks both again when the ticket closes.
+ */
+async function pickedBatch(
+  tx: Database,
+  itemId: string,
+  picked: { batchId?: string | null; batchReason?: string | null },
+  before: readonly OwnLine[],
+  actor: CheckoutActor,
+) {
+  const usual = { batchId: null, batchReason: null };
+  if (!picked.batchId) return usual;
+  const stock = await tx.select().from(batches).where(and(eq(batches.itemId, itemId), eq(batches.status, "active")));
+  const sellable = fefoOrder(stock).filter((b) => isSellable(b));
+  if (!sellable.some((b) => b.id === picked.batchId)) throw new ClinicError("batch_gone");
+  if (sellable[0].id === picked.batchId) return usual;
+  const reason = picked.batchReason?.trim().slice(0, 200);
+  if (!reason) throw new ClinicError("batch_reason_required");
+  // Already on the ticket: whoever put it there was allowed to.
+  const kept = before.some((l) => l.itemId === itemId && l.batchId === picked.batchId && l.batchReason === reason);
+  if (!kept && !actor.mayBatch) throw new ClinicError("batch_not_allowed");
+  return { batchId: picked.batchId, batchReason: reason };
+}
+
 async function extraLine(
   tx: Database,
   extra: ExtraLine,
@@ -256,6 +292,7 @@ async function extraLine(
   clientId: string | null,
   price: (given: number | null | undefined, listed: number) => number,
   discount: (given: number | undefined, before: number, gross: number) => number,
+  actor: CheckoutActor,
 ) {
   if (extra.kind === "gift_card" || extra.kind === "credit") {
     if (!wholePositive(extra.amount)) throw new ClinicError("invalid_amount");
@@ -307,6 +344,7 @@ async function extraLine(
       unitPrice,
       discount: free ? 0 : discount(extra.discount, was?.manualDiscount ?? 0, extra.qty * unitPrice),
       taxable: !item.isTaxExempt,
+      ...(await pickedBatch(tx, item.id, extra, before, actor)),
       ...covered,
     };
   }
@@ -918,7 +956,7 @@ export async function closeTickets(
       const sale = await commitSale(tx, {
         actorId: actor.id,
         actorIsPharmacist: actor.isPharmacist,
-        lines: goods.map((l) => ({ itemId: l.itemId!, qty: l.qty, unitPrice: l.unitPrice })),
+        lines: goods.map((l) => ({ itemId: l.itemId!, qty: l.qty, unitPrice: l.unitPrice, preferBatchId: l.batchId, overrideReason: l.batchReason })),
         discount: goods.reduce((sum, l) => sum + l.discount, 0),
         paymentMethod: saleMethod(bill.payments),
         notes: ticket.ticketNumber,

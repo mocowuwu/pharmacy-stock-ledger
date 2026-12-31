@@ -43,7 +43,8 @@ export async function ReportTable({ table, details, formats }: { table: ExportTa
       <td key={x} className={`${pad} py-2 align-top first:pl-5 last:pr-5 ${c.format ? "tabular text-right whitespace-nowrap" : "min-w-20"}`}>{show(row[x], c.format && (own ?? c.format))}</td>
     ));
   return (
-    <Panel title={table.title} className={`@container min-w-0 break-inside-avoid-page print:mb-5 ${wide ? "sm:col-span-2" : ""}`}>
+    <Panel title={table.title} // On paper a short table stays whole; a long one starts where there is room.
+      className={`@container min-w-0 print:mb-5 ${rows.length <= 12 ? "break-inside-avoid-page" : ""} ${wide ? "sm:col-span-2" : ""}`}>
       {rows.length === 0 ? <p className="px-5 pt-2 pb-6 text-center text-sm text-muted italic">{t("reports.noData")}</p> : (
         <>
           {wide && (

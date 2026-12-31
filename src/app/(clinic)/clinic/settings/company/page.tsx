@@ -4,6 +4,7 @@ import { can } from "@/lib/auth/permissions";
 import { readClinicOptions } from "@/lib/dal/clinic/offers";
 import { requirePermission } from "@/lib/dal/session";
 import { getSettings } from "@/lib/dal/settings";
+import { INDONESIAN_TIMEZONES, otherTimezones, systemTimezone, timezoneLabel } from "@/lib/format/timezones";
 import { CompanyForm } from "./CompanyForm";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -13,11 +14,16 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function CompanyPage() {
   const session = await requirePermission("clinic.manage");
+  const mayEdit = can(session.grant, "settings.manage");
   const [options, s] = await Promise.all([readClinicOptions(), getSettings()]);
   return (
     <CompanyForm
-      initial={{ businessName: s.businessName, businessPhone: s.businessPhone ?? "", businessAddress: s.businessAddress ?? "" }} mayEdit={can(session.grant, "settings.manage")}
-      mail={s.smtpFrom ?? s.smtpUser ?? null} timezone={s.timezone} site={options.site.address}
+      initial={{
+        businessName: s.businessName, businessTagline: s.businessTagline ?? "", businessPhone: s.businessPhone ?? "", businessAddress: s.businessAddress ?? "",
+        licenceNumber: s.licenceNumber ?? "", npwp: s.npwp ?? "", timezone: s.timezone,
+      }}
+      mayEdit={mayEdit} mail={s.smtpFrom ?? s.smtpUser ?? null} site={options.site.address} machineZone={systemTimezone()}
+      zones={{ home: INDONESIAN_TIMEZONES.map(({ zone }) => ({ zone, name: timezoneLabel(zone) })), other: otherTimezones() }}
     />
   );
 }

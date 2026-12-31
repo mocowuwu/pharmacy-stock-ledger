@@ -3,7 +3,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { createTestDb, violatedConstraint, type TestDb } from "./helpers/db";
 import { seedClinic } from "./helpers/clinic";
 import {
-  batches, clientPackageItems, clientPackages, giftCards, sales, settings, stockMovements,
+  batches, clientPackageItems, clientPackages, giftCards, saleLines, sales, settings, stockMovements,
   ticketLines, ticketLog, ticketPayments, tickets, balanceEntries,
 } from "@/db/schema";
 import { saveAppointment } from "@/lib/clinic/book";
@@ -149,6 +149,34 @@ describe("pharmacy stock", () => {
     await pay(never, [cash(100_000)]);
     await undo(never, "original", true);
     expect(await c.left(batchId)).toBe(9);
+  });
+
+  it("sells the batch somebody chose, with their reason, and only while it may be sold", async () => {
+    const itemId = await c.item("Krim", 40_000);
+    const [first, second, old] = [await c.stock(itemId, 5, 30), await c.stock(itemId, 5, 200), await c.stock(itemId, 5, 60)];
+    await db.update(batches).set({ expiryDate: addDays(today(), -1) }).where(eq(batches.id, old));
+    const may = { ...actor(), mayBatch: true };
+    const put = (ticketId: string, batchId: string, batchReason: string | null, who: Parameters<typeof saveCheckoutLines>[2] = may) =>
+      inTx((tx) => saveCheckoutLines(tx, { ticketId, services: [], extras: [{ kind: "product", itemId, qty: 2, batchId, batchReason }] }, who));
+    const line = async (id: string) => (await db.select({ batchId: ticketLines.batchId, reason: ticketLines.batchReason }).from(ticketLines).where(eq(ticketLines.ticketId, id)))[0];
+
+    const id = await desk(null, []);
+    expect((await refusal(put(id, old, "Diminta"))).code).toBe("batch_gone");
+    expect((await refusal(put(id, second, "  "))).code).toBe("batch_reason_required");
+    expect((await refusal(put(id, second, "Diminta", actor()))).code).toBe("batch_not_allowed");
+    // The one that goes first anyway is not a choice, and needs neither a reason nor the right.
+    await put(id, first, null, actor());
+    expect(await line(id)).toEqual({ batchId: null, reason: null });
+
+    await put(id, second, " Diminta pasien ");
+    expect(await line(id)).toEqual({ batchId: second, reason: "Diminta pasien" });
+    // Somebody without the right may still work on the rest of the ticket.
+    await put(id, second, "Diminta pasien", actor());
+    await pay(id, [cash(80_000)]);
+    expect([await c.left(first), await c.left(second), await c.left(old)]).toEqual([5, 3, 5]);
+    const { saleId } = await row(id);
+    expect(await db.select({ batchId: saleLines.batchId, reason: saleLines.fefoOverrideReason }).from(saleLines).where(eq(saleLines.saleId, saleId!)))
+      .toEqual([{ batchId: second, reason: "Diminta pasien" }]);
   });
 
   it("refuses a short shelf, leaving nothing half done, unless told to go ahead", async () => {

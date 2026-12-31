@@ -358,7 +358,8 @@
     "invalid_low_stock_point": "Batas minimum bawaan harus angka bulat antara 0 dan 100.000.",
     "invalid_cover_days": "Jumlah hari persediaan harus angka bulat antara 0 dan 365.",
     "invalid_alert_rule": "Aturan peringatan tidak lengkap. Muat ulang halaman lalu coba lagi.",
-    "sale_on_clinic_ticket": "Penjualan ini bagian dari tiket klinik. Batalkan tiketnya di Klinik."
+    "sale_on_clinic_ticket": "Penjualan ini bagian dari tiket klinik. Batalkan atau kembalikan dananya lewat tiket itu di Klinik.",
+    "invalid_settings": "Salah satu pengaturan tidak terbaca. Periksa isiannya."
   },
   "itemsImport": {
     "title": "Impor Katalog",
@@ -672,7 +673,7 @@
     "snoozeDays": "{days} hari",
     "snoozedUntil": "Ditunda sampai {date}",
     "cannotSnooze": "Peringatan kritis tidak dapat ditunda.",
-    "since": "Sejak {days} hari lalu",
+    "since": "Sejak {days, plural, other {# hari}} lalu",
     "sinceToday": "Sejak hari ini",
     "valueAtRisk": "Nilai {value}",
     "unitsAffected": "{qty} {unit}",
@@ -838,11 +839,11 @@
     "lineSaved": "Tersimpan",
     "notCounted": "Belum dihitung",
     "progress": "{counted} dari {total} sudah dihitung",
-    "variances": "{count} selisih",
+    "variances": "{count, plural, other {# selisih}}",
     "noVariances": "Rak dan catatan sudah cocok.",
     "post": "Posting opname",
     "postHint": "Posting mengubah setiap selisih menjadi penyesuaian di buku besar, lengkap dengan alasan Anda.",
-    "posted": "Opname diposting. {count} batch dikoreksi.",
+    "posted": "Opname diposting. {count, plural, other {# batch}} dikoreksi.",
     "cancel": "Batalkan opname",
     "cancelled": "Opname dibatalkan.",
     "print": "Cetak lembar hitung",
@@ -2778,6 +2779,13 @@
               "2": "Isi jumlah tiap lembar dan keping. Layar menunjukkan berapa lebih atau kurangnya.",
               "3": "Catat uang yang diambil di Kas kecil, dan setoran ke bank di Setoran bank."
             }
+          },
+          "scan": {
+            "title": "Memindai produk dan memilih bets",
+            "steps": {
+              "1": "Klik kolom pencarian lalu pindai, atau tekan tombol kamera di HP. Produknya langsung masuk ke tiket.",
+              "2": "Bets yang paling dulu kedaluwarsa selalu diambil. Untuk menjual bets lain, tekan Bets di bawah produknya, pilih, dan tulis alasannya."
+            }
           }
         }
       },
@@ -2912,6 +2920,14 @@
               "4": "Tip yang disimpan klinik terdaftar di Tip sampai dibayarkan."
             },
             "warn": "Ini hanya menghitung gaji. Tidak ada uang yang dikirim."
+          },
+          "password": {
+            "title": "Lupa kata sandi",
+            "steps": {
+              "1": "Buka data stafnya lalu pilih tab Akun Masuk.",
+              "2": "Tekan Terbitkan kata sandi baru. Hanya ditampilkan sekali; mereka memilih sendiri saat masuk.",
+              "3": "Staf yang sudah keluar ditangguhkan di tab yang sama. Namanya tetap tercatat pada pekerjaannya."
+            }
           }
         }
       },
@@ -2947,7 +2963,7 @@
           "orders": {
             "title": "Memesan barang",
             "steps": {
-              "1": "Pesan barang menampilkan stok yang menipis per pemasok. Centang yang diperlukan lalu pesan.",
+              "1": "Di Produk, Perlu Dipesan menampilkan stok yang menipis per pemasok. Centang yang diperlukan lalu pesan.",
               "2": "Saat barang datang, buka pesanannya, tekan Terima barang, dan isi nomor batch serta kedaluwarsa tiap produk.",
               "3": "Tekan Masukkan ke stok. Baru saat itu stok apotek berubah."
             }
@@ -2959,6 +2975,14 @@
               "2": "Halaman lainnya berisi warna buku janji, pajak, struk, jenis pembayaran, pengingat, dan bilah menu.",
               "3": "Impor & Ekspor memasukkan pasien, catatan, layanan, dan staf dari lembar kerja."
             }
+          },
+          "system": {
+            "title": "Pengaturan apotek dan sistem",
+            "steps": {
+              "1": "Di Apotek & Sistem Anda mengatur bagian yang aktif, PPN, server email, dan HP yang boleh berjualan.",
+              "2": "Data Contoh mengosongkan produk contoh sebelum Anda mengisi produk sendiri. Lakukan di awal, jangan belakangan."
+            },
+            "warn": "Menghapus data contoh mengosongkan semua produk, bets, dan penjualan apotek, termasuk milik Anda sendiri."
           }
         }
       },
@@ -2981,6 +3005,86 @@
               "3": "Tekan Ekspor untuk Excel atau CSV, atau Cetak."
             },
             "warn": "Penjualan layanan hanya ada di laporan klinik. Produk muncul di laporan klinik dan apotek, jadi jangan dijumlahkan."
+          }
+        }
+      },
+      "clinicStock": {
+        "title": "Produk dan stok di klinik",
+        "summary": "Semua pekerjaan stok apotek, dari layar Produk di klinik.",
+        "sections": {
+          "around": {
+            "title": "Mengenal layar",
+            "steps": {
+              "1": "Buka Produk dari baris atas, atau dari Lainnya. Menu di kiri berisi semua hal tentang stok.",
+              "2": "Tekan sebuah produk untuk melihat bets, barcode, dan riwayatnya.",
+              "3": "Klinik dan apotek memakai stok yang sama. Yang diubah di sini juga berubah di sana."
+            }
+          },
+          "products": {
+            "title": "Menambah dan mengubah produk",
+            "steps": {
+              "1": "Di daftar Produk, tekan Produk Baru. Hanya kolom bertanda bintang yang wajib diisi.",
+              "2": "Untuk mengubah, buka produknya lalu tekan Ubah Produk. Barcode ditambahkan di bagian bawah halaman yang sama.",
+              "3": "Produk yang tidak dijual lagi diarsipkan, tidak dihapus. Riwayatnya tetap ada."
+            }
+          },
+          "receive": {
+            "title": "Menerima barang",
+            "steps": {
+              "1": "Buka Terima Barang lalu pindai kemasannya, atau cari produknya.",
+              "2": "Salin nomor bets dan tanggal kedaluwarsa dari kemasan, lalu isi jumlah, harga beli, dan pemasok.",
+              "3": "Tekan Simpan penerimaan. Pemasok dan tanggalnya tetap terisi untuk kemasan berikutnya."
+            },
+            "tip": "Jika barang ini dari pesanan pembelian, buka pesanannya di Dalam Perjalanan dan terima di sana, supaya pesanannya ikut selesai."
+          },
+          "counts": {
+            "title": "Menghitung isi rak",
+            "steps": {
+              "1": "Buka Stok Opname lalu tekan Mulai opname. Hitung semuanya, atau satu kategori saja.",
+              "2": "Isi hasil hitung tiap bets. Jika berbeda dari sistem, tulis alasannya.",
+              "3": "Tekan Posting opname. Baru saat itu stok berubah, sebesar selisih yang ditemukan."
+            }
+          },
+          "dispose": {
+            "title": "Memusnahkan stok kedaluwarsa atau rusak",
+            "steps": {
+              "1": "Buka Kedaluwarsa & Rusak. Semua yang tidak boleh dijual lagi menunggu di bagian atas.",
+              "2": "Tekan Musnahkan, lalu isi jumlah, alasan, dan cara pemusnahannya.",
+              "3": "Untuk kemasan rusak yang belum kedaluwarsa, buka produknya lalu tekan Musnahkan di samping betsnya."
+            },
+            "warn": "Pemusnahan tidak bisa dibatalkan."
+          },
+          "alerts": {
+            "title": "Peringatan stok",
+            "steps": {
+              "1": "Lonceng di atas menunjukkan berapa produk yang perlu perhatian. Tekan untuk membuka Peringatan Stok.",
+              "2": "Tekan sebuah peringatan untuk membuka produknya, memesan, memusnahkan, atau menundanya sebentar.",
+              "3": "Stok kedaluwarsa di rak dan stok habis tidak bisa ditunda."
+            }
+          },
+          "sales": {
+            "title": "Penjualan dan retur apotek",
+            "steps": {
+              "1": "Penjualan Apotek menampilkan semua penjualan obat, dari kasir maupun dari tiket klinik.",
+              "2": "Buka sebuah penjualan untuk mencetak struk, menekan Proses retur, atau membatalkannya.",
+              "3": "Produk yang terjual di tiket klinik dikembalikan atau dibatalkan di tiket itu. Tautannya ada di penjualannya."
+            },
+            "tip": "Obat yang diretur masuk karantina, tidak kembali ke rak."
+          },
+          "panel": {
+            "title": "Panel Apotek",
+            "steps": {
+              "1": "Panel Apotek mencatat obat yang dipesan apotek untuk dokter. Stok Anda tidak berubah.",
+              "2": "Tekan Entri baru lalu salin rinciannya dari surat pesanan."
+            }
+          },
+          "reports": {
+            "title": "Laporan stok dan penjualan",
+            "steps": {
+              "1": "Pilih laporan di bagian Laporan pada menu kiri, lalu pilih periodenya.",
+              "2": "Unduh untuk Excel, atau cetak di kertas A4, dengan tombol di kanan atas."
+            },
+            "warn": "Produk yang terjual di tiket klinik ada di laporan ini dan di laporan klinik. Jangan jumlahkan keduanya."
           }
         }
       }
@@ -4433,7 +4537,8 @@
         "messaging": "E-mail & WhatsApp",
         "payments": "Pembayaran",
         "addOns": "Tambahan",
-        "support": "Bantuan"
+        "support": "Bantuan",
+        "system": "Apotek & Sistem"
       },
       "item": {
         "book": "Penjadwalan",
@@ -4453,7 +4558,13 @@
         "website": "Situs Web",
         "giftcards": "Voucher Online",
         "kiosk": "Tablet Resepsionis",
-        "import": "Impor & Ekspor"
+        "import": "Impor & Ekspor",
+        "pharmacy": "Opsi Apotek",
+        "ppn": "PPN",
+        "mail": "Server Email",
+        "phones": "HP & Aplikasi",
+        "sample": "Data Contoh",
+        "attendance": "Absensi Confi-D"
       },
       "typeNumber": "Jenis janji temu {n}",
       "addType": "Tambah Jenis",
@@ -4466,7 +4577,9 @@
       "businessAddress": "Alamat",
       "businessEmail": "E-mail Usaha",
       "websiteUrl": "Alamat Situs",
-      "timezone": "Zona Waktu"
+      "timezone": "Zona Waktu",
+      "mailHint": "Pesan, struk, dan kampanye klinik dikirim lewat server ini, begitu juga email pagi apotek.",
+      "sampleClinic": "Pasien, tiket, dan layanan klinik juga tetap ada. Produk yang dipilih di layanan dan paket perlu dipilih ulang."
     },
     "errors": {
       "service_required": "Pilih setidaknya satu layanan.",
@@ -4666,7 +4779,10 @@
       "import_refused": "Ada isi di baris ini yang tidak cocok, misalnya terlalu panjang.",
       "recurrence_overlap": "Perawatan ini berlangsung beberapa hari, jadi yang berikutnya tidak bisa dimulai sebelum selesai. Ulangi lebih jarang.",
       "multi_day_by_staff": "Perawatan beberapa hari dipesankan oleh klinik. Silakan hubungi kami.",
-      "review_not_allowed": "Pasien ini tidak mengizinkan ulasannya ditampilkan."
+      "review_not_allowed": "Pasien ini tidak mengizinkan ulasannya ditampilkan.",
+      "batch_gone": "Bets itu sudah tidak bisa dijual. Pilih yang lain.",
+      "batch_reason_required": "Tulis alasan mengapa bets yang paling dulu kedaluwarsa dilewati.",
+      "batch_not_allowed": "Akun Anda tidak boleh memilih bets lain."
     },
     "page": "Halaman {page} dari {pages}",
     "line": {
@@ -4834,7 +4950,8 @@
       "promotePayer": "Hanya tiket {name}",
       "promoteLeft": "Tidak berlaku untuk {n} tiket.",
       "closedOn": "Ditutup",
-      "everyStatus": "Semua tiket"
+      "everyStatus": "Semua tiket",
+      "scanUnknown": "Tidak ada satu produk pun yang cocok dengan {code}."
     },
     "receipt": {
       "title": "Struk",
@@ -5160,7 +5277,8 @@
         "access": "Akses Staf",
         "personal": "Data Pribadi",
         "setup": "Kepegawaian",
-        "portfolio": "Portofolio"
+        "portfolio": "Portofolio",
+        "account": "Akun Masuk"
       },
       "personal": "Data pribadi",
       "employment": "Kepegawaian",
@@ -7768,7 +7886,7 @@
       "another": "Impor berkas lain",
       "passwords": "Cetak atau salin kata sandi ini sekarang. Hanya ditampilkan sekali, dan tiap orang memilih kata sandinya sendiri saat pertama masuk.",
       "password": "Kata sandi sementara",
-      "products": "Produk adalah barang apotek dan punya impor sendiri, lengkap dengan stok dan tanggal kedaluwarsa.",
+      "products": "Produk punya impor sendiri, lengkap dengan stok dan tanggal kedaluwarsa.",
       "productsOpen": "Impor produk"
     },
     "label": {
@@ -7828,11 +7946,81 @@
       "search": "Nama, merek, kode, atau barcode",
       "inStock": "Stok",
       "details": "Rincian",
-      "edit": "Ubah di Apotek",
+      "edit": "Ubah Produk",
       "noStock": "Tidak ada stok di rak.",
       "ordering": "Pemesanan",
       "order": "Pesan",
       "lastFrom": "Terakhir dari {name}"
+    },
+    "stock": {
+      "group": {
+        "stock": "Stok",
+        "ordering": "Pemesanan",
+        "sales": "Penjualan Apotek",
+        "reports": "Laporan",
+        "setup": "Pengaturan"
+      },
+      "item": {
+        "list": "Produk",
+        "receive": "Terima Barang",
+        "counts": "Stok Opname",
+        "dispose": "Kedaluwarsa & Rusak",
+        "alerts": "Peringatan Stok",
+        "toOrder": "Perlu Dipesan",
+        "open": "Dalam Perjalanan",
+        "complete": "Pesanan Selesai",
+        "suppliers": "Pemasok",
+        "sales": "Penjualan",
+        "returns": "Retur",
+        "offline": "Penjualan Offline",
+        "panel": "Panel Apotek",
+        "reportSales": "Yang Terjual",
+        "reportMovements": "Pergerakan Stok",
+        "reportMargin": "Laba Kotor",
+        "reportValuation": "Nilai Stok",
+        "reportExpiry": "Kerugian Kedaluwarsa",
+        "reportSuppliers": "Pembelian per Pemasok",
+        "history": "Impor Penjualan Lama",
+        "categories": "Kategori",
+        "rules": "Aturan Peringatan",
+        "import": "Impor Produk",
+        "labels": "Label Barcode"
+      },
+      "bell": "{total, plural, other {# peringatan stok}}{critical, plural, =0 {} other {, # mendesak}}",
+      "checkFields": "Ada isian yang belum benar. Lihat kolom yang bertanda merah.",
+      "barcodeTaken": "Barcode itu sudah dipakai {name}.",
+      "nameTaken": "Sudah ada kategori dengan nama itu.",
+      "theBox": "Kemasan",
+      "theDelivery": "Pengiriman",
+      "choose": "Pilih",
+      "sheet": {
+        "all": "Semua",
+        "left": "Belum Dihitung",
+        "different": "Berbeda"
+      },
+      "cancelCount": "Stok di rak tidak berubah. Lembarnya disimpan dan ditandai batal.",
+      "openProduct": "Buka produk",
+      "alert": "Peringatan",
+      "since": "Sejak",
+      "priceAndStock": "Harga dan Stok",
+      "noPriceRight": "Akun Anda tidak boleh mengatur harga.",
+      "what": "Kejadian",
+      "yourFile": "Berkas Anda",
+      "chooseFile": "Pilih Berkas",
+      "salesHint": "{count, plural, other {# penjualan}}, {total}. Termasuk kasir apotek dan produk yang terjual di tiket klinik.",
+      "findReceipt": "Nomor struk",
+      "mostShown": "Hanya {count} terbaru yang tampil. Pilih rentang hari yang lebih pendek untuk melihat sisanya.",
+      "returnsHint": "Retur dibuat dari penjualannya: buka penjualan itu lalu tekan Retur.",
+      "waitingOnes": "Menunggu",
+      "closedOnes": "Sudah diputuskan",
+      "why": "Alasan",
+      "otherBatch": "Bets lain dipilih: {reason}",
+      "voidHint": "Semua barang kembali ke bets asalnya. Penjualan tetap tercatat, ditandai batal.",
+      "onTicket": "Produk ini terjual di tiket klinik, jadi pengembalian dana atau pembatalannya dilakukan di sana:",
+      "panelHint": "Pesanan yang dibuat apotek untuk dokter. Tidak pernah memengaruhi stok di rak.",
+      "onlyProduct": "Hanya {name}.",
+      "allProducts": "Tampilkan semua produk",
+      "allMovements": "Lihat laporan lengkap"
     }
   }
 }

@@ -39,7 +39,7 @@ export type Guide = {
   /** Sidebar entries the on-screen tour walks through for this guide. */
   tour: readonly string[];
   /** For a screen the tour cannot reach: a plain link there instead. */
-  opens?: "/clinic" | "/clinic/checkout" | "/clinic/clients" | "/clinic/settings" | "/clinic/reports";
+  opens?: "/clinic" | "/clinic/checkout" | "/clinic/clients" | "/clinic/products" | "/clinic/settings" | "/clinic/reports";
   sections: readonly GuideSection[];
 };
 
@@ -148,6 +148,7 @@ export const GUIDES: readonly Guide[] = [
     opens: "/clinic/checkout",
     sections: [
       { id: "pay", permissions: ["clinic.checkout"], tip: true },
+      { id: "scan", permissions: ["sales.create"] },
       { id: "discounts", permissions: ["clinic.checkout"] },
       { id: "held", permissions: ["clinic.checkout"], warn: true },
       { id: "group", permissions: ["clinic.checkout"] },
@@ -197,6 +198,7 @@ export const GUIDES: readonly Guide[] = [
       { id: "add", permissions: ["clinic.manage"] },
       { id: "hours", permissions: ["clinic.manage"] },
       { id: "access", permissions: ["users.manage"] },
+      { id: "password", permissions: ["users.manage"] },
       { id: "pay", permissions: ["clinic.payroll"], warn: true },
     ],
   },
@@ -213,6 +215,27 @@ export const GUIDES: readonly Guide[] = [
       { id: "forms", warn: true },
       { id: "orders" },
       { id: "settings" },
+      { id: "system", permissions: ["settings.manage"], warn: true },
+    ],
+  },
+  {
+    key: "clinicStock",
+    icon: "items",
+    // The section is reached through the clinic; what it shows is narrowed below.
+    permissions: ["clinic.view"],
+    module: "clinic",
+    tour: [],
+    opens: "/clinic/products",
+    sections: [
+      { id: "around", permissions: ["items.view"] },
+      { id: "products", permissions: ["items.create", "items.edit"] },
+      { id: "receive", permissions: ["batches.receive"], tip: true },
+      { id: "counts", permissions: ["stock.count"], module: "counts" },
+      { id: "dispose", permissions: ["stock.dispose"], module: "dispose", warn: true },
+      { id: "alerts", permissions: ["alerts.view"] },
+      { id: "sales", permissions: ["sales.create"], tip: true },
+      { id: "panel", permissions: ["panel.create"], module: "panel" },
+      { id: "reports", permissions: ["reports.sales", "reports.financial"], warn: true },
     ],
   },
   {

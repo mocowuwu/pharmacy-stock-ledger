@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRef, useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
+import { ScanButton } from "@/components/BarcodeScanner";
 import { Field, inputBase, inputClass } from "@/app/(clinic)/_ui/form";
 import type { BookingChoices, ClientSummary } from "@/lib/dal/clinic/book";
 import type { CheckoutOffers } from "@/lib/dal/clinic/checkout";
@@ -11,7 +12,7 @@ import { searchSellableAction } from "../../actions";
 import { Check, MoneyInput } from "../../../_ui/fields";
 import { Combo, type Choice } from "../../../_ui/Combo";
 import { Icon } from "../../../_ui/icons";
-import { neutral, outline, primary } from "../../../_ui/styles";
+import { neutral, outline, primary, scanButton } from "../../../_ui/styles";
 import { termsFor } from "../../_book/shared";
 import { InlineForm } from "./Frame";
 import { coverKey, type Row, type SoldPackage } from "./rows";
@@ -26,11 +27,13 @@ type Found = {
 const NOTHING: Found = { products: [], packages: [] };
 
 /** Finds services, packages and pharmacy items in one box; the links under it sell the rest. */
-export function AddItems({ choices, offers, client, products, refund, children, onAdd, onPackage }: {
+export function AddItems({ choices, offers, client, products, scanning, refund, children, onAdd, onPackage }: {
   choices: BookingChoices;
   offers: CheckoutOffers;
   client: ClientSummary | null;
   products: boolean;
+  /** A barcode can be read with the camera; a scanner on a cable just types. */
+  scanning: boolean;
   /** Where a past ticket is found to give something back on. */
   refund: string | null;
   /** Stands beside the search. */
@@ -42,6 +45,7 @@ export function AddItems({ choices, offers, client, products, refund, children, 
   const t = useTranslations();
   const found = useRef<Found>(NOTHING);
   const [selling, setSelling] = useState<"gift_card" | "credit" | "prepaid" | "membership" | null>(null);
+  const [unknown, setUnknown] = useState<string | null>(null);
   const personFor = (serviceId: string) => choices.services.find((s) => s.id === serviceId)?.employeeIds?.[0] ?? choices.employees[0]?.id ?? null;
   const addPackage = (p: Found["packages"][number]) => {
     onPackage(p);
@@ -53,11 +57,20 @@ export function AddItems({ choices, offers, client, products, refund, children, 
       : [];
     onAdd([{ kind: "package", name: p.name, refId: p.id, qty: 1, price: p.price, taxable: p.taxable }, ...first]);
   };
+  const addProduct = (p: Found["products"][number]) => onAdd([{ kind: "product", name: p.name, refId: p.id, qty: 1, price: p.price, taxable: p.taxable }]);
+  /** One box, held up to the camera: exactly one product, or it says so. */
+  const scan = async (code: string) => {
+    const result = await searchSellableAction(code);
+    const only = result.ok && result.data.products.length === 1 ? result.data.products[0] : null;
+    setUnknown(only ? null : code);
+    if (only) addProduct(only);
+  };
   const pick = (choice: Choice) => {
     const [kind, id] = [choice.id.slice(0, 1), choice.id.slice(2)];
+    setUnknown(null);
     if (kind === "p") {
       const p = found.current.products.find((x) => x.id === id);
-      if (p) onAdd([{ kind: "product", name: p.name, refId: p.id, qty: 1, price: p.price, taxable: p.taxable }]);
+      if (p) addProduct(p);
     } else if (kind === "k") {
       const p = found.current.packages.find((x) => x.id === id);
       if (p) addPackage(p);
@@ -87,8 +100,10 @@ export function AddItems({ choices, offers, client, products, refund, children, 
             onPick={pick}
           />
         </div>
+        {products && scanning && <ScanButton onScan={(code) => void scan(code)} className={scanButton} />}
         {children}
       </div>
+      {unknown && <p role="status" className="mt-1 text-sm text-critical">{t("clinic.checkout.scanUnknown", { code: unknown })}</p>}
       <div className="mt-1 flex flex-wrap items-center gap-x-4">
         <button type="button" className={link} onClick={open("gift_card")}><Icon name="giftCards" size={15} /> {t("clinic.checkout.sellCard")}</button>
         {refund && <Link className={link} href={refund}><Icon name="swap" size={15} /> {t("clinic.refund.link")}</Link>}

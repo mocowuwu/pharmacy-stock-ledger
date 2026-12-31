@@ -6,6 +6,7 @@ import { canAny } from "@/lib/auth/permissions";
 import { readOptions } from "@/lib/clinic/options";
 import { loadSettings } from "@/lib/clinic/book";
 import { countToSend } from "@/lib/dal/clinic/messages";
+import { alertBadge } from "@/lib/dal/alerts";
 import { clinicLook } from "@/lib/dal/clinic/site";
 import { myClock } from "@/lib/dal/clinic/staff";
 import { requirePermission } from "@/lib/dal/session";
@@ -28,16 +29,18 @@ export default async function ClinicLayout({ children }: LayoutProps<"/">) {
   const settings = await getSettings();
   const allowed = (entry: NavEntry) => canAny(session.grant, entry.permissions);
   const db = await getDb();
-  const [waiting, own, unsent, look, clock] = await Promise.all([
+  const [waiting, own, unsent, look, clock, stock] = await Promise.all([
     canAny(session.grant, ["clinic.requests"]) ? db.$count(tickets, eq(tickets.status, "requested")) : 0,
     loadSettings(db),
     canAny(session.grant, ["clinic.book"]) ? countToSend() : null,
     clinicLook(),
     myClock(),
+    canAny(session.grant, ["alerts.view"]) ? alertBadge() : null,
   ]);
   const notices: Notice[] = [
     ...(waiting > 0 ? [{ key: "requests", href: "/clinic/requests", text: t("clinic.request.alert", { n: waiting }) }] : []),
     ...(unsent ? [{ key: "messages", href: "/clinic/messages", text: t("clinic.nav.toSend", { n: unsent }) }] : []),
+    ...(stock && stock.total > 0 ? [{ key: "stock", href: "/clinic/products/alerts", text: t("clinic.stock.bell", stock) }] : []),
   ];
   const { main, more } = splitNav(NAV.filter(allowed), readOptions(own.options).navigation.bar);
   const item = (entry: NavEntry): ClinicNavItem => ({

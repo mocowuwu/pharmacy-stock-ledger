@@ -31,6 +31,9 @@ export type Row = {
   membershipId?: string | null;
   code?: string;
   expiresOn?: string | null;
+  /** Another batch than the first to expire, and why. */
+  batchId?: string | null;
+  batchReason?: string;
 };
 
 export type SoldPackage = {
@@ -85,6 +88,8 @@ export function rowsOf(ticket: TicketDetail): Row[] {
     membershipId: l.kind === "membership" ? l.membershipId : null,
     code: l.giftCardCode ?? undefined,
     expiresOn: l.giftCardExpiresOn,
+    batchId: l.batchId,
+    batchReason: l.batchReason ?? "",
   }));
 }
 
@@ -137,7 +142,7 @@ export function toInput(rows: readonly Row[], removed: readonly Row[]): { servic
     if (r.kind === "gift_card") return { kind: "gift_card", code: r.code!, amount: r.price, expiresOn: r.expiresOn };
     if (r.kind === "credit") return { kind: "credit", amount: r.price };
     if (r.kind === "membership") return { kind: "membership", planId: r.refId!, employeeId: r.employeeId, membershipId: r.membershipId ?? null };
-    if (r.kind === "product") return { kind: "product", itemId: r.refId!, employeeId: r.employeeId, ...common, ...coverage(r.cover) };
+    if (r.kind === "product") return { kind: "product", itemId: r.refId!, employeeId: r.employeeId, batchId: r.batchId, batchReason: r.batchReason, ...common, ...coverage(r.cover) };
     if (r.prepaid) return { kind: "prepaid", ...r.prepaid, employeeId: r.employeeId, amount: r.price, discount: r.discount };
     if (r.kind === "package") return { kind: "package", packageId: r.refId!, employeeId: r.employeeId, ...common };
     return { kind: "service", serviceId: r.refId!, employeeId: r.employeeId!, ...common, ...coverage(r.cover) };

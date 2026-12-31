@@ -749,6 +749,9 @@ export const ticketLines = clinic.table(
     packageId: uuid("package_id").references(() => packages.id),
     /** A pharmacy item. No foreign key: see the top of the file. */
     itemId: uuid("item_id"),
+    /** The batch picked by hand, and why it is not the first to expire. Null: the first to expire. */
+    batchId: uuid("batch_id"),
+    batchReason: text("batch_reason"),
 
     employeeId: uuid("employee_id").references(() => clinicEmployees.userId),
     resourceId: uuid("resource_id").references(() => resources.id),

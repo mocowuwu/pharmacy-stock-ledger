@@ -420,6 +420,8 @@ export async function readTicket(ticketId: string) {
       serviceId: line.serviceId,
       packageId: line.packageId,
       itemId: line.itemId,
+      batchId: line.batchId,
+      batchReason: line.batchReason,
       employeeId: line.employeeId,
       employee,
       resourceId: line.resourceId,

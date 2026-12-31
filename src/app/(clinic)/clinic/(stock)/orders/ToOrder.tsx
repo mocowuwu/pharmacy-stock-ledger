@@ -7,12 +7,12 @@ import { Field, inputClass } from "@/app/(clinic)/_ui/form";
 import type { itemsToOrder } from "@/lib/dal/clinic/orders";
 import { formatDate } from "@/lib/format/date";
 import { formatMoney } from "@/lib/format/money";
-import { itemOrderingAction } from "../actions";
-import type { Failure } from "../result";
-import { Check, CountInput } from "../../_ui/fields";
-import { Records, Tick } from "../../_ui/lists";
-import { Dialog, Refusal } from "../../_ui/parts";
-import { neutral, primary } from "../../_ui/styles";
+import { itemOrderingAction } from "../../actions";
+import type { Failure } from "../../result";
+import { Check, CountInput } from "../../../_ui/fields";
+import { Records, Tick } from "../../../_ui/lists";
+import { Dialog, Refusal } from "../../../_ui/parts";
+import { neutral, primary } from "../../../_ui/styles";
 
 type Row = Awaited<ReturnType<typeof itemsToOrder>>[number];
 

@@ -5,6 +5,7 @@ import { can } from "@/lib/auth/permissions";
 import { bookingChoices, ClinicError, readTicket } from "@/lib/dal/clinic/book";
 import { checkoutOffers } from "@/lib/dal/clinic/checkout";
 import { requirePermission } from "@/lib/dal/session";
+import { getSettings } from "@/lib/dal/settings";
 import { isUuid } from "@/lib/format/ids";
 import { Checkout } from "./Checkout";
 
@@ -25,7 +26,8 @@ export default async function CheckoutTicketPage({ params, searchParams }: PageP
   if (!ticket) notFound();
   if (ticket.closedAt) redirect(`/clinic/tickets/${id}`);
   if (ticket.status !== "scheduled" && ticket.status !== "checked_in") redirect("/clinic/checkout");
-  const [choices, offers] = await Promise.all([
+  const [settings, choices, offers] = await Promise.all([
+    getSettings(),
     bookingChoices(),
     checkoutOffers({ promotionIds: ticket.offers.promotionIds, at: ticket.startsAt }),
   ]);
@@ -35,7 +37,7 @@ export default async function CheckoutTicketPage({ params, searchParams }: PageP
       ticket={ticket} choices={choices} offers={offers} group={ids.length > 1 && ids.includes(id) ? ids : null}
       rights={{
         price: can(session.grant, "clinic.price"), addClient: can(session.grant, "clinic.clients"),
-        products: can(session.grant, "sales.create"), manage: can(session.grant, "clinic.manage"), refund: can(session.grant, "clinic.refund"),
+        products: can(session.grant, "sales.create"), batch: can(session.grant, "sales.batch_override"), scan: settings.barcodesEnabled, manage: can(session.grant, "clinic.manage"), refund: can(session.grant, "clinic.refund"),
       }}
     />
   );

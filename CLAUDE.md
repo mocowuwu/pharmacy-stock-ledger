@@ -334,8 +334,24 @@ relax one without saying so explicitly.
   there also needs `sales.create`, and voiding a ticket that sold one also
   needs `sales.void`. A purchase order (`ordering.ts`) is paper: what arrives
   is booked in through `receiveStock`, and what is low is what the pharmacy's
-  alerts call low. `/clinic/products` shows items; they are edited in the
-  pharmacy.
+  alerts call low.
+- **The clinic does all of the pharmacy's stock work, and has no rules of its own
+  for it.** `/clinic/products` is a whole section: receiving, counts, write-offs,
+  alerts and their rules, categories, suppliers, imports, till sales, returns,
+  offline sales, Panel Apotek and the pharmacy's reports. Every screen is the
+  clinic's own, over the same `src/lib/dal/*` functions the pharmacy's screens
+  call -- a new rule goes there, never into a clinic action
+  (`clinic/stock-actions.ts`), or the two areas will disagree about one shelf.
+  What the person holds decides what the menu shows (`_ui/stock-menu.ts`).
+- **Products sold on a clinic ticket are given back on the ticket.** `voidSale` and
+  `createReturn` refuse a pharmacy sale that belongs to one
+  (`sale_on_clinic_ticket`), in both areas: undoing half of a ticket would leave
+  its payments, points and commission standing on goods that came back.
+- **A batch chosen at the clinic's checkout is kept on the ticket line**
+  (`batch_id`, `batch_reason`) and handed to `commitSale` when it closes. It must
+  still be sellable, needs a reason and `sales.batch_override`, and choosing the
+  one that expires first anyway stores nothing. A line somebody else was allowed
+  to put there survives an edit by a person who is not.
 - **A closed ticket is final about money.** It is voided with a reason, or part
   of it refunded (`refunds.ts`): a record of its own, dated the day the money
   went back, that also takes back what it was for. A ticket with a refund cannot
@@ -547,14 +563,26 @@ filters) and `Records`; one thing is a `RecordBar` with a close cross over
 centred `Panel`s and a `SaveBar`; checkout and the form builder number their
 steps in the bar. A row that needs one or two fields opens a small `Dialog`
 where it was pressed; the large appointment window keeps its button in the dark
-bar at the top. Settings have a side menu and one subject per page. A choice
-from a long list is a `Combo`. `Refusal` scrolls itself into view, because the
-button that was pressed can be far from it. Class names shared with server
+bar at the top. Settings and Products each have a side menu (`_ui/SideMenu.tsx`): Settings one
+subject per page, Products its lists, in the route group `clinic/(stock)`. A list
+page there opens with `Head`; one product, sale, count or new entry is a
+`RecordBar` page outside the group, without the menu. A choice
+from a long list is a `Combo`. `Refusal` scrolls itself into view, clear of the bars that stay on screen, because
+the button that was pressed can be far from it. Class names shared with server
 components live in `_ui/styles.ts`: a constant exported from a `"use client"`
 file reaches a server component as a reference, not as text. The public pages
 take their colours from the owner's (`src/app/book/_ui/look.ts`, `--brand*`),
 which works out readable ink for whatever was chosen. English labels keep the
 original's Title Case; Indonesian says pasien, voucher and staf throughout.
+
+**The pharmacy's settings are changed from the clinic one page at a time**
+(`/clinic/settings/{company,pharmacy,ppn,mail,phones,sample}`), through
+`changeSettings` in `src/lib/dal/settings.ts`: it checks the few fields it was
+given and writes the rest back as they stand through `updateSettings`, still the
+only function that writes that row, so a page can never blank what it does not
+show. A blank mail password means "keep it" here too. The Sign-In tab on an
+employee changes who the account is (`updateAccount`), never what it may do.
+Attendance stays an area of its own and is linked, not rebuilt.
 
 **Clinic options are one JSON column with a default for every field**
 (`src/lib/clinic/options.ts`): a section that does not parse falls back alone.

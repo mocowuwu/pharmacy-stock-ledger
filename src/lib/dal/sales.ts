@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, or, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { batches, items, returns, returnLines, sales, saleLines, tickets, users } from "@/db/schema";
 import { assertPermission } from "./session";
@@ -79,20 +79,27 @@ export async function createSale(request: CreateSaleRequest) {
   return result;
 }
 
+/**
+ * The products half of a clinic ticket is not undone on its own. Voiding it
+ * would leave the ticket closed and paid for medicine that went back on the
+ * shelf, and a return would hand money back that the ticket, the drawer and
+ * the clinic's reports never hear of. The ticket's own void and refund do both.
+ */
+async function refuseOnTicket(db: Awaited<ReturnType<typeof getDb>>, saleId: string) {
+  const [ticket] = await db
+    .select({ id: tickets.id })
+    .from(tickets)
+    .where(eq(tickets.saleId, saleId))
+    .limit(1);
+  if (ticket) throw new SaleError("sale_on_clinic_ticket");
+}
+
 export async function voidSale(saleId: string, reason: string) {
   const session = await assertPermission("sales.void");
   const db = await getDb();
 
   const result = await db.transaction(async (tx) => {
-    // The products half of a clinic ticket. Voiding it alone would leave the
-    // ticket closed and paid for medicine that went back on the shelf; the
-    // ticket's own void reverses both.
-    const [ticket] = await tx
-      .select({ id: tickets.id })
-      .from(tickets)
-      .where(eq(tickets.saleId, saleId))
-      .limit(1);
-    if (ticket) throw new SaleError("sale_on_clinic_ticket");
+    await refuseOnTicket(tx as unknown as typeof db, saleId);
     return reverseSale(tx as unknown as typeof db, {
       saleId,
       reason,
@@ -115,9 +122,13 @@ export async function voidSale(saleId: string, reason: string) {
 
 /* --------------------------------------------------------------- reading */
 
-export async function listSales(opts: { limit?: number } = {}) {
+export async function listSales(opts: { limit?: number; from?: string; to?: string; query?: string } = {}) {
   const session = await assertPermission("sales.create");
   const db = await getDb();
+  const { timezone } = await getSettings();
+  // A day is a day in the pharmacy's timezone, as it is in the reports.
+  const day = sql`(${sales.soldAt} at time zone ${timezone})::date`;
+  const text = opts.query?.trim() ? `%${opts.query.trim().replace(/[\\%_]/gu, "\\$&")}%` : null;
 
   // Without sales.view_all a cashier sees their own sales and nobody else's.
   const canSeeAll =
@@ -136,7 +147,15 @@ export async function listSales(opts: { limit?: number } = {}) {
     })
     .from(sales)
     .innerJoin(users, eq(users.id, sales.cashierId))
-    .where(canSeeAll ? undefined : eq(sales.cashierId, session.user.id))
+    .where(
+      and(
+        canSeeAll ? undefined : eq(sales.cashierId, session.user.id),
+        opts.from ? sql`${day} >= ${opts.from}::date` : undefined,
+        opts.to ? sql`${day} <= ${opts.to}::date` : undefined,
+        // Both numbers: the paper receipt of an offline sale carries the temporary one.
+        text ? or(ilike(sales.saleNumber, text), ilike(sales.offlineNumber, text)) : undefined,
+      ),
+    )
     .orderBy(desc(sales.soldAt))
     .limit(opts.limit ?? 100);
 }
@@ -247,9 +266,13 @@ export async function getSale(saleId: string) {
       cashierId: sales.cashierId,
       cashier: users.fullName,
       offlineNumber: sales.offlineNumber,
+      /** Set when this is the products half of a clinic ticket, which is where it is refunded or voided. */
+      ticketId: tickets.id,
+      ticketNumber: tickets.ticketNumber,
     })
     .from(sales)
     .innerJoin(users, eq(users.id, sales.cashierId))
+    .leftJoin(tickets, eq(tickets.saleId, sales.id))
     .where(eq(sales.id, saleId))
     .limit(1);
 
@@ -309,13 +332,14 @@ export async function createReturn(request: CreateReturnRequest) {
   const session = await assertPermission("sales.return");
   const db = await getDb();
 
-  const result = await db.transaction(async (tx) =>
-    commitReturn(tx as unknown as typeof db, {
+  const result = await db.transaction(async (tx) => {
+    await refuseOnTicket(tx as unknown as typeof db, request.saleId);
+    return commitReturn(tx as unknown as typeof db, {
       ...request,
       actorId: session.user.id,
       actorIsPharmacist: session.user.isPharmacist,
-    }),
-  );
+    });
+  });
 
   await recordAudit({
     userId: session.user.id,

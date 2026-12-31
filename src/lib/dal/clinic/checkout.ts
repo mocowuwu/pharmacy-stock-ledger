@@ -42,6 +42,8 @@ import { loadOptions } from "@/lib/clinic/options";
 import { ticketMoment, type TicketDiscountInput } from "@/lib/clinic/promotions";
 import { refundable, refundLine, refundsOf, type RefundInput } from "@/lib/clinic/refunds";
 import { saveTax } from "@/lib/clinic/taxes";
+import { fefoOrder, isSellable } from "@/lib/stock/fefo";
+import { matchesItem } from "@/lib/stock/item-search";
 import { activeTax } from "@/lib/stock/sale";
 import { clinicRead, clinicWrite, lineNames, need } from "./write";
 
@@ -184,10 +186,7 @@ export async function searchSellable(query: string) {
           })
           .from(items)
           .where(
-            and(
-              eq(items.status, "active"),
-              or(ilike(items.genericName, like), ilike(items.brandName, like), ilike(items.code, like)),
-            ),
+            and(eq(items.status, "active"), matchesItem(text)),
           )
           .orderBy(asc(items.genericName))
           .limit(12)
@@ -222,6 +221,14 @@ export async function searchSellable(query: string) {
   };
 }
 
+/** What is on the shelf of one product and may be sold, first to expire first: which box is about to leave. */
+export async function batchesToSell(itemId: string) {
+  const { session, db } = await clinicRead("clinic.checkout");
+  need(session, "sales.create");
+  const rows = await db.select().from(batches).where(and(eq(batches.itemId, itemId), eq(batches.status, "active")));
+  return fefoOrder(rows).filter((b) => isSellable(b)).map((b) => ({ id: b.id, lot: b.lotNumber, expiresOn: b.expiryDate, qty: b.qtyRemaining }));
+}
+
 export async function saveLines(input: {
   ticketId: string; clientId?: string | null; services: ServiceEdit[]; extras: ExtraLine[]; discounts?: TicketDiscountInput;
 }) {
@@ -231,7 +238,7 @@ export async function saveLines(input: {
       // A pharmacy item sold here is a pharmacy sale, and takes the same right.
       if (input.extras.some((e) => e.kind === "product")) need(session, "sales.create");
       return saveCheckoutLines(tx, input, {
-        id: session.user.id, mayPrice: can(session.grant, "clinic.price"),
+        id: session.user.id, mayPrice: can(session.grant, "clinic.price"), mayBatch: can(session.grant, "sales.batch_override"),
       });
     },
     (totals) => ({ action: "ticket_lines_saved", entityType: "tickets", entityId: input.ticketId, after: { total: totals.total } }),

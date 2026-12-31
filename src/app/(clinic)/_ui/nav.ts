@@ -1,5 +1,6 @@
 import type { Permission } from "@/lib/auth/permissions";
 import type { IconName } from "./icons";
+import { STOCK_PERMISSIONS } from "./stock-menu";
 
 /**
  * Every module of the clinic: first the ones that usually stand in the bar,
@@ -21,7 +22,7 @@ export const NAV: NavEntry[] = [
   { key: "campaigns", href: "/clinic/campaigns", icon: "campaigns", permissions: ["clinic.marketing"] },
   // Everybody has at least their own totals in here.
   { key: "reports", href: "/clinic/reports", icon: "reports", permissions: ["clinic.view"] },
-  { key: "products", href: "/clinic/products", icon: "orders", permissions: ["items.view"], also: ["/clinic/orders"] },
+  { key: "products", href: "/clinic/products", icon: "orders", permissions: STOCK_PERMISSIONS, also: ["/clinic/orders"] },
   { key: "schedule", href: "/clinic/employees/schedule", icon: "schedule", permissions: ["clinic.manage"] },
   { key: "giftCards", href: "/clinic/gift-cards", icon: "giftCards", permissions: ["clinic.checkout"] },
   { key: "payroll", href: "/clinic/payroll", icon: "payroll", permissions: ["clinic.payroll"] },

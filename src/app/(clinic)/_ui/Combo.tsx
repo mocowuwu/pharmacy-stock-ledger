@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import { filled, inputClass } from "./form";
 import { Icon } from "./icons";
@@ -30,7 +30,19 @@ export function Combo({ label, placeholder, options, find, onPick, grey = false,
   const [found, setFound] = useState<{ text: string; list: Choice[] }>({ text: "", list: [] });
   const finder = useRef(find);
   const list = useRef<HTMLUListElement>(null);
+  /** Enter came before the answer did, as it does from a barcode scanner. */
+  const hurry = useRef(false);
   useEffect(() => { finder.current = find; });
+  const pick = (choice: Choice | undefined) => {
+    if (!choice || choice.disabled) return;
+    onPick(choice);
+    setText("");
+    setOpen(false);
+  };
+  const answered = useEffectEvent((result: Choice[]) => {
+    if (hurry.current && result.length === 1) pick(result[0]);
+    hurry.current = false;
+  });
   const asked = text.trim();
   const remote = find != null;
   useEffect(() => {
@@ -39,7 +51,9 @@ export function Combo({ label, placeholder, options, find, onPick, grey = false,
     const timer = setTimeout(async () => {
       const result = await finder.current!(asked);
       // A slow answer to an earlier keystroke must not replace a later one.
-      if (live) setFound({ text: asked, list: result });
+      if (!live) return;
+      setFound({ text: asked, list: result });
+      answered(result);
     }, 160);
     return () => { live = false; clearTimeout(timer); };
   }, [asked, remote]);
@@ -49,12 +63,6 @@ export function Combo({ label, placeholder, options, find, onPick, grey = false,
   const shown = remote && asked.length >= 2 ? [...local.slice(0, 12), ...found.list] : local;
   const waiting = remote && asked.length >= 2 && found.text !== asked;
   const show = open && (options != null || asked.length >= 2);
-  const pick = (choice: Choice | undefined) => {
-    if (!choice || choice.disabled) return;
-    onPick(choice);
-    setText("");
-    setOpen(false);
-  };
   const move = (by: number) => {
     setOpen(true);
     const next = Math.max(0, Math.min(shown.length - 1, at + by));
@@ -70,11 +78,16 @@ export function Combo({ label, placeholder, options, find, onPick, grey = false,
         autoComplete="off" autoFocus={autoFocus} value={text} placeholder={placeholder}
         className={grey ? `${filled} w-full pl-9` : inputClass}
         onFocus={() => setOpen(true)} onClick={() => setOpen(true)}
-        onChange={(e) => { setText(e.target.value); setAt(0); setOpen(true); }}
+        onChange={(e) => { setText(e.target.value); setAt(0); setOpen(true); hurry.current = false; }}
         onKeyDown={(e) => {
           if (e.key === "ArrowDown") { e.preventDefault(); move(open ? 1 : 0); }
           else if (e.key === "ArrowUp") { e.preventDefault(); move(-1); }
-          else if (e.key === "Enter" && show) { e.preventDefault(); pick(shown[at]); }
+          else if (e.key === "Enter" && show) {
+            e.preventDefault();
+            // What is listed answers the last question, not this one.
+            if (waiting && local.length === 0) hurry.current = true;
+            else pick(shown[at]);
+          }
           // Closes the list; the window behind it takes the next one.
           else if (e.key === "Escape" && show && shown.length > 0) { e.preventDefault(); e.stopPropagation(); setOpen(false); }
         }}

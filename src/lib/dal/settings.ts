@@ -2,6 +2,7 @@ import "server-only";
 
 import { cache } from "react";
 import { and, desc, eq, gte, isNull, lt, lte, or } from "drizzle-orm";
+import { z } from "zod";
 import { getDb } from "@/db";
 import { settings, taxRates } from "@/db/schema";
 import { assertPermission, requireSession } from "./session";
@@ -213,16 +214,33 @@ export async function updateSettings(input: SettingsInput) {
   return { ok: true };
 }
 
+const words = (max: number) => z.string().max(max).nullable();
+/** What one screen of the clinic's settings may send: any of it, each the right kind of thing. */
+const settingsChange = z.object({
+  businessName: z.string().max(120), businessTagline: words(200), businessAddress: words(300), businessPhone: words(40), npwp: words(40), licenceNumber: words(80),
+  receiptLocale: z.enum(["id", "en"]), receiptFooter: words(300), timezone: z.string().max(60),
+  taxEnabled: z.boolean(), taxMode: z.enum(["inclusive", "exclusive"]), allowReturnRestock: z.boolean(),
+  returnsEnabled: z.boolean(), barcodesEnabled: z.boolean(), narkotikaEnabled: z.boolean(), suppliersEnabled: z.boolean(), categoriesEnabled: z.boolean(),
+  countsEnabled: z.boolean(), disposeEnabled: z.boolean(), importEnabled: z.boolean(), panelEnabled: z.boolean(), clinicEnabled: z.boolean(),
+  panelTaxDefault: z.boolean(), panelApprovalRequired: z.boolean(),
+  digestEnabled: z.boolean(), digestEmail: words(200), digestHour: z.number(),
+  smtpHost: words(200), smtpPort: z.number(), smtpUser: words(200), smtpPassword: words(500), smtpFrom: words(200), smtpSecure: z.boolean(),
+}).partial();
+
 /**
- * Who the business is, changed from the clinic's own settings. Everything else
- * is written back as it stands, through the one function that may write it.
+ * Some of the settings, changed from the clinic, where each subject has a page
+ * of its own. The rest is written back as it stands, through the one function
+ * that may write any of it.
  */
-export async function updateBusinessDetails(input: Pick<SettingsInput, "businessName" | "businessAddress" | "businessPhone">) {
+export async function changeSettings(input: Partial<SettingsInput>) {
   await assertPermission("settings.manage");
+  const parsed = settingsChange.safeParse(input);
+  if (!parsed.success) throw new SettingsError("invalid_settings");
   const now = await getSettings();
   return updateSettings({
-    ...now, receiptLocale: now.receiptLocale as SettingsInput["receiptLocale"], taxMode: now.taxMode as SettingsInput["taxMode"], smtpPassword: null,
-    businessName: String(input.businessName ?? "").slice(0, 120), businessAddress: String(input.businessAddress ?? "").slice(0, 300), businessPhone: String(input.businessPhone ?? "").slice(0, 40),
+    ...now, receiptLocale: now.receiptLocale as SettingsInput["receiptLocale"], taxMode: now.taxMode as SettingsInput["taxMode"],
+    // Never read back out: blank means the stored one stays.
+    smtpPassword: null, ...parsed.data,
   });
 }
 

@@ -5,11 +5,11 @@ import { useTranslations } from "next-intl";
 import { Field, inputClass } from "@/app/(clinic)/_ui/form";
 import { code128 } from "@/lib/format/code128";
 import { formatMoney } from "@/lib/format/money";
-import { Check, CountInput } from "../../../_ui/fields";
-import { Icon } from "../../../_ui/icons";
-import { Panel } from "../../../_ui/parts";
-import { column, iconButton, primary } from "../../../_ui/styles";
-import { ItemSearch } from "../ItemSearch";
+import { Check, CountInput } from "../../../../_ui/fields";
+import { Icon } from "../../../../_ui/icons";
+import { Panel } from "../../../../_ui/parts";
+import { column, iconButton, primary } from "../../../../_ui/styles";
+import { ItemSearch } from "../../../orders/ItemSearch";
 
 type Row = { id: string; name: string; price: number; barcode: string; qty: number };
 

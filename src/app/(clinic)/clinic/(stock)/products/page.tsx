@@ -1,26 +1,31 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 import { can } from "@/lib/auth/permissions";
+import { moduleFlags } from "@/lib/catalogue/modules";
 import { listCategories } from "@/lib/dal/catalogue";
 import { listProducts } from "@/lib/dal/clinic/orders";
 import { requirePermission } from "@/lib/dal/session";
+import { getSettings } from "@/lib/dal/settings";
 import { isUuid } from "@/lib/format/ids";
 import { formatMoney } from "@/lib/format/money";
-import { Icon } from "../../_ui/icons";
-import { FilterSelect, Pager, Records, SearchBox } from "../../_ui/lists";
-import { TitleBar } from "../../_ui/parts";
-import { create } from "../../_ui/styles";
-import { productTabs } from "./tabs";
+import { Head } from "../../../_ui/Head";
+import { Icon } from "../../../_ui/icons";
+import { FilterSelect, Pager, Records, SearchBox } from "../../../_ui/lists";
+import { stockHome } from "../../../_ui/stock-menu";
+import { create, outline } from "../../../_ui/styles";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations();
   return { title: t("clinic.nav.products") };
 }
 
-/** The pharmacy's own catalogue: the clinic sells from the same shelf, so there is no second list to keep. */
+/** The one catalogue the clinic and the pharmacy share: both sell from the same shelf, so there is no second list to keep. */
 export default async function ProductsPage({ searchParams }: PageProps<"/clinic/products">) {
-  const session = await requirePermission("items.view");
+  const session = await requirePermission("clinic.view");
+  // Somebody who only counts stock, or only sells, still has a Products of their own.
+  if (!can(session.grant, "items.view")) redirect(stockHome(session.grant, moduleFlags(await getSettings())));
   const t = await getTranslations();
   const query = await searchParams;
   const text = (key: string) => (typeof query[key] === "string" ? (query[key] as string) : "");
@@ -30,12 +35,12 @@ export default async function ProductsPage({ searchParams }: PageProps<"/clinic/
   ]);
   return (
     <>
-      <TitleBar title={t("clinic.nav.products")} tabs={productTabs(t, session.grant, "list")}>
-        {can(session.grant, "items.create") && <Link href="/items/new" className={create}><Icon name="plus" size={18} /> {t("clinic.product.new")}</Link>}
+      <Head title={t("clinic.stock.item.list")} end={can(session.grant, "batches.receive") && <Link href="/clinic/products/receive" className={outline}>{t("clinic.stock.item.receive")}</Link>}>
+        {can(session.grant, "items.create") && <Link href="/clinic/products/new" className={create}><Icon name="plus" size={18} /> {t("clinic.product.new")}</Link>}
         <SearchBox placeholder={t("clinic.product.search")} className="w-full sm:w-72" />
         <FilterSelect name="category" label={t("items.category")} options={[{ value: "", label: t("clinic.service.everyCategory") }, ...categories.map((c) => ({ value: c.id, label: c.name }))]} />
         <FilterSelect name="status" label={t("common.status")} options={[{ value: "", label: t("items.statusActive") }, { value: "archived", label: t("items.statusArchived") }]} />
-      </TitleBar>
+      </Head>
       <div className="sm:px-6">
         <Records
           columns={[{ label: t("common.name") }, { label: t("items.code") }, { label: t("items.brandName") }, { label: t("items.category") }, { label: t("clinic.product.inStock"), end: true }, { label: t("common.price"), end: true }]}

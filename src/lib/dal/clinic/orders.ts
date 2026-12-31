@@ -11,6 +11,7 @@ import {
   cancelOrder, listOrders, markOrderPaid, readOrder, receiveOrder, saveItemOrdering, saveOrder, stockAndLast, toOrder, type OrderInput,
 } from "@/lib/clinic/ordering";
 import { formatDate } from "@/lib/format/date";
+import { matchesItem } from "@/lib/stock/item-search";
 import { clinicRead, clinicWrite, need } from "./write";
 
 /**
@@ -68,15 +69,25 @@ export async function searchOrderItems(query: string) {
   return rows.map((r) => ({ ...r, ...extra(r.id) }));
 }
 
+/** Products to pick from while receiving or counting them out: also the ones nothing is left of. */
+export async function findProducts(query: string) {
+  const { db } = await clinicRead("items.view");
+  const text = query.trim().slice(0, 120);
+  if (text.length < 2) return [];
+  const rows = await db.select({ ...columns, code: items.code, packSize: items.packSize }).from(items)
+    .where(and(eq(items.status, "active"), matchesItem(text))).orderBy(asc(sql`lower(${items.genericName})`), asc(items.strength)).limit(12);
+  const extra = await stockAndLast(db, rows.map((r) => r.id));
+  return rows.map((r) => ({ id: r.id, name: r.name, brand: r.brand, code: r.code, unit: r.unit, packSize: r.packSize, onHand: extra(r.id).onHand }));
+}
+
 /** The pharmacy's products as the clinic lists them: what it is, how many are left, what it sells for. */
 export async function listProducts(input: { query?: string; categoryId?: string | null; archived?: boolean; page?: number }) {
   const { db } = await clinicRead("items.view");
   const size = 50;
   const text = (input.query ?? "").trim().slice(0, 60);
-  const like = `%${text.replace(/[\\%_]/gu, "\\$&")}%`;
   const where = and(
     eq(items.status, input.archived ? "archived" : "active"), input.categoryId ? eq(items.categoryId, input.categoryId) : undefined,
-    text ? or(ilike(items.genericName, like), ilike(items.brandName, like), ilike(items.code, like), sql`exists (select 1 from item_barcodes b where b.item_id = "items"."id" and b.barcode = ${text})`) : undefined,
+    text ? matchesItem(text) : undefined,
   );
   const [rows, total] = await Promise.all([
     db.select({ ...columns, code: items.code, category: categories.name }).from(items).leftJoin(categories, eq(categories.id, items.categoryId))

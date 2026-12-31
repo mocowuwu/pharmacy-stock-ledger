@@ -37,7 +37,7 @@ export default async function AccessPage() {
           <Records
             columns={[{ label: t("common.name") }, { label: t("users.username") }, { label: t("clinic.level.level") }]}
             rows={people.map((p) => ({
-              key: p.id,
+              key: p.id, href: `/clinic/employees/${p.id}/account`,
               cells: [p.name, `@${p.username}`, p.isOwner ? <span key="l" className="text-muted">{t("clinic.level.owner")}</span> : <PersonLevel key="l" person={{ id: p.id, name: p.name, levelId: p.levelId }} levels={levels.map(({ id, name }) => ({ id, name }))} />],
             }))}
             empty=""

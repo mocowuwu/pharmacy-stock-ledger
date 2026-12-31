@@ -358,7 +358,8 @@
     "invalid_low_stock_point": "The default minimum must be a whole number between 0 and 100,000.",
     "invalid_cover_days": "Days of cover must be a whole number between 0 and 365.",
     "invalid_alert_rule": "The alert rules are incomplete. Reload the page and try again.",
-    "sale_on_clinic_ticket": "This sale is part of a clinic ticket. Void the ticket in the Clinic instead."
+    "sale_on_clinic_ticket": "This sale is part of a clinic ticket. Void or refund the ticket in the Clinic instead.",
+    "invalid_settings": "One of the settings could not be read. Check what was typed."
   },
   "itemsImport": {
     "title": "Import Catalogue",
@@ -672,7 +673,7 @@
     "snoozeDays": "{days} days",
     "snoozedUntil": "Snoozed until {date}",
     "cannotSnooze": "Critical alerts cannot be snoozed.",
-    "since": "For {days} days",
+    "since": "For {days, plural, one {# day} other {# days}}",
     "sinceToday": "Since today",
     "valueAtRisk": "{value} at cost",
     "unitsAffected": "{qty} {unit}",
@@ -838,11 +839,11 @@
     "lineSaved": "Saved",
     "notCounted": "Not counted",
     "progress": "{counted} of {total} counted",
-    "variances": "{count} differences",
+    "variances": "{count, plural, one {# difference} other {# differences}}",
     "noVariances": "The shelf and the record agree.",
     "post": "Post this count",
     "postHint": "Posting turns every difference into an adjustment in the ledger, with your reason attached.",
-    "posted": "Count posted. {count} batches corrected.",
+    "posted": "Count posted. {count, plural, one {# batch} other {# batches}} corrected.",
     "cancel": "Cancel this count",
     "cancelled": "Count cancelled.",
     "print": "Print the sheet",
@@ -2778,6 +2779,13 @@
               "2": "Enter how many of each note and coin there are. The screen shows how much is over or short.",
               "3": "Record cash taken out under Petty Cash, and cash taken to the bank under Cash to the Bank."
             }
+          },
+          "scan": {
+            "title": "Scanning products and choosing the batch",
+            "steps": {
+              "1": "Click in the search field and scan, or press the camera button on a phone. The product goes straight onto the ticket.",
+              "2": "The batch that expires first is always taken. To sell another, press Batch under the product, choose it and say why."
+            }
           }
         }
       },
@@ -2912,6 +2920,14 @@
               "4": "Tips the clinic is holding are listed under Tips until they are paid out."
             },
             "warn": "This works out the pay. It does not send any money."
+          },
+          "password": {
+            "title": "A forgotten password",
+            "steps": {
+              "1": "Open the employee and choose the Sign-In tab.",
+              "2": "Press Issue a new password. It is shown once; they choose their own when they sign in.",
+              "3": "Somebody who has left is suspended on the same tab. Their name stays on what they did."
+            }
           }
         }
       },
@@ -2947,7 +2963,7 @@
           "orders": {
             "title": "Ordering products",
             "steps": {
-              "1": "Order Products lists what is running low, by supplier. Tick what you need and order it.",
+              "1": "Under Products, To Order lists what is running low, by supplier. Tick what you need and order it.",
               "2": "When it arrives, open the order, press Receive, and enter the lot and expiry of each product.",
               "3": "Press Add to Stock. Only then does the pharmacy's stock change."
             }
@@ -2959,6 +2975,14 @@
               "2": "The other pages hold the book's colours, taxes, receipts, payment types, reminders and the menu bar.",
               "3": "Import & Export brings in clients, notes, services and employees from a spreadsheet."
             }
+          },
+          "system": {
+            "title": "Pharmacy and system settings",
+            "steps": {
+              "1": "Under Pharmacy & System you choose which parts are switched on, PPN, the email server and the phones that may sell.",
+              "2": "Sample Data empties the sample products before you enter your own. Do this first, never later."
+            },
+            "warn": "Clearing the sample data empties every product, batch and pharmacy sale, your own included."
           }
         }
       },
@@ -2981,6 +3005,86 @@
               "3": "Press Export for Excel or CSV, or Print."
             },
             "warn": "Service sales appear only in the clinic's reports. Products appear in both the clinic's and the pharmacy's, so do not add the two together."
+          }
+        }
+      },
+      "clinicStock": {
+        "title": "Products and stock in the clinic",
+        "summary": "All of the pharmacy's stock work, from the clinic's Products screen.",
+        "sections": {
+          "around": {
+            "title": "Finding your way",
+            "steps": {
+              "1": "Open Products from the row at the top, or from More. The menu on the left holds everything to do with stock.",
+              "2": "Press a product to see its batches, its barcodes and what has happened to it.",
+              "3": "The clinic and the pharmacy share one stock. What you change here is changed there too."
+            }
+          },
+          "products": {
+            "title": "Adding and changing products",
+            "steps": {
+              "1": "On the Products list, press New Product. Only the fields with a star are needed.",
+              "2": "To change one, open it and press Edit Product. Barcodes are added lower on the same page.",
+              "3": "A product you no longer sell is archived, never deleted. Its history stays."
+            }
+          },
+          "receive": {
+            "title": "Receiving stock",
+            "steps": {
+              "1": "Open Receive Stock and scan the box, or search for the product.",
+              "2": "Copy the lot number and expiry from the box, then enter the quantity, the cost and the supplier.",
+              "3": "Press Save delivery. The supplier and date stay filled in for the next box."
+            },
+            "tip": "If the delivery answers a purchase order, open that order under On the Way and receive it there, so the order is finished too."
+          },
+          "counts": {
+            "title": "Counting the shelf",
+            "steps": {
+              "1": "Open Stock Counts and press Start a count. Count everything, or one category.",
+              "2": "Enter what you find for each batch. If it differs from the system, say why.",
+              "3": "Press Post this count. Only then does the stock change, by the difference you found."
+            }
+          },
+          "dispose": {
+            "title": "Writing off expired or damaged stock",
+            "steps": {
+              "1": "Open Expired & Damaged. Everything that may no longer be sold waits at the top.",
+              "2": "Press Write off, then enter how many, why, and how it was destroyed.",
+              "3": "For a damaged box that has not expired, open the product and press Write off beside its batch."
+            },
+            "warn": "A write-off cannot be undone."
+          },
+          "alerts": {
+            "title": "Stock alerts",
+            "steps": {
+              "1": "The bell at the top shows how many products need attention. Press it to open Stock Alerts.",
+              "2": "Press an alert to go to the product, order it, write it off, or snooze it for a while.",
+              "3": "Expired stock on the shelf and an empty shelf cannot be snoozed."
+            }
+          },
+          "sales": {
+            "title": "Pharmacy sales and returns",
+            "steps": {
+              "1": "Pharmacy Sales lists every sale of medicine, from the till and from clinic tickets.",
+              "2": "Open a sale to print its receipt, press Process a return, or void it.",
+              "3": "A product sold on a clinic ticket is refunded or voided on that ticket. The sale has a link to it."
+            },
+            "tip": "Returned medicine goes to quarantine, not back on the shelf."
+          },
+          "panel": {
+            "title": "Panel Apotek",
+            "steps": {
+              "1": "Panel Apotek records medicine the pharmacy orders for a doctor. It never touches your stock.",
+              "2": "Press New entry and copy the details from the surat pesanan."
+            }
+          },
+          "reports": {
+            "title": "Stock and sales reports",
+            "steps": {
+              "1": "Choose a report under Reports in the menu on the left, then the period.",
+              "2": "Download it for Excel, or print it on A4, with the buttons at the top right."
+            },
+            "warn": "Products sold on clinic tickets are in these reports and in the clinic's own. Do not add the two together."
           }
         }
       }
@@ -4433,7 +4537,8 @@
         "messaging": "E-Mail & WhatsApp",
         "payments": "Payments",
         "addOns": "Add-ons",
-        "support": "Support"
+        "support": "Support",
+        "system": "Pharmacy & System"
       },
       "item": {
         "book": "Appt Scheduling",
@@ -4453,7 +4558,13 @@
         "website": "Website",
         "giftcards": "Online Gift Cards",
         "kiosk": "Reception Tablet",
-        "import": "Import & Export"
+        "import": "Import & Export",
+        "pharmacy": "Pharmacy Options",
+        "ppn": "PPN",
+        "mail": "Email Server",
+        "phones": "Phones & App",
+        "sample": "Sample Data",
+        "attendance": "Confi-D Attendance"
       },
       "typeNumber": "Appointment type {n}",
       "addType": "Add New Type",
@@ -4466,7 +4577,9 @@
       "businessAddress": "Street Address",
       "businessEmail": "Business E-mail",
       "websiteUrl": "Website URL",
-      "timezone": "Time Zone"
+      "timezone": "Time Zone",
+      "mailHint": "The clinic's messages, receipts and campaigns go out through this server, and so does the pharmacy's morning email.",
+      "sampleClinic": "Clinic clients, tickets and services stay too. Products chosen on services and packages have to be chosen again."
     },
     "errors": {
       "service_required": "Choose at least one service.",
@@ -4666,7 +4779,10 @@
       "import_refused": "Something in this row does not fit, such as a value that is far too long.",
       "recurrence_overlap": "This treatment takes several days, so the next one cannot start before it has ended. Repeat it less often.",
       "multi_day_by_staff": "A treatment over several days is booked by the clinic. Please contact us.",
-      "review_not_allowed": "This client did not say their review may be shown."
+      "review_not_allowed": "This client did not say their review may be shown.",
+      "batch_gone": "That batch is no longer for sale. Choose another.",
+      "batch_reason_required": "Say why the batch that expires first is being skipped.",
+      "batch_not_allowed": "Your account may not choose another batch."
     },
     "page": "Page {page} of {pages}",
     "line": {
@@ -4834,7 +4950,8 @@
       "promotePayer": "Only on {name}’s ticket",
       "promoteLeft": "It does not apply to {n} of the tickets.",
       "closedOn": "Closed",
-      "everyStatus": "All tickets"
+      "everyStatus": "All tickets",
+      "scanUnknown": "No single product matches {code}."
     },
     "receipt": {
       "title": "Receipt",
@@ -5160,7 +5277,8 @@
         "access": "Employee Access",
         "personal": "Personal Info",
         "setup": "Employment Setup",
-        "portfolio": "Portfolio"
+        "portfolio": "Portfolio",
+        "account": "Sign-In"
       },
       "personal": "Personal info",
       "employment": "Employment",
@@ -7768,7 +7886,7 @@
       "another": "Import another file",
       "passwords": "Print or copy these passwords now. They are shown only once, and each person chooses their own at first sign-in.",
       "password": "Temporary password",
-      "products": "Products are the pharmacy's items and have their own import, with stock and expiry dates.",
+      "products": "Products have their own import, with stock and expiry dates.",
       "productsOpen": "Import products"
     },
     "label": {
@@ -7828,11 +7946,81 @@
       "search": "Name, brand, code or barcode",
       "inStock": "In Stock",
       "details": "Details",
-      "edit": "Edit in the Pharmacy",
+      "edit": "Edit Product",
       "noStock": "Nothing on the shelf.",
       "ordering": "Ordering",
       "order": "Order",
       "lastFrom": "Last came from {name}"
+    },
+    "stock": {
+      "group": {
+        "stock": "Stock",
+        "ordering": "Ordering",
+        "sales": "Pharmacy Sales",
+        "reports": "Reports",
+        "setup": "Setup"
+      },
+      "item": {
+        "list": "Products",
+        "receive": "Receive Stock",
+        "counts": "Stock Counts",
+        "dispose": "Expired & Damaged",
+        "alerts": "Stock Alerts",
+        "toOrder": "To Order",
+        "open": "On the Way",
+        "complete": "Finished Orders",
+        "suppliers": "Suppliers",
+        "sales": "Sales",
+        "returns": "Returns",
+        "offline": "Offline Sales",
+        "panel": "Panel Apotek",
+        "reportSales": "What Sold",
+        "reportMovements": "Stock Movements",
+        "reportMargin": "Gross Profit",
+        "reportValuation": "Stock Value",
+        "reportExpiry": "Expiry Losses",
+        "reportSuppliers": "Purchases by Supplier",
+        "history": "Import Old Sales",
+        "categories": "Categories",
+        "rules": "Alert Rules",
+        "import": "Import Products",
+        "labels": "Barcode Labels"
+      },
+      "bell": "{total, plural, one {# stock alert} other {# stock alerts}}{critical, plural, =0 {} other {, # urgent}}",
+      "checkFields": "Something is not filled in right. Look at the fields marked in red.",
+      "barcodeTaken": "{name} already has that barcode.",
+      "nameTaken": "There is already a category with that name.",
+      "theBox": "The Box",
+      "theDelivery": "The Delivery",
+      "choose": "Choose",
+      "sheet": {
+        "all": "All",
+        "left": "Not Counted Yet",
+        "different": "Different"
+      },
+      "cancelCount": "Nothing changes on the shelf. The sheet is kept, marked as cancelled.",
+      "openProduct": "Open product",
+      "alert": "Alert",
+      "since": "Since",
+      "priceAndStock": "Price and Stock",
+      "noPriceRight": "Your account may not set prices.",
+      "what": "What",
+      "yourFile": "Your File",
+      "chooseFile": "Choose File",
+      "salesHint": "{count, plural, one {# sale} other {# sales}}, {total}. Includes the pharmacy till and products sold on clinic tickets.",
+      "findReceipt": "Receipt number",
+      "mostShown": "Only the newest {count} are shown. Pick fewer days to see the rest.",
+      "returnsHint": "A return is made on its sale: open the sale and press Return.",
+      "waitingOnes": "Waiting",
+      "closedOnes": "Decided",
+      "why": "Why",
+      "otherBatch": "Other batch chosen: {reason}",
+      "voidHint": "Every unit goes back to the batch it came from. The sale stays on record, marked as void.",
+      "onTicket": "These products were sold on a clinic ticket, so they are refunded or voided there:",
+      "panelHint": "Orders the pharmacy places for doctors. They never touch the stock on the shelf.",
+      "onlyProduct": "Only {name}.",
+      "allProducts": "Show all products",
+      "allMovements": "See the full report"
     }
   }
 }

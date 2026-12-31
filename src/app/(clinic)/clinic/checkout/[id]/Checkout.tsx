@@ -22,6 +22,7 @@ import { longDay } from "../../../_ui/time";
 import { ClientHead } from "../../_book/ClientHead";
 import { termsFor } from "../../_book/shared";
 import { AddItems, type NewRow } from "../_parts/AddItems";
+import { BatchPick } from "../_parts/BatchPick";
 import { PercentInput, Promotions, RewardDialog, TicketDiscount } from "../_parts/Discounts";
 import { CheckoutBar, CheckoutBody } from "../_parts/Frame";
 import { Payment } from "../_parts/Payment";
@@ -31,7 +32,7 @@ import { BillLines, Sum, type SummaryLine } from "../_parts/Summary";
 /** Lines somebody can be credited with selling. */
 const SOLD: ReadonlyArray<Row["kind"]> = ["product", "package", "membership"];
 
-type Rights = { price: boolean; addClient: boolean; products: boolean; manage: boolean; refund: boolean };
+type Rights = { price: boolean; addClient: boolean; products: boolean; batch: boolean; scan: boolean; manage: boolean; refund: boolean };
 /** One way a line can already be paid for. */
 type Cover = { key: string; label: string; left: number };
 
@@ -224,7 +225,7 @@ export function Checkout({ ticket, choices, offers, group, rights }: {
         <Panel className="@container p-4 sm:p-5">
           <h2 className="mb-2.5 text-lg">{longDay(ticket.day ?? offers.today, locale)}</h2>
           <AddItems
-            choices={choices} offers={offers} client={buyer} products={rights.products} onAdd={add} onPackage={(p) => setPacks([...packs.filter((x) => x.id !== p.id), p])}
+            choices={choices} offers={offers} client={buyer} products={rights.products} scanning={rights.scan} onAdd={add} onPackage={(p) => setPacks([...packs.filter((x) => x.id !== p.id), p])}
             refund={rights.refund ? (client ? `/clinic/tickets?client=${client.id}` : "/clinic/tickets") : null}
           >
             <Switch on={backbar} onChange={setBackbar}>{t("clinic.book.backbar")}</Switch>
@@ -255,7 +256,7 @@ export function Checkout({ ticket, choices, offers, group, rights }: {
               </div>
               {of.map((r) => (
                 <ItemRow
-                  key={r.key} row={r} choices={choices} mayPrice={rights.price} covers={coversFor(r)}
+                  key={r.key} row={r} choices={choices} mayPrice={rights.price} mayBatch={rights.batch} covers={coversFor(r)}
                   time={timeOf(r)} supplies={backbar && r.kind === "service" ? (serviceOf(r.refId)?.supplies ?? []) : null}
                   off={(result.byLine.get(r.key) ?? 0) - (r.cover ? 0 : r.discount)}
                   onChange={(change) => {
@@ -280,7 +281,7 @@ const heads = ["common.quantity", "clinic.checkout.regularPrice", "clinic.checko
 const cells = "@2xl:grid @2xl:grid-cols-[minmax(0,1fr)_5.5rem_8.5rem_9.5rem_7rem]";
 const cell = "@2xl:border-l @2xl:border-rule @2xl:px-2.5";
 
-function ItemRow({ row, choices, covers, off, time, supplies, mayPrice, onChange, onCover, onRemove }: {
+function ItemRow({ row, choices, covers, off, time, supplies, mayPrice, mayBatch, onChange, onCover, onRemove }: {
   row: Row; choices: BookingChoices; covers: Cover[];
   /** What the automatic discounts take off this line. */
   off: number;
@@ -288,6 +289,7 @@ function ItemRow({ row, choices, covers, off, time, supplies, mayPrice, onChange
   /** What the service uses up, when that is being shown. */
   supplies: BookingChoices["services"][number]["supplies"] | null;
   mayPrice: boolean;
+  mayBatch: boolean;
   onChange: (change: Partial<Row>) => void; onCover: (cover: string | null) => void; onRemove: () => void;
 }) {
   const t = useTranslations();
@@ -315,6 +317,7 @@ function ItemRow({ row, choices, covers, off, time, supplies, mayPrice, onChange
               </select>
             </>
           )}
+          {row.kind === "product" && <BatchPick itemId={row.refId!} batchId={row.batchId ?? null} reason={row.batchReason ?? ""} mayChoose={mayBatch} onChange={onChange} />}
           {covers.length > 0 && (
             <select value={row.cover ?? ""} onChange={(e) => onCover(e.target.value || null)} aria-label={t("clinic.checkout.usePrepaid")} className={`col-span-2 max-w-sm ${inputClass}`}>
               <option value="">{t("clinic.checkout.payNormally")}</option>

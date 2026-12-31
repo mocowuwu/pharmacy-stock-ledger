@@ -73,7 +73,7 @@ export function EmployeeForm({ part, initial, username, isNew, services, branche
       {part === "setup" && (
         <>
           <Panel title={t("clinic.employee.accountInfo")}>
-            <p className="px-5 pb-5 text-sm">{t("clinic.employee.login", { username })}{maySuspend && <Link href={`/users/${form.userId}`} className={`ml-1 ${plain}`}>{t("clinic.level.account")}</Link>}</p>
+            <p className="px-5 pb-5 text-sm">{t("clinic.employee.login", { username })}{maySuspend && <Link href={`/clinic/employees/${form.userId}/account`} className={`ml-1 ${plain}`}>{t("clinic.level.account")}</Link>}</p>
           </Panel>
           <Panel title={t("clinic.employee.notifications")}>
             <div className="px-5 pb-3">

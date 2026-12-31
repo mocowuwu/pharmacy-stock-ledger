@@ -183,7 +183,8 @@ export function Dialog({
         event.preventDefault();
         onClose();
       }}
-      className={`m-0 h-dvh max-h-none outline-none w-full max-w-none bg-surface p-0 text-foreground backdrop:bg-black/50 sm:m-auto sm:h-fit sm:max-h-[94dvh] sm:rounded-sm sm:shadow-[var(--shadow-pop)] ${
+      // Opened from inside a table, it must not take on the cell's alignment.
+      className={`m-0 h-dvh max-h-none outline-none w-full max-w-none bg-surface p-0 text-left whitespace-normal text-foreground backdrop:bg-black/50 sm:m-auto sm:h-fit sm:max-h-[94dvh] sm:rounded-sm sm:shadow-[var(--shadow-pop)] ${
         wide ? "sm:max-w-3xl" : small ? "backdrop:bg-black/40 sm:max-w-[22rem] sm:overflow-visible" : "sm:max-w-lg"
       }`}
     >
@@ -231,7 +232,8 @@ export function Refusal({ failure }: { failure: Failure | null }) {
   useEffect(() => { if (failure) box.current?.scrollIntoView({ block: "nearest" }); }, [failure]);
   if (!failure) return null;
   return (
-    <div ref={box} className="scroll-my-4">
+    // Clear of the bars that stay on screen: the menu above, Save and the phone's menu below.
+    <div ref={box} className="scroll-mt-32 scroll-mb-36 md:scroll-mb-20">
       <Alert tone={failure.code === "booking_warnings" || failure.code === "consumables_short" ? "warning" : "critical"}>
         <span className="font-medium">{t(failure.error, failure.detail)}</span>
         {failure.issues && failure.issues.length > 0 && <Issues issues={failure.issues} />}
@@ -278,6 +280,14 @@ export function Panel({ title, actions, children, className = "" }: {
       {children}
     </section>
   );
+}
+
+/** One word about a row, in the colour of what it means. */
+export function Tag({ tone = "neutral", children }: { tone?: "critical" | "warning" | "notice" | "accent" | "neutral"; children: ReactNode }) {
+  const tones = {
+    critical: "bg-critical-soft text-critical", warning: "bg-warning-soft text-warning-ink", notice: "bg-notice-soft text-notice", accent: "bg-accent-soft text-accent", neutral: "bg-surface-2 text-muted",
+  };
+  return <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap ${tones[tone]}`}>{children}</span>;
 }
 
 export function StatusTag({ status }: { status: string }) {

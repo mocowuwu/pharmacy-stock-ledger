@@ -26,7 +26,7 @@ export default async function MessageSettingsPage() {
     <>
       {!state.mail && (
         <Alert tone="notice">
-          {t("clinic.message.mailOff")} {can(session.grant, "settings.manage") && <Link href="/settings" className="font-semibold underline">{t("clinic.message.mailSetup")}</Link>}
+          {t("clinic.message.mailOff")} {can(session.grant, "settings.manage") && <Link href="/clinic/settings/mail" className="font-semibold underline">{t("clinic.message.mailSetup")}</Link>}
         </Alert>
       )}
       <MessageSettings initial={options.messages} usual={usual} mail={state.mail} site={state.links} color={options.site.color} mayEditClients={can(session.grant, "clinic.clients")} />

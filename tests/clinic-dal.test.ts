@@ -1,16 +1,17 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, like } from "drizzle-orm";
 import { createTestDb, type TestDb } from "./helpers/db";
 import { seedClinic } from "./helpers/clinic";
 import {
-  auditLog, clients, giftCards, items, messages, settings, ticketLines, ticketPromotions, tickets, userPermissions, users,
+  auditLog, clients, giftCards, itemBarcodes, items, messages, saleLines, serviceConsumables, settings, ticketLines, ticketPromotions, tickets, userPermissions, users,
 } from "@/db/schema";
 import { ALL_PERMISSIONS, type Permission } from "@/lib/auth/permissions";
 import type { ActiveSession } from "@/lib/auth/session";
 import type { ExtraLine } from "@/lib/clinic/checkout";
+import { createItem } from "@/lib/dal/catalogue";
 import { bookAppointment } from "@/lib/dal/clinic/book";
 import {
-  closeAndPay, closedTickets, giftCardState, listGiftCards, openTickets, registerGiftCard, saveLines, setGiftCardDisabled, startTransaction,
+  batchesToSell, closeAndPay, closedTickets, giftCardState, listGiftCards, openTickets, registerGiftCard, saveLines, searchSellable, setGiftCardDisabled, startTransaction,
   voidClosedTicket, type GiftCardState,
 } from "@/lib/dal/clinic/checkout";
 import { setClientContact } from "@/lib/dal/clinic/clients";
@@ -18,8 +19,11 @@ import { sendReceipt } from "@/lib/dal/clinic/messages";
 import { editGiftCard, writePromotion } from "@/lib/dal/clinic/offers";
 import { listProducts, productOrdering } from "@/lib/dal/clinic/orders";
 import { addLogin, readAccess, setAccessLevel, writeAccessLevel } from "@/lib/dal/clinic/staff";
+import { RESET_CONFIRMATION, resetDemoData } from "@/lib/dal/maintenance";
+import { createReturn, voidSale } from "@/lib/dal/sales";
 import { PermissionError } from "@/lib/dal/session";
-import { updateBusinessDetails } from "@/lib/dal/settings";
+import { changeSettings } from "@/lib/dal/settings";
+import { updateAccount } from "@/lib/dal/users";
 import { addDays, today } from "@/lib/format/date";
 import type { Executor } from "@/lib/stock/ledger";
 
@@ -225,6 +229,11 @@ describe("accounts made in the clinic", () => {
 
     // Nobody puts the owner on a level, and the password is written down nowhere.
     await expect(setAccessLevel({ userId: c.ownerId, levelId: level.id })).rejects.toThrow("level_owner");
+
+    // Changing who somebody is leaves alone what they may do.
+    await updateAccount(made.userId, { fullName: "Sari Dewi", username: "sari.dewi", locale: "en", isPharmacist: false });
+    expect((await db.select().from(users).where(eq(users.id, made.userId)))[0]).toMatchObject({ fullName: "Sari Dewi", username: "sari.dewi", locale: "en" });
+    expect(await held()).toEqual(["clinic.checkout", "clinic.view"]);
     expect(JSON.stringify(await db.select().from(auditLog))).not.toContain(made.temporaryPassword);
   });
 });
@@ -252,9 +261,17 @@ describe("the business details", () => {
   it("change those three and nothing else in Settings", async () => {
     await db.update(settings).set({ smtpPassword: "rahasia", taxMode: "exclusive", receiptFooter: "Terima kasih" });
     const [before] = await db.select().from(settings);
-    await updateBusinessDetails({ businessName: "Klinik Contoh", businessAddress: "Jl. Contoh 1", businessPhone: "0361 555" });
+    await changeSettings({ businessName: "Klinik Contoh", businessAddress: "Jl. Contoh 1", businessPhone: "0361 555" });
     const [now] = await db.select().from(settings);
     expect(now).toEqual({ ...before, businessName: "Klinik Contoh", businessAddress: "Jl. Contoh 1", businessPhone: "0361 555", updatedAt: now.updatedAt, updatedBy: now.updatedBy });
+  });
+
+  it("refuse what is not a setting's value, and keep the mail password when the field is blank", async () => {
+    await changeSettings({ smtpHost: "smtp.example.com", smtpPassword: "" });
+    expect((await db.select().from(settings))[0]).toMatchObject({ smtpHost: "smtp.example.com", smtpPassword: "rahasia" });
+    await expect(changeSettings({ taxMode: "gratis" } as never)).rejects.toThrow("invalid_settings");
+    signIn(c.dewi, ["clinic.view", "clinic.manage"]);
+    await expect(changeSettings({ businessName: "Lain" })).rejects.toThrow(PermissionError);
   });
 });
 
@@ -276,5 +293,64 @@ describe("products", () => {
     for (let n = 0; n < 51; n++) await c.item(`Zed ${String(n).padStart(2, "0")}`);
     const [first, second] = [await listProducts({ query: "zed" }), await listProducts({ query: "zed", page: 2 })];
     expect([first.pages, first.rows.length, second.rows.map((r) => r.name)]).toEqual([2, 50, ["Zed 50"]]);
+  });
+});
+
+describe("the pharmacy's work, done in the clinic", () => {
+  const spec = { genericName: "Salep", form: "other", unit: "pcs", drugClass: "bebas", defaultPrice: 0, reorderPoint: 0 } as Parameters<typeof createItem>[0];
+
+  it("lets nobody set a price on a new product without the right to", async () => {
+    signIn(c.dewi, ["items.create"]);
+    await expect(createItem({ ...spec, defaultPrice: 5_000 })).rejects.toThrow(PermissionError);
+    await createItem(spec);
+    signIn(c.dewi, ["items.create", "items.set_price"]);
+    await createItem({ ...spec, genericName: "Salep mata", defaultPrice: 5_000 });
+    expect((await db.select({ price: items.defaultPrice }).from(items).where(like(items.genericName, "Salep%"))).map((i) => i.price).sort()).toEqual([0, 5_000]);
+  });
+
+  it("finds a product by its barcode at checkout, however the box writes it", async () => {
+    const itemId = await c.item("Pelembap", 60_000);
+    const near = await c.stock(itemId, 2, 90);
+    const far = await c.stock(itemId, 2, 400);
+    await db.insert(itemBarcodes).values({ itemId, barcode: "8991234567891" });
+    const found = async (text: string) => (await searchSellable(text)).products.map((p) => p.id);
+    expect(await found("8991234567891")).toEqual([itemId]);
+    expect(await found("01089912345678911727123110LOT7")).toEqual([itemId]);
+    expect(await found("8991234567892")).toEqual([]);
+    // First to expire first, and nothing about what they cost.
+    const shelf = await batchesToSell(itemId);
+    expect(shelf.map((b) => b.id)).toEqual([near, far]);
+    expect(Object.keys(shelf[0]).sort()).toEqual(["expiresOn", "id", "lot", "qty"]);
+    signIn(c.dewi, ["clinic.view", "clinic.checkout"]);
+    expect(await found("8991234567891")).toEqual([]);
+    await expect(batchesToSell(itemId)).rejects.toThrow(PermissionError);
+  });
+
+  it("takes a ticket's products back on the ticket, never on its pharmacy sale", async () => {
+    const itemId = await c.item("Sabun", 30_000);
+    await c.stock(itemId, 5);
+    const ticket = await startTransaction(null);
+    await saveLines({ ticketId: ticket.id, services: [], extras: [{ kind: "product", itemId, qty: 2 }] });
+    await closeAndPay({ ticketIds: [ticket.id], payerClientId: null, payments: [{ tender: "tunai", amount: 60_000 }] });
+    const [{ saleId }] = await db.select({ saleId: tickets.saleId }).from(tickets).where(eq(tickets.id, ticket.id));
+    const [line] = await db.select().from(saleLines).where(eq(saleLines.saleId, saleId!));
+    await expect(voidSale(saleId!, "Salah")).rejects.toThrow("sale_on_clinic_ticket");
+    await expect(createReturn({ saleId: saleId!, refundMethod: "tunai", reason: "Salah", lines: [{ saleLineId: line.id, qty: 1 }] } as never)).rejects.toThrow("sale_on_clinic_ticket");
+  });
+
+  // Last: it empties the shelf the tests above stand on.
+  it("keeps the clinic's own records when the sample data is cleared, and its services still close", async () => {
+    const itemId = await c.item("Ampul");
+    await c.stock(itemId, 5);
+    const service = await c.service({ price: 100_000, consumables: [{ itemId, qty: 1 }] });
+    const before = [await db.$count(tickets), await db.$count(ticketLines), await db.$count(clients)];
+    await expect(resetDemoData("ya")).rejects.toThrow("confirmation_mismatch");
+    await resetDemoData(RESET_CONFIRMATION);
+    expect([await db.$count(items), await db.$count(serviceConsumables)]).toEqual([0, 0]);
+    expect([await db.$count(tickets), await db.$count(ticketLines), await db.$count(clients)]).toEqual(before);
+    const ticket = await startTransaction(null);
+    await saveLines({ ticketId: ticket.id, services: [], extras: [{ kind: "service", serviceId: service.id, employeeId: c.dewi, qty: 1 }] });
+    await closeAndPay({ ticketIds: [ticket.id], payerClientId: null, payments: [{ tender: "tunai", amount: 100_000 }] });
+    expect((await closedTickets({})).length).toBeGreaterThan(0);
   });
 });
