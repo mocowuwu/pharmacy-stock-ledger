@@ -3,7 +3,7 @@ import { eq, like } from "drizzle-orm";
 import { createTestDb, type TestDb } from "./helpers/db";
 import { seedClinic } from "./helpers/clinic";
 import {
-  auditLog, clients, giftCards, itemBarcodes, items, messages, saleLines, serviceConsumables, settings, ticketLines, ticketPromotions, tickets, userPermissions, users,
+  auditLog, clients, clinicEmployees, giftCards, itemBarcodes, items, messages, saleLines, serviceConsumables, settings, ticketLines, ticketPromotions, tickets, userPermissions, users,
 } from "@/db/schema";
 import { ALL_PERMISSIONS, type Permission } from "@/lib/auth/permissions";
 import type { ActiveSession } from "@/lib/auth/session";
@@ -19,7 +19,9 @@ import { setClientContact } from "@/lib/dal/clinic/clients";
 import { sendReceipt } from "@/lib/dal/clinic/messages";
 import { editGiftCard, writePromotion } from "@/lib/dal/clinic/offers";
 import { listProducts, productOrdering } from "@/lib/dal/clinic/orders";
-import { addLogin, readAccess, setAccessLevel, writeAccessLevel } from "@/lib/dal/clinic/staff";
+import {
+  addLogin, listPayrolls, readAccess, readEmployeePay, setAccessLevel, writeAccessLevel, writeEmployeePay,
+} from "@/lib/dal/clinic/staff";
 import { RESET_CONFIRMATION, resetDemoData } from "@/lib/dal/maintenance";
 import { createReturn, voidSale } from "@/lib/dal/sales";
 import { PermissionError } from "@/lib/dal/session";
@@ -115,6 +117,24 @@ describe("who may use the clinic's data", () => {
   it("turns away an attendance account whatever it holds", async () => {
     signIn(c.dewi, ALL_PERMISSIONS, "attendee");
     expect(await answers()).toEqual([]);
+  });
+});
+
+describe("paying from attendance", () => {
+  it("offers an attendance account to one person only", async () => {
+    const [attendee] = await db.insert(users).values({ username: "absen.dal", fullName: "Sari", passwordHash: "x", kind: "attendee" }).returning();
+    const none = { mode: "none" as const, bps: 0, tiers: [] };
+    const offered = async (userId: string) => (await readEmployeePay(userId))!.attendees.map((a) => a.id);
+    expect(await offered(c.dewi)).toContain(attendee.id);
+    await writeEmployeePay({
+      userId: c.dewi, hourly: 1_000, fixed: 0, higherOf: false, profileId: null, attendanceUserId: attendee.id,
+      service: none, product: none, packageSale: none, exceptions: [],
+    });
+    expect((await readEmployeePay(c.dewi))!.pay!.attendanceUserId).toBe(attendee.id);
+    expect(await offered(c.dewi)).toContain(attendee.id);
+    const [{ id: other }] = (await db.select({ id: clinicEmployees.userId }).from(clinicEmployees)).filter((e) => e.id !== c.dewi);
+    expect(await offered(other)).not.toContain(attendee.id);
+    expect(await listPayrolls()).toMatchObject({ stillIn: 0, pendingOvertime: 0 });
   });
 });
 

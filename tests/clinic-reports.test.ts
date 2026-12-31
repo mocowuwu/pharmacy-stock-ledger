@@ -107,7 +107,7 @@ beforeAll(async () => {
   const tips = await rows<{ id: string }>(ex(), sql`select id from clinic.ticket_tips where kind = 'withheld' and amount = 5000`);
   await inTx((tx) => settleTips(tx, { ids: tips.map((t) => t.id) }, c.ownerId, MAIN_BRANCH_ID));
   const rule = { mode: "fixed" as const, bps: 1000, tiers: [] };
-  await inTx((tx) => saveEmployeePay(tx, { userId: c.dewi, hourly: 20_000, fixed: 100_000, higherOf: false, profileId: null, exceptions: [], service: rule, product: rule, packageSale: rule }, c.ownerId));
+  await inTx((tx) => saveEmployeePay(tx, { userId: c.dewi, hourly: 20_000, fixed: 100_000, higherOf: false, profileId: null, attendanceUserId: null, exceptions: [], service: rule, product: rule, packageSale: rule }, c.ownerId));
   await inTx((tx) => saveTimeEntry(tx, { userId: c.dewi, inAt: new Date(Date.now() - 9 * 3_600_000), outAt: new Date(Date.now() - 3_600_000) }, c.ownerId));
   await inTx((tx) => clockIn(tx, c.rani));
   await inTx((tx) => runPayroll(tx, { from: addDays(now, -2), to: now, payDay: now }, c.ownerId));

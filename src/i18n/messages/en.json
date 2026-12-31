@@ -2965,7 +2965,7 @@
           "pay": {
             "title": "Payroll and tips",
             "steps": {
-              "1": "Correct the hours first, under Time Clock.",
+              "1": "Check the hours first: Time Clock, or for staff paid from Attendance, approve their overtime under Review.",
               "2": "Open Payroll, press New Payroll, choose the period and press Calculate.",
               "3": "Something was wrong? Correct it and press Recalculate. The earlier run is kept as voided.",
               "4": "Tips the clinic is holding are listed under Tips until they are paid out."
@@ -4826,6 +4826,7 @@
       "clock_already_in": "Already clocked in.",
       "clock_not_in": "Not clocked in.",
       "clock_overlap": "These hours overlap other hours of the same person.",
+      "attendance_taken": "That attendance account already belongs to another employee.",
       "payroll_overlap": "These dates overlap an earlier payroll.",
       "payroll_empty": "There is nobody to pay in this period.",
       "payroll_not_last": "Only the last payroll can be changed.",
@@ -6849,7 +6850,7 @@
       "onPackages": "On selling packages and memberships",
       "wage": "Wage",
       "hourly": "Per hour",
-      "hourlyHint": "Paid for clocked hours. Empty for none.",
+      "hourlyHint": "Paid for hours worked. Empty for none.",
       "fixedHint": "The same amount every payroll.",
       "higherOf": "Pay the wage or the commission, whichever is higher",
       "contractorNote": "Independent staff are not on payroll.",
@@ -6882,7 +6883,12 @@
       "originalPrice": "Use the price before discounts for commission",
       "period": "Pay Period",
       "payDayWas": "Pay Date: {date}",
-      "nobody": "Nobody was paid in this one."
+      "nobody": "Nobody was paid in this one.",
+      "hoursFrom": "Hours come from",
+      "hoursFromClock": "The clinic time clock",
+      "hoursFromAttendance": "Attendance: {name}",
+      "hoursFromHint": "With attendance, pay covers the shift and approved overtime only. The time clock is not counted.",
+      "pendingOvertime": "{count, plural, one {# overtime request is still waiting. It is not paid until approved.} other {# overtime requests are still waiting. They are not paid until approved.}}"
     },
     "order": {
       "one": "Order",

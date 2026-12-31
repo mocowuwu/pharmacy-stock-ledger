@@ -9,7 +9,7 @@ import type { Failure } from "../result";
 import { Panel, Refusal, SaveBar } from "../../_ui/parts";
 import { primary } from "../../_ui/styles";
 
-export function RunForm({ next, today, stillIn }: { next: { from: string; to: string; payDay: string }; today: string; stillIn: number }) {
+export function RunForm({ next, today, stillIn, pendingOvertime }: { next: { from: string; to: string; payDay: string }; today: string; stillIn: number; pendingOvertime: number }) {
   const t = useTranslations();
   const router = useRouter();
   const [form, setForm] = useState({ ...next, comment: "" });
@@ -21,6 +21,7 @@ export function RunForm({ next, today, stillIn }: { next: { from: string; to: st
   return (
     <>
       {stillIn > 0 && <Alert tone="notice">{t("clinic.payroll.stillIn", { count: stillIn })}</Alert>}
+      {pendingOvertime > 0 && <Alert tone="notice">{t("clinic.payroll.pendingOvertime", { count: pendingOvertime })}</Alert>}
       <Panel title={t("clinic.payroll.period")}>
         <div className="flex flex-col gap-3.5 px-5 pt-1 pb-5">
           <div className="grid grid-cols-1 gap-x-4 gap-y-3.5 sm:grid-cols-3">{date("from", today)}{date("to", today)}{date("payDay")}</div>

@@ -1,0 +1,3 @@
+ALTER TABLE "clinic"."employee_pay" ADD COLUMN "attendance_user_id" uuid;--> statement-breakpoint
+ALTER TABLE "clinic"."employee_pay" ADD CONSTRAINT "employee_pay_attendance_user_id_users_id_fk" FOREIGN KEY ("attendance_user_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+CREATE UNIQUE INDEX "clinic_employee_pay_attendance_idx" ON "clinic"."employee_pay" USING btree ("attendance_user_id");

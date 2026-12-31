@@ -11,12 +11,13 @@ import { SaveLine } from "../../../../_ui/OptionForm";
 import { Panel } from "../../../../_ui/parts";
 import type { Named } from "../../../../_ui/pickers";
 
-export function PayForm({ userId, pay, profiles, services, exceptions }: {
-  userId: string; pay: Omit<EmployeePayInput, "userId" | "exceptions"> | null; profiles: Named[]; services: Named[]; exceptions: Exception[];
+export function PayForm({ userId, pay, profiles, services, exceptions, attendees }: {
+  userId: string; pay: Omit<EmployeePayInput, "userId" | "exceptions"> | null; profiles: Named[]; services: Named[]; exceptions: Exception[]; attendees: Named[];
 }) {
   const t = useTranslations();
   const [form, setForm] = useState({
     hourly: pay?.hourly ?? null, fixed: pay?.fixed ?? 0, higherOf: pay?.higherOf ?? false, profileId: pay?.profileId ?? null,
+    attendanceUserId: pay?.attendanceUserId ?? null,
     service: pay?.service ?? NO_RULE, product: pay?.product ?? NO_RULE, packageSale: pay?.packageSale ?? NO_RULE, exceptions,
   });
   const [dirty, setDirty] = useState(false);
@@ -27,6 +28,14 @@ export function PayForm({ userId, pay, profiles, services, exceptions }: {
         <div className="grid grid-cols-1 gap-x-4 gap-y-3.5 px-5 pt-1 pb-5 sm:grid-cols-2">
           <Field label={t("clinic.payroll.hourly")} hint={t("clinic.payroll.hourlyHint")}><MoneyInput value={form.hourly} label={t("clinic.payroll.hourly")} onChange={(hourly) => set({ hourly })} /></Field>
           <Field label={t("clinic.payroll.fixed")} hint={t("clinic.payroll.fixedHint")}><MoneyInput value={form.fixed} label={t("clinic.payroll.fixed")} onChange={(fixed) => set({ fixed: fixed ?? 0 })} /></Field>
+          <div className="sm:col-span-2">
+            <Field label={t("clinic.payroll.hoursFrom")} hint={t("clinic.payroll.hoursFromHint")}>
+              <select value={form.attendanceUserId ?? ""} onChange={(e) => set({ attendanceUserId: e.target.value || null })} className={inputClass}>
+                <option value="">{t("clinic.payroll.hoursFromClock")}</option>
+                {attendees.map((a) => <option key={a.id} value={a.id}>{t("clinic.payroll.hoursFromAttendance", { name: a.name })}</option>)}
+              </select>
+            </Field>
+          </div>
           <div className="sm:col-span-2"><Check checked={form.higherOf} disabled={form.hourly == null} onChange={(higherOf) => set({ higherOf })}>{t("clinic.payroll.higherOf")}</Check></div>
         </div>
       </Panel>

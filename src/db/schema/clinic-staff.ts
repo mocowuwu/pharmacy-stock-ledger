@@ -83,6 +83,11 @@ export const employeePay = clinic.table(
     fixed: money("fixed").notNull().default(0),
     /** The wage or the commission, whichever comes to more, instead of both. */
     higherOf: boolean("higher_of").notNull().default(false),
+    /**
+     * Their Confi-D account. Set, their hours come from attendance (the shift,
+     * plus overtime once approved) and the time clock is not read for them.
+     */
+    attendanceUserId: uuid("attendance_user_id").references(() => users.id),
     /** Rates from a shared profile; null uses the ones here. */
     profileId: uuid("profile_id").references(() => payProfiles.id),
     service: rule("service"),
@@ -94,7 +99,11 @@ export const employeePay = clinic.table(
       .references(() => users.id),
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },
-  (t) => [check("clinic_employee_pay_hourly", sql`${t.hourly} is null or ${t.hourly} >= 0`)],
+  (t) => [
+    check("clinic_employee_pay_hourly", sql`${t.hourly} is null or ${t.hourly} >= 0`),
+    // One person's hours are paid once.
+    uniqueIndex("clinic_employee_pay_attendance_idx").on(t.attendanceUserId),
+  ],
 );
 
 /** One service or product paid differently, for one person or for everybody. */

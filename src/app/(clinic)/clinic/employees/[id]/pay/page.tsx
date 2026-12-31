@@ -24,7 +24,7 @@ export default async function EmployeePayPage({ params }: PageProps<"/clinic/emp
       <EmployeeHead data={person} />
       <div className={column}>
         {data.contractor && <Alert tone="notice">{t("clinic.payroll.contractorNote")}</Alert>}
-        <PayForm userId={person.id} pay={data.pay} profiles={data.profiles} services={data.services} exceptions={data.exceptions.map(({ serviceId, itemId, percent, value, name }) => ({ serviceId, itemId, percent, value, name }))} />
+        <PayForm userId={person.id} pay={data.pay} attendees={data.attendees} profiles={data.profiles} services={data.services} exceptions={data.exceptions.map(({ serviceId, itemId, percent, value, name }) => ({ serviceId, itemId, percent, value, name }))} />
       </div>
     </>
   );

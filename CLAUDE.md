@@ -379,6 +379,13 @@ relax one without saying so explicitly.
   renewed at the desk. Payroll works out what is owed and pays nobody; a run is
   never edited, only voided and worked out again, and only the latest one. A
   time entry is voided and replaced, never rewritten.
+- **Payroll hours come from one place per person.** `employee_pay.attendance_user_id`
+  links an employee to their Confi-D account; linked, they are paid for attendance
+  alone -- the shift plus *approved* overtime (`summariseSession`) -- and the time
+  clock is not read for them, or a day recorded twice would be paid twice. Unlinked
+  staff are paid from the time clock as before. The payroll's own overtime rules
+  apply to whichever hours those are. An approval given after a run is picked up
+  only by working the latest run out again.
 - **Checkout takes its locks in one order**: tickets (sorted), clients (sorted),
   gift cards, packages, memberships, supplies, batches, then the pharmacy's sale
   number. Group checkout closes several tickets in that same order; a new lock

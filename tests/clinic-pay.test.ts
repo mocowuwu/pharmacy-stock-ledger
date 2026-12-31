@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "./helpers/db";
 import { seedClinic } from "./helpers/clinic";
 import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
-import { accessLevelUsers, clinicEmployees, payrollLines, settings, ticketLines, ticketTips, timeEntries, userPermissions } from "@/db/schema";
+import { accessLevelUsers, attendanceClinics, attendanceDevices, attendanceOvertime, attendanceSessions, users, clinicEmployees, payrollLines, settings, ticketLines, ticketTips, timeEntries, userPermissions } from "@/db/schema";
 import { assignLevel, leaveLevelIfDifferent, saveAccessLevel } from "@/lib/clinic/access";
 import { saveService } from "@/lib/clinic/catalogue";
 import { closeTicket, openTransaction, saveCheckoutLines, type ExtraLine } from "@/lib/clinic/checkout";
@@ -100,9 +100,42 @@ describe("a payroll", () => {
     });
   const pay = (over: object = {}) =>
     inTx((tx) => saveEmployeePay(tx, {
-      userId: c.dewi, hourly: null, fixed: 0, higherOf: false, profileId: null, service: fixed(4000), product: fixed(1000), packageSale: fixed(500), exceptions: [], ...over,
+      userId: c.dewi, hourly: null, fixed: 0, higherOf: false, profileId: null, attendanceUserId: null, service: fixed(4000), product: fixed(1000), packageSale: fixed(500), exceptions: [], ...over,
     }, c.ownerId));
   const dewi = async () => (await calculatePay(ex(), day, day)).find((p) => p.userId === c.dewi);
+
+  it("pays a linked person for attendance, with only approved overtime", async () => {
+    const [attendee] = await db.insert(users).values({ username: "dewi.hp", fullName: "Dewi (HP)", passwordHash: "x", kind: "attendee" }).returning();
+    const [clinic] = await db.insert(attendanceClinics)
+      .values({ name: "Absensi", latitude: -8.65, longitude: 115.21, timezone: "Asia/Makassar", createdBy: c.ownerId }).returning();
+    const [device] = await db.insert(attendanceDevices)
+      .values({ installId: crypto.randomUUID(), userId: attendee.id, name: "HP", code: "CD-TEST", tokenHash: "t" }).returning();
+    // An 8-hour shift, stayed two hours past it.
+    const at = (hour: number) => new Date(`${day}T${String(hour).padStart(2, "0")}:00:00+08:00`);
+    const [session] = await db.insert(attendanceSessions).values({
+      userId: attendee.id, clinicId: clinic.id, deviceId: device.id, workDate: day, plannedStart: at(9), plannedEnd: at(17),
+      graceMinutes: 10, lateMinutes: 0, checkInClientId: crypto.randomUUID(), checkInAt: at(9), checkInLat: -8.65, checkInLng: 115.21,
+      checkInAccuracyM: 10, checkInDistanceM: 0, lastContactAt: at(19), lastInsideAt: at(19),
+      checkOutClientId: crypto.randomUUID(), checkOutAt: at(19), checkOutLat: -8.65, checkOutLng: 115.21,
+      checkOutAccuracyM: 10, checkOutDistanceM: 0, checkOutInside: true,
+    }).returning();
+    const [claim] = await db.insert(attendanceOvertime)
+      .values({ sessionId: session.id, userId: attendee.id, workDate: day, kind: "late", reason: "Ramai", startsAt: at(17), endsAt: at(19) }).returning();
+
+    await pay({ hourly: 20_000, attendanceUserId: attendee.id });
+    await inTx((tx) => saveOptions(tx, "payroll", { overtime: [{ per: "day", hours: 8, percent: 150 }] }, c.ownerId));
+    expect(await dewi()).toMatchObject({ regularMinutes: 480, overtimeMinutes: 0, wage: 160_000 });
+    await db.update(attendanceOvertime).set({ status: "approved", decidedAt: new Date(), decidedBy: c.ownerId }).where(eq(attendanceOvertime.id, claim.id));
+    expect(await dewi()).toMatchObject({ regularMinutes: 480, overtimeMinutes: 120, wage: 220_000 });
+
+    // One account, one person paid for it.
+    expect(await refusal(inTx((tx) => saveEmployeePay(tx, {
+      userId: c.ownerId, hourly: null, fixed: 0, higherOf: false, profileId: null, attendanceUserId: attendee.id,
+      service: fixed(0), product: fixed(0), packageSale: fixed(0), exceptions: [],
+    }, c.ownerId)))).toMatch(/attendance_taken|employee_not_found/);
+    await pay();
+    await inTx((tx) => saveOptions(tx, "payroll", {}, c.ownerId));
+  });
 
   it("pays for the work, the sale and the tip, and never twice", async () => {
     await pay();

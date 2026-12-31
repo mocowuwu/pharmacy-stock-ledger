@@ -13,11 +13,11 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function NewPayrollPage() {
   await requirePermission("clinic.payroll");
-  const [t, { next, today, stillIn }] = await Promise.all([getTranslations(), listPayrolls()]);
+  const [t, { next, today, stillIn, pendingOvertime }] = await Promise.all([getTranslations(), listPayrolls()]);
   return (
     <>
       <RecordBar title={t("clinic.payroll.new")} close="/clinic/payroll" />
-      <div className={column}><RunForm next={next} today={today} stillIn={stillIn} /></div>
+      <div className={column}><RunForm next={next} today={today} stillIn={stillIn} pendingOvertime={pendingOvertime} /></div>
     </>
   );
 }

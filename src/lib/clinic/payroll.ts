@@ -1,9 +1,11 @@
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import {
-  clientPackageItems, clientPackages, clinicEmployees, employeePay, items, membershipPlanServices, memberships,
-  payExceptions, payProfiles, payrollLines, payrolls, refunds, saleLines, services, serviceStaffTerms, ticketLines, tickets, ticketTips, timeEntries,
+  attendanceOvertime, attendanceSessions, clientPackageItems, clientPackages, clinicEmployees, employeePay, items, membershipPlanServices, memberships,
+  payExceptions, payProfiles, payrollLines, payrolls, refunds, saleLines, services, serviceStaffTerms, ticketLines, tickets, ticketTips, timeEntries, users,
 } from "@/db/schema";
+import { sweep } from "@/lib/attendance/service";
+import { summariseSession } from "@/lib/attendance/summary";
 import { addDays, daysBetween, pharmacyTimezone, today } from "@/lib/format/date";
 import type { CommissionRule } from "./enums";
 import { ClinicError } from "./errors";
@@ -14,12 +16,15 @@ import { entryMinutes } from "./timeclock";
 import { lineShares } from "./totals";
 
 /**
- * Payroll: wages from the time clock, commission from closed tickets, and the
+ * Payroll: wages from the time clock or attendance, commission from closed tickets, and the
  * tips the clinic is holding for each person.
  *
  * A run is a statement of what was owed on the day it was worked out, so it is
  * never edited. Working it out again voids it and writes another; only the
  * latest can be, since the ones before it have been paid.
+ *
+ * Somebody linked to a Confi-D account is paid for attendance alone -- never
+ * both, or a day recorded twice would be paid twice.
  */
 
 const NONE: CommissionRule = { mode: "none", bps: 0, tiers: [] };
@@ -38,7 +43,7 @@ async function ratesOf(tx: Database) {
     rows.map(({ pay, profile }) => [
       pay.userId,
       {
-        hourly: pay.hourly, fixed: pay.fixed, higherOf: pay.higherOf,
+        hourly: pay.hourly, fixed: pay.fixed, higherOf: pay.higherOf, attendanceUserId: pay.attendanceUserId,
         service: (profile ?? pay).service, product: (profile ?? pay).product, packageSale: (profile ?? pay).packageSale,
       },
     ]),
@@ -178,6 +183,29 @@ async function earnedLines(tx: Database, from: string, to: string, options: Clin
   return out;
 }
 
+/**
+ * Finished stretches of attendance in these days: the part inside the shift,
+ * and the overtime somebody approved. Pending, rejected and unasked time is
+ * not paid; someone still checked in is not counted yet.
+ */
+async function attendedTime(tx: Database, userIds: string[], from: string, to: string) {
+  if (userIds.length === 0) return [];
+  const sessions = await tx
+    .select().from(attendanceSessions)
+    .where(and(
+      inArray(attendanceSessions.userId, userIds), isNotNull(attendanceSessions.checkOutAt),
+      gte(attendanceSessions.workDate, from), lte(attendanceSessions.workDate, to),
+    ));
+  if (sessions.length === 0) return [];
+  const claims = await tx.select().from(attendanceOvertime).where(inArray(attendanceOvertime.sessionId, sessions.map((s) => s.id)));
+  const bySession = Map.groupBy(claims, (c) => c.sessionId);
+  return sessions.map((s) => ({
+    userId: s.userId,
+    day: s.workDate,
+    minutes: summariseSession(s, bySession.get(s.id) ?? [], s.checkOutAt!).workedMinutes,
+  }));
+}
+
 export async function calculatePay(tx: Database, from: string, to: string): Promise<PayrollPerson[]> {
   const options = (await loadOptions(tx)).payroll;
   const [people, rates, earned, clock, tips] = [
@@ -195,10 +223,12 @@ export async function calculatePay(tx: Database, from: string, to: string): Prom
       .where(owedTips(from, to))
       .groupBy(ticketTips.employeeId),
   ];
+  const attended = await attendedTime(tx, [...rates.values()].flatMap((r) => (r.attendanceUserId ? [r.attendanceUserId] : [])), from, to);
   return people
     .map((person): PayrollPerson => {
-      const rate = rates.get(person.userId) ?? { hourly: null, fixed: 0, higherOf: false, service: NONE, product: NONE, packageSale: NONE };
-      const worked = clock.filter((c) => c.userId === person.userId).map((c) => ({ day: daysBetween(from, c.day), minutes: c.minutes }));
+      const rate = rates.get(person.userId) ?? { hourly: null, fixed: 0, higherOf: false, service: NONE, product: NONE, packageSale: NONE, attendanceUserId: null };
+      const source = rate.attendanceUserId ? attended : clock;
+      const worked = source.filter((c) => c.userId === (rate.attendanceUserId ?? person.userId)).map((c) => ({ day: daysBetween(from, c.day), minutes: c.minutes }));
       const { regularMinutes, overtimeMinutes, wage } = wageFor(worked, rate.hourly, options.overtime);
       const detail = payLines(earned.get(person.userId) ?? [], rate);
       const sum = (kind: string | null, pick: "base" | "commission" | "bonus") =>
@@ -246,6 +276,8 @@ async function writeRun(tx: Database, input: PayrollInput, actorId: string) {
     .where(and(isNull(payrolls.voidedAt), lte(payrolls.fromDay, input.to), gte(payrolls.toDay, input.from))).limit(1);
   // The same visit would be paid for twice.
   if (clash) throw new ClinicError("payroll_overlap");
+  // Close what nobody checked out of, or those hours would be left out.
+  await sweep(tx);
   const people = await calculatePay(tx, input.from, input.to);
   if (people.length === 0) throw new ClinicError("payroll_empty");
   const [run] = await tx
@@ -344,6 +376,7 @@ export async function archivePayProfile(tx: Database, id: string) {
 export type ExceptionInput = { serviceId?: string | null; itemId?: string | null; percent: boolean; value: number };
 export type EmployeePayInput = PayRules & {
   userId: string; hourly: number | null; fixed: number; higherOf: boolean; profileId: string | null; exceptions: ExceptionInput[];
+  attendanceUserId: string | null;
 };
 
 export async function saveEmployeePay(tx: Database, input: EmployeePayInput, actorId: string) {
@@ -355,8 +388,15 @@ export async function saveEmployeePay(tx: Database, input: EmployeePayInput, act
     const [profile] = await tx.select().from(payProfiles).where(eq(payProfiles.id, input.profileId));
     if (!profile || profile.archivedAt) throw new ClinicError("not_found");
   }
+  if (input.attendanceUserId) {
+    const [attendee] = await tx.select({ id: users.id }).from(users).where(and(eq(users.id, input.attendanceUserId), eq(users.kind, "attendee")));
+    if (!attendee) throw new ClinicError("not_found");
+    const [taken] = await tx.select({ id: employeePay.userId }).from(employeePay)
+      .where(and(eq(employeePay.attendanceUserId, input.attendanceUserId), ne(employeePay.userId, input.userId)));
+    if (taken) throw new ClinicError("attendance_taken");
+  }
   const values = {
-    hourly: input.hourly, fixed: input.fixed, higherOf: input.higherOf && input.hourly != null, profileId: input.profileId,
+    attendanceUserId: input.attendanceUserId, hourly: input.hourly, fixed: input.fixed, higherOf: input.higherOf && input.hourly != null, profileId: input.profileId,
     ...cleanRules(input), updatedBy: actorId, updatedAt: new Date(),
   };
   const [row] = await tx.insert(employeePay).values({ userId: input.userId, ...values })

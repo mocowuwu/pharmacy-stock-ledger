@@ -148,6 +148,13 @@
       "when": 1798691490514,
       "tag": "0020_multi_clinic",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798707492254,
+      "tag": "0021_clinic_attendance_pay",
+      "breakpoints": true
     }
   ]
 }

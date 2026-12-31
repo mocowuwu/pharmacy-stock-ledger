@@ -1,7 +1,9 @@
 import "server-only";
 
-import { and, asc, desc, eq, gte, inArray, isNull, ne, sql } from "drizzle-orm";
+import { isNotNull, notInArray, and, asc, desc, eq, gte, inArray, isNull, ne, sql } from "drizzle-orm";
 import {
+  attendanceSessions,
+  attendanceOvertime,
   accessLevels, accessLevelUsers, clinicEmployees, clinicShiftDays, clinicShifts, closedDays, employeePay, items, payExceptions, payProfiles, payrollLines, payrolls,
   services, timeEntries, userPermissions, users,
 } from "@/db/schema";
@@ -278,7 +280,10 @@ export async function removeTimeEntry(id: string) {
 
 export async function listPayrolls() {
   const { db } = await clinicRead("clinic.payroll");
-  const [runs, next, [open]] = await Promise.all([
+  // Whose hours come from attendance rather than the time clock.
+  const linked = db.select({ id: employeePay.attendanceUserId }).from(employeePay).where(isNotNull(employeePay.attendanceUserId));
+  const onAttendance = db.select({ id: employeePay.userId }).from(employeePay).where(isNotNull(employeePay.attendanceUserId));
+  const [runs, next, [open], [attending], [waiting]] = await Promise.all([
     db
       .select({
         id: payrolls.id, from: payrolls.fromDay, to: payrolls.toDay, payDay: payrolls.payDay, comment: payrolls.comment, by: users.fullName,
@@ -291,9 +296,14 @@ export async function listPayrolls() {
       .orderBy(desc(payrolls.toDay))
       .limit(100),
     nextPeriod(db),
-    db.select({ n: sql<number>`count(*)::int` }).from(timeEntries).where(and(isNull(timeEntries.outAt), isNull(timeEntries.voidedAt))),
+    db.select({ n: sql<number>`count(*)::int` }).from(timeEntries)
+      .where(and(isNull(timeEntries.outAt), isNull(timeEntries.voidedAt), notInArray(timeEntries.userId, onAttendance))),
+    db.select({ n: sql<number>`count(*)::int` }).from(attendanceSessions)
+      .where(and(isNull(attendanceSessions.checkOutAt), inArray(attendanceSessions.userId, linked))),
+    db.select({ n: sql<number>`count(*)::int` }).from(attendanceOvertime)
+      .where(and(eq(attendanceOvertime.status, "pending"), inArray(attendanceOvertime.userId, linked))),
   ]);
-  return { runs, next: { ...next, payDay: today() }, today: today(), stillIn: open.n };
+  return { runs, next: { ...next, payDay: today() }, today: today(), stillIn: open.n + attending.n, pendingOvertime: waiting.n };
 }
 
 export async function readPayroll(id: string) {
@@ -361,21 +371,28 @@ function exceptionRows(db: Awaited<ReturnType<typeof clinicRead>>["db"], userId:
 
 export async function readEmployeePay(userId: string) {
   const { db } = await clinicRead("clinic.payroll");
-  const [[person], [pay], profiles, exceptions, offered] = await Promise.all([
+  const [[person], [pay], profiles, exceptions, offered, attendees] = await Promise.all([
     db.select({ name: clinicEmployees.displayName, contractor: clinicEmployees.contractor }).from(clinicEmployees).where(eq(clinicEmployees.userId, userId)),
     db.select().from(employeePay).where(eq(employeePay.userId, userId)),
     db.select({ id: payProfiles.id, name: payProfiles.name }).from(payProfiles).where(isNull(payProfiles.archivedAt)).orderBy(asc(payProfiles.name)),
     exceptionRows(db, userId),
     db.select({ id: services.id, name: services.name }).from(services).where(isNull(services.archivedAt)).orderBy(asc(services.name)),
+    // Attendance accounts nobody else is already paid for.
+    db.select({ id: users.id, name: users.fullName }).from(users)
+      .where(and(
+        eq(users.kind, "attendee"),
+        sql`not exists (select 1 from clinic.employee_pay p where p.attendance_user_id = "users"."id" and p.user_id <> ${userId})`,
+      ))
+      .orderBy(asc(users.fullName)),
   ]);
   if (!person) return null;
-  return { ...person, pay: pay ?? null, profiles, exceptions, services: offered };
+  return { ...person, pay: pay ?? null, profiles, exceptions, services: offered, attendees };
 }
 
 export async function writeEmployeePay(input: EmployeePayInput) {
   await clinicWrite("clinic.payroll", (tx, s) => saveEmployeePay(tx, input, s.user.id), (p) => ({
     action: "pay_saved", entityType: "employees", entityId: p.userId,
-    after: { hourly: p.hourly, fixed: p.fixed, higherOf: p.higherOf, profileId: p.profileId, service: p.service, product: p.product, packageSale: p.packageSale },
+    after: { attendanceUserId: p.attendanceUserId, hourly: p.hourly, fixed: p.fixed, higherOf: p.higherOf, profileId: p.profileId, service: p.service, product: p.product, packageSale: p.packageSale },
   }));
 }
 

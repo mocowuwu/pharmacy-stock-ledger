@@ -2965,7 +2965,7 @@
           "pay": {
             "title": "Gaji dan tip",
             "steps": {
-              "1": "Koreksi dulu jam kerjanya di Jam kerja.",
+              "1": "Periksa dulu jamnya: di Jam kerja, atau untuk staf yang dibayar dari Absensi, setujui lemburnya di Tinjau.",
               "2": "Buka Gaji, tekan Penggajian Baru, pilih periodenya dan tekan Hitung.",
               "3": "Ada yang salah? Perbaiki lalu tekan Hitung ulang. Hitungan lama tetap tersimpan sebagai batal.",
               "4": "Tip yang disimpan klinik terdaftar di Tip sampai dibayarkan."
@@ -4826,6 +4826,7 @@
       "clock_already_in": "Sudah absen masuk.",
       "clock_not_in": "Belum absen masuk.",
       "clock_overlap": "Jam ini bertumpuk dengan jam lain orang yang sama.",
+      "attendance_taken": "Akun absensi itu sudah dipakai karyawan lain.",
       "payroll_overlap": "Tanggal ini bertumpuk dengan penggajian sebelumnya.",
       "payroll_empty": "Tidak ada yang perlu digaji pada periode ini.",
       "payroll_not_last": "Hanya penggajian terakhir yang bisa diubah.",
@@ -6849,7 +6850,7 @@
       "onPackages": "Dari penjualan paket dan keanggotaan",
       "wage": "Upah",
       "hourly": "Per jam",
-      "hourlyHint": "Dibayar sesuai jam absen. Kosongkan bila tidak ada.",
+      "hourlyHint": "Dibayar sesuai jam kerja. Kosongkan bila tidak ada.",
       "fixedHint": "Jumlah yang sama tiap penggajian.",
       "higherOf": "Bayar upah atau komisi, mana yang lebih tinggi",
       "contractorNote": "Staf mandiri tidak masuk penggajian.",
@@ -6882,7 +6883,12 @@
       "originalPrice": "Hitung komisi dari harga sebelum diskon",
       "period": "Periode Gaji",
       "payDayWas": "Tanggal Gajian: {date}",
-      "nobody": "Tidak ada yang digaji di sini."
+      "nobody": "Tidak ada yang digaji di sini.",
+      "hoursFrom": "Jam kerja diambil dari",
+      "hoursFromClock": "Jam kerja klinik",
+      "hoursFromAttendance": "Absensi: {name}",
+      "hoursFromHint": "Bila dari absensi, yang dibayar hanya jam sif dan lembur yang disetujui. Jam kerja klinik tidak dihitung.",
+      "pendingOvertime": "{count, plural, other {# pengajuan lembur masih menunggu. Belum dibayar sebelum disetujui.}}"
     },
     "order": {
       "one": "Pesanan",
