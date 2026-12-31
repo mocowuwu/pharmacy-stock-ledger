@@ -5407,7 +5407,6 @@
       "next": "Continue",
       "nextFree": "Next free day",
       "nothingFree": "Nothing is free in the coming period. Please contact the clinic.",
-      "deadLink": "This link no longer works",
       "locked": "This page needs a password",
       "lockedHint": "The clinic gives it to its clients.",
       "pagePassword": "Page password",

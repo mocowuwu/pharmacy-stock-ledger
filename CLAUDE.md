@@ -347,7 +347,8 @@ relax one without saying so explicitly.
   line, then the client's own or their membership's (whichever is better for
   them), then promotions, then the whole ticket, then loyalty. The screen and
   the server both call it. Gift cards, credit and memberships are never
-  discounted.
+  discounted. A receipt takes only the line's own discount off the line; every
+  other one has its own row below, so the numbers add up to the total.
 - **Money held is not a sale.** Gift cards, credit and deposits become sales when
   they are used. Packages, prepaid visits and memberships are sales on the day
   they are sold, so a visit taken out of one adds nothing to the day it happens.

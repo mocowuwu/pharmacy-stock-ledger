@@ -45,8 +45,7 @@ export async function DeadLink({ phone }: { phone: string | null }) {
   const t = await getTranslations();
   return (
     <Notice title={t("clinic.errors.link_dead")}>
-      <p>{t("clinic.public.deadLink")}</p>
-      {phone && <p className="tabular mt-1 font-medium">{phone}</p>}
+      {phone && <p className="tabular font-medium">{phone}</p>}
     </Notice>
   );
 }

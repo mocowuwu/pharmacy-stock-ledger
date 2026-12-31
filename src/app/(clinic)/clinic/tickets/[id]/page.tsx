@@ -66,7 +66,7 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/c
       <RecordBar over={t("clinic.receipt.title")} title={[ticket.number, ticket.client?.name].filter(Boolean).join(" · ")} close="/clinic/tickets">
         <div className="ml-auto flex flex-wrap items-center gap-2.5">
           <StatusTag status={ticket.status} />
-          {!voided && mayVoid && <VoidTicket ticketId={id} paid={totals.paid} hasClient={ticket.client != null} usedSupplies={ticket.usedSupplies} />}
+          {!voided && mayVoid && !refunds?.done.length && <VoidTicket ticketId={id} paid={totals.paid} hasClient={ticket.client != null} usedSupplies={ticket.usedSupplies} />}
           {mayCorrect && choices && <CorrectTicket ticket={ticket} choices={choices} types={options.payments.types} />}
           <PrintIcon label={t("clinic.book.print")} />
         </div>
@@ -91,10 +91,11 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/c
                 <span className="min-w-0">
                   {lineName(t, l)}
                   <span className="tabular block text-xs text-muted">
-                    {[l.qty > 1 || l.discount > 0 ? `${l.qty} × ${formatMoney(l.unitPrice)}` : null, l.discount > 0 ? `−${formatMoney(l.discount)}` : null, l.employee].filter(Boolean).join(" · ")}
+                    {[l.qty > 1 || l.manualDiscount > 0 ? `${l.qty} × ${formatMoney(l.unitPrice)}` : null, l.manualDiscount > 0 ? `−${formatMoney(l.manualDiscount)}` : null, l.employee].filter(Boolean).join(" · ")}
                   </span>
                 </span>
-                <span className="tabular shrink-0">{l.covered ? t("clinic.ticket.prepaid") : formatMoney(l.qty * l.unitPrice - l.discount)}</span>
+                {/* Only what was typed on the line comes off here: every other discount has its own row below. */}
+                <span className="tabular shrink-0">{l.covered ? t("clinic.ticket.prepaid") : formatMoney(l.qty * l.unitPrice - l.manualDiscount)}</span>
               </li>
             ))}
           </ul>

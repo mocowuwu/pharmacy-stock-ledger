@@ -9,8 +9,10 @@ import { Refusal, SaveBar } from "./parts";
 import { primary } from "./styles";
 
 /** One group of settings: its cards, and the one Save under them. */
-export function OptionForm<K extends OptionSection>({ section, initial, children }: {
+export function OptionForm<K extends OptionSection>({ section, initial, pending, children }: {
   section: K; initial: ClinicOptions[K];
+  /** Typed into an "add" box and not added yet: Save takes it along rather than leaving it behind. */
+  pending?: { add: (value: ClinicOptions[K]) => ClinicOptions[K]; clear: () => void } | null;
   children: (value: ClinicOptions[K], set: (change: Partial<ClinicOptions[K]>) => void) => ReactNode;
 }) {
   const [value, setValue] = useState(initial);
@@ -18,7 +20,10 @@ export function OptionForm<K extends OptionSection>({ section, initial, children
   return (
     <>
       {children(value, (change) => { setValue((v) => ({ ...v, ...change })); setDirty(true); })}
-      <SaveLine dirty={dirty} save={() => saveOptionAction(section, value)} onSaved={() => setDirty(false)} />
+      <SaveLine
+        dirty={dirty || pending != null} save={() => saveOptionAction(section, pending ? pending.add(value) : value)}
+        onSaved={() => { if (pending) { setValue(pending.add(value)); pending.clear(); } setDirty(false); }}
+      />
     </>
   );
 }

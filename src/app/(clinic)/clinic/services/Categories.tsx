@@ -29,7 +29,7 @@ export function Categories({ categories }: { categories: Category[] }) {
 }
 
 /** Every category, ready to be renamed or recoloured, and an empty line for a new one. */
-export function CategoryRows({ categories }: { categories: Category[] }) {
+function CategoryRows({ categories }: { categories: Category[] }) {
   return (
     <ul className="flex flex-col gap-3">
       {categories.map((c) => <CategoryRow key={`${c.id}-${c.name}-${c.color}`} category={c} />)}

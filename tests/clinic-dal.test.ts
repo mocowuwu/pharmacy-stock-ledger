@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "./helpers/db";
 import { seedClinic } from "./helpers/clinic";
 import {
-  auditLog, clients, giftCards, items, settings, ticketLines, ticketPromotions, tickets, userPermissions, users,
+  auditLog, clients, giftCards, items, messages, settings, ticketLines, ticketPromotions, tickets, userPermissions, users,
 } from "@/db/schema";
 import { ALL_PERMISSIONS, type Permission } from "@/lib/auth/permissions";
 import type { ActiveSession } from "@/lib/auth/session";
@@ -14,6 +14,7 @@ import {
   voidClosedTicket, type GiftCardState,
 } from "@/lib/dal/clinic/checkout";
 import { setClientContact } from "@/lib/dal/clinic/clients";
+import { sendReceipt } from "@/lib/dal/clinic/messages";
 import { editGiftCard, writePromotion } from "@/lib/dal/clinic/offers";
 import { listProducts, productOrdering } from "@/lib/dal/clinic/orders";
 import { addLogin, readAccess, setAccessLevel, writeAccessLevel } from "@/lib/dal/clinic/staff";
@@ -225,6 +226,25 @@ describe("accounts made in the clinic", () => {
     // Nobody puts the owner on a level, and the password is written down nowhere.
     await expect(setAccessLevel({ userId: c.ownerId, levelId: level.id })).rejects.toThrow("level_owner");
     expect(JSON.stringify(await db.select().from(auditLog))).not.toContain(made.temporaryPassword);
+  });
+});
+
+describe("a receipt that is sent", () => {
+  it("lists every line before the discounts it then takes off, so it adds up", async () => {
+    const service = await c.service({ name: "Facial", price: 200_000 });
+    const client = await c.client("Rina", "081234567001");
+    const promotion = await promo("Promo struk");
+    const ticket = await startTransaction(client.id);
+    await saveLines({
+      ticketId: ticket.id, services: [], extras: [{ kind: "service", serviceId: service.id, employeeId: c.dewi, qty: 1, discount: 50_000 }],
+      discounts: { promotionIds: [promotion.id], rewardIds: [], skipStanding: false, ticketBps: 0, ticketAmount: 0 },
+    });
+    // 200.000, less the 50.000 typed on the line, less 10% of what is left.
+    await closeAndPay({ ticketIds: [ticket.id], payerClientId: null, payments: [{ tender: "tunai", amount: 135_000 }] });
+    await sendReceipt({ ticketId: ticket.id, channel: "whatsapp" });
+    const [{ body }] = await db.select({ body: messages.body }).from(messages).where(eq(messages.ticketId, ticket.id));
+    const amounts = [...body.matchAll(/Rp\s?([\d.]+)/gu)].map((m) => Number(m[1].replaceAll(".", "")));
+    expect(amounts.slice(0, 3)).toEqual([200_000, 65_000, 135_000]);
   });
 });
 

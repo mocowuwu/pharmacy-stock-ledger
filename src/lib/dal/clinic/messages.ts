@@ -154,7 +154,8 @@ export async function sendReceipt(input: { ticketId: string; channel: MessageCha
   const row = (label: string, amount: number) => `${label}: ${formatMoney(amount)}`;
   const body = [
     `# ${t("clinic.receipt.title")} ${ticket.number}`,
-    ticket.lines.map((l) => `- ${l.qty > 1 ? `${l.qty}× ` : ""}${l.kind === "credit" ? t("clinic.line.credit") : l.name.replace(/[[\]*]/gu, "")}: ${formatMoney(l.qty * l.unitPrice - l.discount)}`).join("\n"),
+    // Before discounts: the row below takes all of them off at once.
+    ticket.lines.map((l) => `- ${l.qty > 1 ? `${l.qty}× ` : ""}${l.kind === "credit" ? t("clinic.line.credit") : l.name.replace(/[[\]*]/gu, "")}: ${l.covered ? t("clinic.ticket.prepaid") : formatMoney(l.qty * l.unitPrice)}`).join("\n"),
     [
       ticket.totals.discount > 0 ? row(t("clinic.receipt.discount"), ticket.totals.discount) : null,
       ticket.totals.tax + ticket.totals.extraTax > 0 ? row(t("clinic.receipt.tax"), ticket.totals.tax + ticket.totals.extraTax) : null,

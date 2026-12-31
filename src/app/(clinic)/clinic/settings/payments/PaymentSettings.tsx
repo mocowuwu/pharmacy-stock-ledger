@@ -14,13 +14,25 @@ import { tenderLabel } from "../../../_ui/tender";
 
 export function PaymentSettings({ initial }: { initial: ClinicOptions["payments"] }) {
   const t = useTranslations();
+  const [own, setOwn] = useState("");
+  const withOwn = (types: Types): Types => {
+    const name = own.trim();
+    return !name || types.some((x) => x.name?.toLowerCase() === name.toLowerCase()) ? types : [...types, { tender: "lainnya", name }];
+  };
   return (
-    <OptionForm section="payments" initial={initial}>
+    <OptionForm
+      section="payments" initial={initial}
+      pending={own.trim() ? { add: (value) => ({ ...value, types: withOwn(value.types) }), clear: () => setOwn("") } : null}
+    >
       {(value, set) => (
         <Panel title={t("clinic.settings.payments")}>
           <div className="flex flex-col gap-3 px-5 pb-4">
             <p className="text-sm">{t("clinic.settings.paymentsHint")}</p>
             <PaymentTypes types={value.types} onChange={(types) => set({ types })} />
+            <div className="flex gap-2">
+              <input value={own} maxLength={40} placeholder={t("clinic.settings.ownPayment")} aria-label={t("clinic.settings.ownPayment")} onChange={(e) => setOwn(e.target.value)} className={inputClass} />
+              <button type="button" className={outline} disabled={withOwn(value.types) === value.types} onClick={() => { set({ types: withOwn(value.types) }); setOwn(""); }}>{t("clinic.checkout.add")}</button>
+            </div>
             <YesNo on={value.blankFirst} onChange={(blankFirst) => set({ blankFirst })}>{t("clinic.settings.blankFirst")}</YesNo>
           </div>
         </Panel>
@@ -34,7 +46,6 @@ type Types = ClinicOptions["payments"]["types"];
 /** What the desk is offered at payment, in the order it is offered. */
 function PaymentTypes({ types, onChange }: { types: Types; onChange: (types: Types) => void }) {
   const t = useTranslations();
-  const [own, setOwn] = useState("");
   const move = (from: number, to: number) => {
     const next = [...types];
     next.splice(to, 0, ...next.splice(from, 1));
@@ -55,10 +66,6 @@ function PaymentTypes({ types, onChange }: { types: Types; onChange: (types: Typ
       </ol>
       <div className="flex flex-wrap gap-2">
         {missing.map((x: Tender) => <button key={x} type="button" className={outline} onClick={() => onChange([...types, { tender: x as Types[number]["tender"], name: null }])}><Icon name="plus" size={16} /> {t(`clinic.tender.${x}`)}</button>)}
-      </div>
-      <div className="flex gap-2">
-        <input value={own} maxLength={40} placeholder={t("clinic.settings.ownPayment")} aria-label={t("clinic.settings.ownPayment")} onChange={(e) => setOwn(e.target.value)} className={inputClass} />
-        <button type="button" className={outline} disabled={!own.trim() || types.some((x) => x.name?.toLowerCase() === own.trim().toLowerCase())} onClick={() => { onChange([...types, { tender: "lainnya", name: own.trim() }]); setOwn(""); }}>{t("clinic.checkout.add")}</button>
       </div>
     </>
   );
