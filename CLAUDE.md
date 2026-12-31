@@ -77,6 +77,14 @@ relax one without saying so explicitly.
 - **Sales go through `commitSale`** in `src/lib/stock/sale.ts`, which allocates
   every line before writing anything -- a shortfall on the last line must not
   leave earlier lines half-committed.
+- **Selling past the books is a debt, never a negative batch.** With
+  `settings.allowNegativeStock` on (off by default), the units no batch holds
+  become a sale line with no `batch_id` and a `stock_debts` row. On-hand is the
+  batches less what is owed, so a shelf reads minus. `applyMovement` pays open
+  debts, oldest first, out of any sellable stock that arrives, as ordinary sale
+  movements (`stock_debt_fills` says which batch paid). Never for psikotropika
+  or narkotika (`NEGATIVE_RESTRICTED_CLASSES`), and never while expired units
+  of the item are on the shelf. Such a line cannot be returned until it is paid.
 - **All stock changes go through `applyMovement`** in `src/lib/stock/ledger.ts`.
   Nothing else may write `batches.qty_remaining`. Receiving creates the batch
   holding nothing and fills it with a movement, so the ledger accounts for every

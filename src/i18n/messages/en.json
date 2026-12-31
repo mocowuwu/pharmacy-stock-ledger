@@ -378,7 +378,8 @@
     "barcode_taken": "Another item already has this barcode.",
     "name_taken": "That name is already on the list.",
     "category_not_found": "That category is not on the list. Choose another.",
-    "supplier_required": "Choose a supplier from the list."
+    "supplier_required": "Choose a supplier from the list.",
+    "sale_still_owed": "{item} was sold before its stock arrived. It can be returned once stock has been received."
   },
   "itemsImport": {
     "title": "Import Catalogue",
@@ -606,7 +607,8 @@
     "expiresToday": "today",
     "legacyLot": "lot unknown",
     "totalUnits": "{count} {unit}",
-    "valuation": "Stock value"
+    "valuation": "Stock value",
+    "owed": "{qty} {unit} sold before arriving. The next stock received pays this first."
   },
   "sell": {
     "title": "Sell",
@@ -653,7 +655,9 @@
     "scanNoCamera": "No camera was found on this device.",
     "scanInsecure": "The camera is blocked because this page is not on https. Open the till over https, or over localhost on this machine.",
     "scanDiagnosis": "https: {secure} · camera: {camera} · barcode reader: {decoder}",
-    "scanFailed": "The camera could not be started."
+    "scanFailed": "The camera could not be started.",
+    "willOwe": "{qty} {unit} more than the stock. It will show as minus until stock arrives.",
+    "noBatch": "Sold before stock arrived"
   },
   "sales": {
     "title": "Sales history",
@@ -1294,7 +1298,10 @@
     "panelApprovalHint": "An order recorded by anyone but the owner waits for an account with the approve permission to decide. Until then it counts toward nothing: not the reports, the dashboard or the daily digest.",
     "panelTaxNeedsTax": "PPN is switched off for the pharmacy, so Panel orders carry none. Turn on \"Charge PPN\" in the PPN section for this to apply.",
     "alertsMoved": "When medicine counts as expiring soon, running low or not moving is now set on its own screen. The owner can give staff that permission from Accounts.",
-    "alertsOpen": "Open alert rules"
+    "alertsOpen": "Open alert rules",
+    "stockSection": "Selling",
+    "allowNegative": "Sell items that are out of stock",
+    "allowNegativeHint": "The count goes below zero, and the next stock that arrives pays it off. Never for psikotropika or narkotika, or while expired units of the item are on the shelf."
   },
   "permission": {
     "items": {
@@ -1947,7 +1954,7 @@
               "2": "The quantity is in the smallest unit: tablets, capsules, bottles.",
               "3": "To sell several medicines, search again and add each one. Press Remove on a line that was picked by mistake."
             },
-            "warn": "If you ask for more than is in stock, the till says so and the sale cannot be completed. Medicine that has run out or expired cannot be added at all."
+            "warn": "If you ask for more than is in stock, the till says so and the sale cannot be completed, unless the owner allows selling out-of-stock items: then the stock shows as minus until the next delivery pays it off. Expired medicine can never be sold."
           },
           "batch": {
             "title": "3. Check the batch",
@@ -2140,7 +2147,8 @@
               "1": "Press Save delivery. The stock goes up straight away and the till can sell it.",
               "2": "The delivery appears in the list under Received today.",
               "3": "Repeat for each batch on the invoice.",
-              "4": "Put the new boxes behind the older ones on the shelf, so the soonest expiry goes out first."
+              "4": "Put the new boxes behind the older ones on the shelf, so the soonest expiry goes out first.",
+              "5": "If something was sold before it arrived, this delivery pays that off first, so less of it goes on the shelf."
             }
           },
           "wrong": {

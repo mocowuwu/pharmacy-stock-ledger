@@ -118,9 +118,11 @@ export const saleLines = pgTable(
     itemId: uuid("item_id")
       .notNull()
       .references(() => items.id),
-    batchId: uuid("batch_id")
-      .notNull()
-      .references(() => batches.id),
+    /**
+     * Null for units sold before they were in the books: no lot had them. What
+     * pays them off is recorded in `stock_debt_fills`.
+     */
+    batchId: uuid("batch_id").references(() => batches.id),
 
     qty: qty("qty").notNull(),
     unitPrice: money("unit_price").notNull(),
@@ -211,6 +213,59 @@ export const returnLines = pgTable(
     check("return_lines_qty_positive", sql`${t.qty} > 0`),
     index("return_lines_return_idx").on(t.returnId),
     index("return_lines_sale_line_idx").on(t.saleLineId),
+  ],
+);
+
+/**
+ * Units sold that no batch held. Stock lives on batches and never goes below
+ * zero, so the minus is kept here: on-hand is the batches less what is owed,
+ * and the next stock to arrive on the shelf pays it, oldest first.
+ */
+export const stockDebts = pgTable(
+  "stock_debts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    saleLineId: uuid("sale_line_id")
+      .notNull()
+      .references(() => saleLines.id, { onDelete: "cascade" }),
+    itemId: uuid("item_id")
+      .notNull()
+      .references(() => items.id),
+    /** The shelf that owes, as on `batches.branch_id`. */
+    branchId: branchId(),
+    qty: qty("qty").notNull(),
+    settledQty: qty("settled_qty").notNull().default(0),
+    /** Set when the sale is voided: nothing is owed any more. */
+    cancelledAt: ts("cancelled_at"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check("stock_debts_qty_positive", sql`${t.qty} > 0`),
+    check("stock_debts_settled_within", sql`${t.settledQty} >= 0 and ${t.settledQty} <= ${t.qty}`),
+    uniqueIndex("stock_debts_sale_line_idx").on(t.saleLineId),
+    index("stock_debts_open_idx")
+      .on(t.itemId, t.branchId)
+      .where(sql`${t.cancelledAt} is null and ${t.settledQty} < ${t.qty}`),
+  ],
+);
+
+/** Which batch paid how much of a debt. */
+export const stockDebtFills = pgTable(
+  "stock_debt_fills",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    debtId: uuid("debt_id")
+      .notNull()
+      .references(() => stockDebts.id, { onDelete: "cascade" }),
+    batchId: uuid("batch_id")
+      .notNull()
+      .references(() => batches.id),
+    qty: qty("qty").notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check("stock_debt_fills_qty_positive", sql`${t.qty} > 0`),
+    index("stock_debt_fills_debt_idx").on(t.debtId),
   ],
 );
 

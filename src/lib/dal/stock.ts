@@ -8,6 +8,7 @@ import { assertPermission, assertSession } from "./session";
 import { shelvesOf } from "@/lib/branches/branches";
 import { clinicsSeparate } from "@/lib/branches/separate";
 import { recordAudit } from "@/lib/audit";
+import { owedByItem } from "@/lib/stock/debt";
 import { receiveStock, type LedgerError } from "@/lib/stock/ledger";
 import { parseScan, type ScanResult } from "@/lib/stock/gs1";
 import { itemByBarcode } from "@/lib/stock/item-search";
@@ -126,7 +127,12 @@ export async function onHandByItem(itemIds: string[]): Promise<Map<string, numbe
     .where(and(eq(batches.branchId, branch.shelfId), inArray(batches.itemId, itemIds), eq(batches.status, "active")))
     .groupBy(batches.itemId);
 
-  return new Map(rows.map((r) => [r.itemId, r.total]));
+  // What was sold ahead of the books comes off, which is how a shelf reads minus.
+  const total = new Map(rows.map((r) => [r.itemId, r.total]));
+  for (const [itemId, owed] of await owedByItem(db, branch.shelfId, itemIds)) {
+    total.set(itemId, (total.get(itemId) ?? 0) - owed);
+  }
+  return total;
 }
 
 /**
@@ -148,6 +154,13 @@ export async function onHandElsewhere(itemId: string): Promise<Array<{ clinic: s
   return rows
     .map((row) => ({ clinic: session.branches.find((b) => b.id === row.shelf)?.name ?? session.branches.find((b) => b.shelfId === row.shelf)?.name ?? "", qty: row.qty }))
     .sort((a, b) => a.clinic.localeCompare(b.clinic));
+}
+
+/** Units of one item sold here ahead of the books and not yet paid for by stock. */
+export async function owedForItem(itemId: string): Promise<number> {
+  const { branch } = await assertPermission("items.view");
+  const db = await getDb();
+  return (await owedByItem(db, branch.shelfId, [itemId])).get(itemId) ?? 0;
 }
 
 /** Batches for one item, earliest expiry first -- the order stock should leave in. */

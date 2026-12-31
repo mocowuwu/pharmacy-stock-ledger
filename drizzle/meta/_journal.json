@@ -176,6 +176,13 @@
       "when": 1798813469356,
       "tag": "0024_clinics_separate",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798818545428,
+      "tag": "0025_negative_stock",
+      "breakpoints": true
     }
   ]
 }

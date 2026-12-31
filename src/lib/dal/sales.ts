@@ -311,11 +311,14 @@ export async function getSale(saleId: string) {
       strength: items.strength,
       unit: items.unit,
       lotNumber: batches.lotNumber,
-      expiryDate: batches.expiryDate,
+      // Empty, which formats as nothing, when no batch held the units.
+      expiryDate: sql<string>`coalesce(${batches.expiryDate}::text, '')`,
+      unbooked: sql<boolean>`${saleLines.batchId} is null`,
     })
     .from(saleLines)
     .innerJoin(items, eq(items.id, saleLines.itemId))
-    .innerJoin(batches, eq(batches.id, saleLines.batchId))
+    // A line sold ahead of the books has no lot to name.
+    .leftJoin(batches, eq(batches.id, saleLines.batchId))
     .where(eq(saleLines.saleId, saleId));
 
   return { ...sale, lines };

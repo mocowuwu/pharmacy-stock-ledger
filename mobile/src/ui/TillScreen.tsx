@@ -2,6 +2,7 @@ import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useSta
 import { PAYMENT_METHODS, type PaymentMethod, type SnapshotItem } from "@/lib/offline/contract";
 import { RESTRICTED_DRUG_CLASSES } from "@/lib/catalogue/enums";
 import type { MessageKey } from "../i18n";
+import type { SnapshotFile } from "../storage-format";
 import { checkPass } from "../lib/pass";
 import {
   canResume,
@@ -22,6 +23,7 @@ import {
   findByCode,
   itemIndex,
   itemName,
+  mayOversell,
   MIN_QUERY,
   quickCash,
   offlineToday,
@@ -206,7 +208,11 @@ export function TillScreen({ readOnly }: { readOnly: boolean }) {
   );
   const cartProblem = cart.some((l) => {
     const item = byId.get(l.itemId);
-    return !item || allocateItem(item, l.qty, used, today, tz).shortfall > 0;
+    if (!item) return true;
+    return (
+      allocateItem(item, l.qty, used, today, tz).shortfall > 0 &&
+      !mayOversell(snapshot, item, stockOf(item, used, today, tz))
+    );
   });
 
   return (
@@ -299,6 +305,7 @@ export function TillScreen({ readOnly }: { readOnly: boolean }) {
 
         {shownQuery.trim().length >= MIN_QUERY ? (
           <Results
+            snapshot={snapshot}
             results={results}
             used={used}
             today={today}
@@ -347,7 +354,7 @@ export function TillScreen({ readOnly }: { readOnly: boolean }) {
                           </span>
                         ))}
                       </div>
-                      {plan.shortfall > 0 ? (
+                      {plan.shortfall > 0 && !mayOversell(snapshot, item, stock) ? (
                         <Alert tone="critical">{t("till.short", { name: itemName(item), available: stock.sellable })}</Alert>
                       ) : null}
                       <div className="bottom">
@@ -355,7 +362,7 @@ export function TillScreen({ readOnly }: { readOnly: boolean }) {
                           {formatMoney(item.price)} / {item.unit}
                         </span>
                         <span className="row">
-                          <Stepper value={line.qty} max={stock.sellable} onChange={(n) => setQty(line.itemId, n)} />
+                          <Stepper value={line.qty} max={mayOversell(snapshot, item, stock) ? Number.MAX_SAFE_INTEGER : stock.sellable} onChange={(n) => setQty(line.itemId, n)} />
                           <button className="icon-btn danger" onClick={() => removeLine(line.itemId)} aria-label={t("till.remove")}>
                             <Icon name="trash" />
                           </button>
@@ -416,6 +423,7 @@ export function TillScreen({ readOnly }: { readOnly: boolean }) {
  * caught up, not on every letter.
  */
 const Results = memo(function Results({
+  snapshot,
   results,
   used,
   today,
@@ -424,6 +432,7 @@ const Results = memo(function Results({
   readOnly,
   onAdd,
 }: {
+  snapshot: SnapshotFile;
   results: SnapshotItem[];
   used: Record<string, number>;
   today: string;
@@ -468,7 +477,7 @@ const Results = memo(function Results({
             {!readOnly ? (
               <button
                 className={`add-btn ${inCart ? "soft" : "primary"}`}
-                disabled={stock.sellable <= inCart}
+                disabled={stock.sellable <= inCart && !mayOversell(snapshot, item, stock)}
                 onClick={() => onAdd(item)}
                 aria-label={t("till.add")}
               >

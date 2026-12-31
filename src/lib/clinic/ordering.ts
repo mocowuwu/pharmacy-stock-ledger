@@ -6,6 +6,7 @@ import { shelfOf } from "@/lib/branches/branches";
 import { happenedAt, listedAt, seriesAt } from "@/lib/branches/separate";
 import { today } from "@/lib/format/date";
 import { formatMoney } from "@/lib/format/money";
+import { owedByItem } from "@/lib/stock/debt";
 import { applyMovement, receiveStock } from "@/lib/stock/ledger";
 import { lockNumberSeries } from "@/lib/stock/numbering";
 import { ClinicError } from "./errors";
@@ -60,6 +61,7 @@ export async function toOrder(tx: Database, shelfId: string) {
 /** What is on the shelf, on its way, and who it last came from at what price. */
 export async function stockAndLast(tx: Database, ids: readonly string[], shelfId: string) {
   if (ids.length === 0) return () => ({ onHand: 0, onOrder: 0, supplierId: null, supplierName: null, unitCost: 0 });
+  const owed = await owedByItem(tx, shelfId, ids);
   const [shelf, coming, last] = await Promise.all([
     tx
       .select({ itemId: batches.itemId, qty: sql<number>`coalesce(sum(${batches.qtyRemaining}), 0)::int` })
@@ -83,7 +85,7 @@ export async function stockAndLast(tx: Database, ids: readonly string[], shelfId
   return (id: string) => {
     const from = last.find((r) => r.itemId === id);
     return {
-      onHand: shelf.find((r) => r.itemId === id)?.qty ?? 0, onOrder: coming.find((r) => r.itemId === id)?.qty ?? 0,
+      onHand: (shelf.find((r) => r.itemId === id)?.qty ?? 0) - (owed.get(id) ?? 0), onOrder: coming.find((r) => r.itemId === id)?.qty ?? 0,
       supplierId: from && !from.system ? from.supplierId : null, supplierName: from && !from.system ? from.supplierName : null, unitCost: from?.unitCost ?? 0,
     };
   };

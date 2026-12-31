@@ -36,6 +36,7 @@ export async function saveSettings(formData: FormData) {
       taxEnabled: formData.get("taxEnabled") === "on",
       taxMode: formData.get("taxMode") === "inclusive" ? "inclusive" : "exclusive",
       allowReturnRestock: formData.get("allowReturnRestock") === "on",
+      allowNegativeStock: formData.get("allowNegativeStock") === "on",
       returnsEnabled: formData.get("returnsEnabled") === "on",
       barcodesEnabled: formData.get("barcodesEnabled") === "on",
       narkotikaEnabled: formData.get("narkotikaEnabled") === "on",

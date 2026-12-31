@@ -20,7 +20,7 @@ export default async function PharmacySettingsPage() {
       switches={switches} taxOn={s.taxEnabled}
       initial={{
         ...Object.fromEntries(switches.map(({ column }) => [column, s[column]])),
-        receiptLocale: s.receiptLocale === "en" ? "en" : "id", receiptFooter: s.receiptFooter ?? "", allowReturnRestock: s.allowReturnRestock,
+        receiptLocale: s.receiptLocale === "en" ? "en" : "id", receiptFooter: s.receiptFooter ?? "", allowReturnRestock: s.allowReturnRestock, allowNegativeStock: s.allowNegativeStock,
         panelTaxDefault: s.panelTaxDefault, panelApprovalRequired: s.panelApprovalRequired,
       }}
     />
