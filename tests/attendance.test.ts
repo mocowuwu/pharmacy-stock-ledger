@@ -9,8 +9,11 @@ import {
   attendanceProfiles,
   attendanceSchedules,
   attendanceSessions,
+  clinicEmployees,
+  clinicShifts,
   users,
 } from "@/db/schema";
+import { payrollWarnings, workedDays } from "@/lib/clinic/payroll";
 import type { Database } from "@/db/client";
 import { hashPassword } from "@/lib/auth/password";
 import { distanceM, judge } from "@/lib/attendance/geo";
@@ -619,5 +622,35 @@ describe("the clinic list", () => {
     const clinic = (await clinicsWithHeadcount(exec())).find((c) => c.id === clinicId)!;
     expect(clinic.people).toBe(before + 1);
     expect(clinic.week.map((d) => d.weekday).sort()).toEqual([1, 2, 3, 4, 5, 6]);
+  });
+});
+
+describe("attendance for somebody on the staff list", () => {
+  const stretch = async (person: Awaited<ReturnType<typeof enrolled>>, day: string) => {
+    const who = { device: person.device, userId: person.userId, placement: (await placementOf(exec(), person.userId))! };
+    await checkIn(exec(), { ...who, request: request(north(10)), received: at(day, "09:00") });
+    return who;
+  };
+
+  it("takes its shift from the clinic schedule and its hours into pay", async () => {
+    const person = await enrolled();
+    await db.insert(clinicEmployees).values({ userId: person.userId, displayName: "Sari", createdBy: owner });
+    await db.insert(clinicShifts).values({ userId: person.userId, weekday: 1, startMinute: 9 * 60, endMinute: 12 * 60 });
+    await db.update(attendanceProfiles).set({ employeeId: person.userId }).where(eq(attendanceProfiles.userId, person.userId));
+
+    // 2027-01-04 is a Monday: 09:00-12:00 for this person, though the clinic here opens 08:00-16:00.
+    const who = await stretch(person, "2027-01-04");
+    expect((await payrollWarnings(exec(), "2027-01-04", "2027-01-04")).openStretches).toBeGreaterThan(0);
+    expect((await payrollWarnings(exec(), "2027-01-04", "2027-01-04")).unlinked).toBe(0);
+    await checkOut(exec(), { ...who, request: request(north(10)), received: at("2027-01-04", "12:00") });
+
+    const paid = await workedDays(exec(), "2027-01-04", "2027-01-04", person.userId);
+    expect(paid.get(person.userId)).toEqual([{ day: "2027-01-04", minutes: 180, source: "attendance" }]);
+  });
+
+  it("is named before a run when nobody on the staff list is paid for it", async () => {
+    const person = await enrolled();
+    await stretch(person, "2026-12-14");
+    expect((await payrollWarnings(exec(), "2026-12-14", "2026-12-14")).unlinked).toBe(1);
   });
 });

@@ -1,12 +1,14 @@
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import {
-  clientPackageItems, clientPackages, clinicEmployees, employeePay, items, membershipPlanServices, memberships,
+  attendanceOvertime, attendanceProfiles, attendanceSessions, clientPackageItems, clientPackages, clinicEmployees, employeePay, items, membershipPlanServices, memberships,
   payExceptions, payProfiles, payrollLines, payrolls, refunds, saleLines, services, serviceStaffTerms, ticketLines, tickets, ticketTips, timeEntries,
 } from "@/db/schema";
+import { attendedMinutes } from "@/lib/attendance/link";
 import { addDays, daysBetween, pharmacyTimezone, today } from "@/lib/format/date";
 import type { CommissionRule } from "./enums";
 import { ClinicError } from "./errors";
+import { paidDays, type PaidDay } from "./hours";
 import { addMonths } from "./memberships";
 import { loadOptions, type ClinicOptions } from "./options";
 import { payLines, wageFor, type PayLine } from "./pay";
@@ -178,16 +180,55 @@ async function earnedLines(tx: Database, from: string, to: string, options: Clin
   return out;
 }
 
+/**
+ * Each person's paid minutes on each day between two, from the time clock and
+ * from attendance together; `paidDays` says which of the two counts.
+ */
+export async function workedDays(tx: Database, from: string, to: string, userId?: string): Promise<Map<string, PaidDay[]>> {
+  const [clock, attended] = [
+    await tx
+      .select({
+        userId: timeEntries.userId, day: sql<string>`${localDay(timeEntries.inAt)}::text`, minutes: entryMinutes,
+        byManager: sql<boolean>`${timeEntries.createdBy} <> ${timeEntries.userId}`,
+      })
+      .from(timeEntries)
+      .where(and(isNull(timeEntries.voidedAt), isNotNull(timeEntries.outAt), between(timeEntries.inAt, from, to), userId ? eq(timeEntries.userId, userId) : undefined)),
+    await attendedMinutes(tx, from, to, userId ? [userId] : undefined),
+  ];
+  const out = new Map<string, PaidDay[]>();
+  for (const id of new Set([...clock, ...attended].map((row) => row.userId))) {
+    out.set(id, paidDays(clock.filter((c) => c.userId === id), attended.filter((a) => a.userId === id)));
+  }
+  return out;
+}
+
+/** What a run over these days would leave out or get wrong, unless it is seen to first. */
+export async function payrollWarnings(tx: Database, from: string, to: string) {
+  const linked = await tx.select({ userId: attendanceProfiles.userId, employeeId: attendanceProfiles.employeeId }).from(attendanceProfiles);
+  const stretches = await tx
+    .select({ userId: attendanceSessions.userId, open: sql<boolean>`${attendanceSessions.checkOutAt} is null` })
+    .from(attendanceSessions)
+    .where(and(gte(attendanceSessions.workDate, from), lte(attendanceSessions.workDate, to)));
+  const claims = await tx
+    .select({ id: attendanceOvertime.id })
+    .from(attendanceOvertime)
+    .where(and(eq(attendanceOvertime.status, "pending"), gte(attendanceOvertime.workDate, from), lte(attendanceOvertime.workDate, to)));
+  const unlinked = new Set(linked.filter((l) => !l.employeeId).map((l) => l.userId));
+  return {
+    pendingOvertime: claims.length,
+    openStretches: stretches.filter((s) => s.open).length,
+    /** People who checked in but are nobody on the staff list, so are paid for none of it. */
+    unlinked: new Set(stretches.filter((s) => unlinked.has(s.userId)).map((s) => s.userId)).size,
+  };
+}
+
 export async function calculatePay(tx: Database, from: string, to: string): Promise<PayrollPerson[]> {
   const options = (await loadOptions(tx)).payroll;
-  const [people, rates, earned, clock, tips] = [
+  const [people, rates, earned, hours, tips] = [
     await tx.select().from(clinicEmployees).where(eq(clinicEmployees.contractor, false)).orderBy(asc(clinicEmployees.displayName)),
     await ratesOf(tx),
     await earnedLines(tx, from, to, options),
-    await tx
-      .select({ userId: timeEntries.userId, day: sql<string>`${localDay(timeEntries.inAt)}::text`, minutes: entryMinutes })
-      .from(timeEntries)
-      .where(and(isNull(timeEntries.voidedAt), isNotNull(timeEntries.outAt), between(timeEntries.inAt, from, to))),
+    await workedDays(tx, from, to),
     await tx
       .select({ userId: ticketTips.employeeId, amount: sql<string>`sum(${ticketTips.amount})` })
       .from(ticketTips)
@@ -198,7 +239,7 @@ export async function calculatePay(tx: Database, from: string, to: string): Prom
   return people
     .map((person): PayrollPerson => {
       const rate = rates.get(person.userId) ?? { hourly: null, fixed: 0, higherOf: false, service: NONE, product: NONE, packageSale: NONE };
-      const worked = clock.filter((c) => c.userId === person.userId).map((c) => ({ day: daysBetween(from, c.day), minutes: c.minutes }));
+      const worked = (hours.get(person.userId) ?? []).map((d) => ({ day: daysBetween(from, d.day), minutes: d.minutes }));
       const { regularMinutes, overtimeMinutes, wage } = wageFor(worked, rate.hourly, options.overtime);
       const detail = payLines(earned.get(person.userId) ?? [], rate);
       const sum = (kind: string | null, pick: "base" | "commission" | "bonus") =>

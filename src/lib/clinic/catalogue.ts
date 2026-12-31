@@ -490,8 +490,8 @@ function checkHours(h: Hours) {
 
 export async function saveEmployee(tx: Database, input: EmployeeInput, actorId: string) {
   const [user] = await tx.select({ id: users.id, kind: users.kind }).from(users).where(eq(users.id, input.userId));
-  // An attendee account holds no permission and never signs in here.
-  if (!user || user.kind === "attendee") throw new ClinicError("employee_not_found");
+  // An attendance account is put on the staff list from attendance, never from here.
+  if (!user || (user.kind === "attendee" && (await tx.$count(clinicEmployees, eq(clinicEmployees.userId, input.userId))) === 0)) throw new ClinicError("employee_not_found");
   const d = input.details;
   const day = (value: string | null) => {
     if (!value) return null;

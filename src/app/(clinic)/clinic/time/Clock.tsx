@@ -40,7 +40,7 @@ export function ClockCard({ since, sinceText }: { since: Date | null; sinceText:
   );
 }
 
-type Row = { id: string; userId: string; name: string; day: string; in: string; out: string | null; minutes: number | null; comment: string | null; by: string | null };
+type Row = { id: string; userId: string; name: string; day: string; in: string; out: string | null; minutes: number | null; comment: string | null; by: string | null; source?: "attendance" | "replaced" };
 
 type People = Array<{ id: string; name: string }>;
 
@@ -69,14 +69,15 @@ export function Hours({ rows, people, mayEdit, today }: { rows: Row[]; people: P
           <Records
             columns={[{ label: t("common.date") }, { label: t("clinic.clock.in") }, { label: t("clinic.clock.outAt") }, { label: t("clinic.clock.comment") }, { label: t("clinic.clock.hours"), end: true }]}
             rows={list.map((r) => ({
-              key: r.id, onOpen: mayEdit ? (at) => setEdit({ row: r, at }) : undefined,
+              key: r.id, onOpen: mayEdit && r.source !== "attendance" ? (at) => setEdit({ row: r, at }) : undefined,
+              faint: r.source === "replaced",
               cells: [
                 shortDay(r.day, locale), <span key="i" className="tabular">{r.in}</span>, <span key="o" className="tabular">{r.out ?? t("clinic.clock.now")}</span>,
-                [r.comment, r.by && t("clinic.clock.by", { name: r.by })].filter(Boolean).join(" · "), <span key="m" className="tabular">{r.minutes == null ? "" : duration(r.minutes)}</span>,
+                [r.source && t(`clinic.clock.${r.source}`), r.comment, r.by && t("clinic.clock.by", { name: r.by })].filter(Boolean).join(" · "), <span key="m" className="tabular">{r.minutes == null ? "" : duration(r.minutes)}</span>,
               ],
             }))}
             empty=""
-            foot={[t("common.total"), "", "", "", <span key="t" className="tabular">{duration(list.reduce((s, r) => s + (r.minutes ?? 0), 0))}</span>]}
+            foot={[t("common.total"), "", "", "", <span key="t" className="tabular">{duration(list.reduce((s, r) => s + (r.source === "replaced" ? 0 : (r.minutes ?? 0)), 0))}</span>]}
           />
         </section>
       ))}

@@ -8,8 +8,8 @@ import type { BoardPerson, PersonStatus } from "@/lib/attendance/board";
 import { clockIn } from "@/lib/attendance/schedule";
 import { formatDate, today as todayIn } from "@/lib/format/date";
 import { isReportDay } from "@/lib/reports/catalogue";
-import { Card, Chip, PageHeader } from "@/components/ui";
-import { AttendanceNav, Hours, SetupGuide, StatusChip } from "./parts";
+import { Card, Chip } from "./_ui/pieces";
+import { AttendanceHead, body, Hours, SetupGuide, StatusChip } from "./parts";
 import { Avatar } from "./_ui/bits";
 import { DayStepper } from "./_ui/DayStepper";
 import { ShiftTimeline, TimeAxis, TimelineLegend, sharedRange } from "./_ui/ShiftTimeline";
@@ -26,7 +26,7 @@ const ORDER: Record<PersonStatus, number> = { missing: 0, absent: 1, in: 2, not_
  * numbers. Anyone off today folds away at the end of their clinic. Any past
  * day can be looked at; today's is live.
  */
-export default async function AttendanceBoardPage({ searchParams }: PageProps<"/attendance">) {
+export default async function AttendanceBoardPage({ searchParams }: PageProps<"/clinic/attendance">) {
   const session = await requirePermission("attendance.view");
   await getSettings();
   const t = await getTranslations("attendance");
@@ -85,21 +85,18 @@ export default async function AttendanceBoardPage({ searchParams }: PageProps<"/
 
   return (
     <>
-      <PageHeader
-        title={t("title")}
-        subtitle={isToday ? t("subtitleToday") : t("subtitleDay", { day: formatDate(day, locale) })}
-        actions={
-          <DayStepper
-            day={day}
-            today={today}
-            path="/attendance"
-            keep={clinicFilter ? { clinic: clinicFilter } : {}}
-            locale={locale}
-            labels={{ previous: t("previousDay"), next: t("nextDay"), today: t("today"), pick: t("pickDay") }}
-          />
-        }
-      />
-      <AttendanceNav grant={session.grant} current="board" waiting={waiting} />
+      <AttendanceHead grant={session.grant} waiting={waiting}>
+        <DayStepper
+          day={day}
+          today={today}
+          path="/clinic/attendance"
+          keep={clinicFilter ? { clinic: clinicFilter } : {}}
+          locale={locale}
+          labels={{ previous: t("previousDay"), next: t("nextDay"), today: t("today"), pick: t("pickDay") }}
+        />
+        <p className="text-sm text-muted">{isToday ? t("subtitleToday") : t("subtitleDay", { day: formatDate(day, locale) })}</p>
+      </AttendanceHead>
+      <div className={body}>
 
       {canManage && !(setup.clinic && setup.people && setup.approved) && <SetupGuide done={setup} />}
 
@@ -166,7 +163,7 @@ export default async function AttendanceBoardPage({ searchParams }: PageProps<"/
 
             {waiting > 0 && (
               <Link
-                href="/attendance/review"
+                href="/clinic/attendance/review"
                 className="mt-5 flex min-h-11 items-center justify-between gap-3 rounded-xl bg-warning-soft px-4 py-2.5 text-sm font-medium text-warning-ink hover:brightness-95"
               >
                 <span>{t("board.reviewCount", { count: waiting })}</span>
@@ -186,7 +183,7 @@ export default async function AttendanceBoardPage({ searchParams }: PageProps<"/
                   return (
                     <Link
                       key={c.id ?? "all"}
-                      href={`/attendance${params.size ? `?${params}` : ""}`}
+                      href={`/clinic/attendance${params.size ? `?${params}` : ""}`}
                       aria-current={selected ? "true" : undefined}
                       scroll={false}
                       className={`inline-flex min-h-10 shrink-0 items-center gap-2 rounded-full border px-3.5 text-sm transition-colors ${
@@ -215,7 +212,7 @@ export default async function AttendanceBoardPage({ searchParams }: PageProps<"/
                 {attention.map((p) => (
                   <Link
                     key={p.userId}
-                    href={`/attendance/people/${p.userId}${isToday ? "" : `?day=${day}`}`}
+                    href={`/clinic/attendance/people/${p.userId}${isToday ? "" : `?day=${day}`}`}
                     className="flex min-h-14 items-center gap-3 px-4 py-2.5 hover:bg-surface-2/60"
                   >
                     <Avatar name={p.fullName} />
@@ -262,7 +259,7 @@ export default async function AttendanceBoardPage({ searchParams }: PageProps<"/
                 <section key={clinic.id} aria-labelledby={`clinic-${clinic.id}`}>
                   <div className="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
                     <h2 id={`clinic-${clinic.id}`} className="text-lg font-semibold tracking-tight">
-                      <Link href={`/attendance/clinics/${clinic.id}`} className="hover:text-accent">
+                      <Link href={`/clinic/attendance/places/${clinic.id}`} className="hover:text-accent">
                         {clinic.name}
                       </Link>
                     </h2>
@@ -278,7 +275,7 @@ export default async function AttendanceBoardPage({ searchParams }: PageProps<"/
                     <Card className="px-5 py-6 text-sm text-muted">
                       {t("clinicEmpty")}{" "}
                       {canManage && (
-                        <Link href="/attendance/people/new" className="font-medium text-accent underline underline-offset-2">
+                        <Link href="/clinic/attendance/people/new" className="font-medium text-accent underline underline-offset-2">
                           {t("addPerson")}
                         </Link>
                       )}
@@ -299,7 +296,7 @@ export default async function AttendanceBoardPage({ searchParams }: PageProps<"/
                           return (
                             <li key={p.userId}>
                               <Link
-                                href={`/attendance/people/${p.userId}${isToday ? "" : `?day=${day}`}`}
+                                href={`/clinic/attendance/people/${p.userId}${isToday ? "" : `?day=${day}`}`}
                                 className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-2.5 px-4 py-3.5 hover:bg-surface-2/60 @3xl:grid-cols-[auto_minmax(0,14rem)_1fr_7rem_7.5rem]"
                               >
                                 <Avatar name={p.fullName} muted={p.suspended} />
@@ -373,7 +370,7 @@ export default async function AttendanceBoardPage({ searchParams }: PageProps<"/
                             {off.map((p) => (
                               <li key={p.userId}>
                                 <Link
-                                  href={`/attendance/people/${p.userId}`}
+                                  href={`/clinic/attendance/people/${p.userId}`}
                                   className="inline-flex min-h-9 items-center gap-2 rounded-full border border-rule px-3 text-sm text-muted hover:text-accent"
                                 >
                                   {p.fullName}
@@ -391,6 +388,7 @@ export default async function AttendanceBoardPage({ searchParams }: PageProps<"/
           </div>
         </>
       )}
+      </div>
     </>
   );
 }

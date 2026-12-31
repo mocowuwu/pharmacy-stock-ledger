@@ -438,6 +438,9 @@ export async function voidTimeAction(id: string) {
 export async function runPayrollAction(...args: Args<typeof staff.createPayroll>) {
   return change(() => staff.createPayroll(...args));
 }
+export async function payrollWarningsAction(from: string, to: string) {
+  return change(() => staff.readPayrollWarnings(from, to));
+}
 export async function redoPayrollAction(id: string) {
   return change(() => staff.redoPayroll(id));
 }

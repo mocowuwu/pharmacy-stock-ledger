@@ -29,7 +29,7 @@ export default async function TimePage({ searchParams }: PageProps<"/clinic/time
   const text = (key: string) => (typeof query[key] === "string" ? (query[key] as string) : undefined);
   const range = resolveRange({ preset: text("preset"), from: text("from"), to: text("to") });
   const employee = isUuid(text("employee") ?? "") ? text("employee")! : "";
-  const { rows, people, mayEdit } = await listTime({ from: range.from, to: range.to, employeeId: employee || null });
+  const { rows, attended, people, mayEdit } = await listTime({ from: range.from, to: range.to, employeeId: employee || null });
   const zone = pharmacyTimezone();
   const at = (d: Date) => clockIn(d, zone);
   return (
@@ -43,7 +43,14 @@ export default async function TimePage({ searchParams }: PageProps<"/clinic/time
       <div className="sm:px-6">
         <Hours
           people={people} mayEdit={mayEdit} today={today()}
-          rows={rows.map((r) => ({ id: r.id, userId: r.userId, name: r.name, day: r.day, in: at(r.inAt), out: r.outAt ? at(r.outAt) : null, minutes: r.minutes, comment: r.comment, by: r.fixed ? r.by : null }))}
+          rows={[
+            ...attended.map((a) => ({ id: `attendance:${a.userId}:${a.day}`, userId: a.userId, name: a.name, day: a.day, in: "", out: "", minutes: a.minutes, comment: null, by: null, source: "attendance" as const })),
+            ...rows.map((r) => {
+              // On a day attendance is paid for, what was punched by hand is shown but not added up.
+              const replaced = attended.some((a) => a.userId === r.userId && a.day === r.day);
+              return { id: r.id, userId: r.userId, name: r.name, day: r.day, in: at(r.inAt), out: r.outAt ? at(r.outAt) : null, minutes: r.minutes, comment: r.comment, by: r.fixed ? r.by : null, source: replaced ? ("replaced" as const) : undefined };
+            }),
+          ].sort((a, b) => b.day.localeCompare(a.day))}
         />
       </div>
     </>

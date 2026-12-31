@@ -341,14 +341,16 @@ export async function readEmployee(userId: string) {
     allBranches(db),
   ]);
   const access = (await branchesOfUsers(db, [userId])).get(userId)!;
-  if (!account || account.kind === "attendee") throw new ClinicError("employee_not_found");
+  // An attendance account has a staff page only once somebody put it on the list.
+  if (!account || (account.kind === "attendee" && !employee)) throw new ClinicError("employee_not_found");
   return {
     account, employee: employee ?? null, week, days, services: offered,
     /** The clinics to choose from: those of the person looking, and any this one is at already. */
     branches: places.filter((p) => isMine(session, p.id) || p.id === employee?.branchId || week.some((w) => w.branchId === p.id)).map(({ id, name }) => ({ id, name })),
     /** All of them, for who may open which; empty while there is one. */
     places: places.length > 1 ? places.map(({ id, name }) => ({ id, name })) : [], home: employee?.branchId ?? session.branch.id, access, yours: session.branches.map((b) => b.id),
-    mayManage: can(session.grant, "clinic.manage"), mayPay: can(session.grant, "clinic.payroll"), mayAccess: can(session.grant, "users.manage"),
+    mayManage: can(session.grant, "clinic.manage"), mayPay: can(session.grant, "clinic.payroll"), // It holds no permission and never signs in here.
+    mayAccess: can(session.grant, "users.manage") && account.kind !== "attendee",
   };
 }
 

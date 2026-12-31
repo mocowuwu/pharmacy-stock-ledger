@@ -41,8 +41,8 @@ export type Guide = {
   several?: boolean;
   /** Sidebar entries the on-screen tour walks through for this guide. */
   tour: readonly string[];
-  /** For a screen the tour cannot reach: a plain link there instead. */
-  opens?: "/clinic" | "/clinic/checkout" | "/clinic/clients" | "/clinic/products" | "/clinic/settings" | "/clinic/reports";
+  /** The screen it is about, linked from the guide. */
+  opens?: "/clinic" | `/clinic/${string}`;
   sections: readonly GuideSection[];
 };
 
@@ -68,6 +68,7 @@ export const GUIDES: readonly Guide[] = [
     permissions: ["settings.manage"],
     ownerOnly: true,
     tour: ["settings", "categories", "suppliers", "items", "receive", "users"],
+    opens: "/clinic/settings",
     sections: [
       { id: "demo", warn: true },
       { id: "details" },
@@ -83,6 +84,7 @@ export const GUIDES: readonly Guide[] = [
     icon: "sell",
     permissions: ["sales.create"],
     tour: ["sell", "sales"],
+    opens: "/clinic/till",
     sections: [
       { id: "open", tip: true },
       { id: "find", tip: true },
@@ -103,6 +105,7 @@ export const GUIDES: readonly Guide[] = [
     icon: "returns",
     permissions: ["sales.return", "sales.void"],
     tour: ["sales", "returns"],
+    opens: "/clinic/products/sales",
     sections: [
       { id: "which", tip: true },
       { id: "void", permissions: ["sales.void"], warn: true },
@@ -117,6 +120,7 @@ export const GUIDES: readonly Guide[] = [
     permissions: ["panel.view", "panel.create", "panel.void", "panel.approve"],
     module: "panel",
     tour: ["panel"],
+    opens: "/clinic/products/panel",
     sections: [
       { id: "what", tip: true },
       { id: "enter", permissions: ["panel.create"], warn: true },
@@ -195,9 +199,8 @@ export const GUIDES: readonly Guide[] = [
     key: "clinicTeam",
     icon: "users",
     permissions: ["clinic.manage", "clinic.payroll"],
-    module: "clinic",
     tour: [],
-    opens: "/clinic",
+    opens: "/clinic/time",
     sections: [
       { id: "add", permissions: ["clinic.manage"] },
       { id: "hours", permissions: ["clinic.manage"] },
@@ -227,9 +230,7 @@ export const GUIDES: readonly Guide[] = [
   {
     key: "clinicStock",
     icon: "items",
-    // The section is reached through the clinic; what it shows is narrowed below.
-    permissions: ["clinic.view"],
-    module: "clinic",
+    permissions: ["items.view", "batches.receive", "stock.count", "stock.dispose", "stock.transfer", "alerts.view", "sales.create", "panel.create", "reports.sales", "reports.financial"],
     tour: [],
     opens: "/clinic/products",
     sections: [
@@ -249,7 +250,6 @@ export const GUIDES: readonly Guide[] = [
     key: "clinicReports",
     icon: "reports",
     permissions: ["clinic.reports"],
-    module: "clinic",
     tour: [],
     opens: "/clinic/reports",
     sections: [
@@ -262,6 +262,7 @@ export const GUIDES: readonly Guide[] = [
     icon: "sell",
     permissions: ["sales.create", "sales.view_all", "users.manage"],
     tour: ["sales"],
+    opens: "/clinic/app",
     sections: [
       { id: "setup", tip: true },
       { id: "signIn", warn: true },
@@ -277,6 +278,7 @@ export const GUIDES: readonly Guide[] = [
     icon: "receive",
     permissions: ["batches.receive"],
     tour: ["receive", "items"],
+    opens: "/clinic/products/receive",
     sections: [
       { id: "before", warn: true },
       { id: "scan", module: "barcodes", tip: true },
@@ -293,6 +295,7 @@ export const GUIDES: readonly Guide[] = [
     icon: "items",
     permissions: ["items.create", "items.edit", "items.import", "items.archive"],
     tour: ["items", "categories"],
+    opens: "/clinic/products",
     sections: [
       { id: "check", tip: true },
       { id: "basics", permissions: ["items.create"] },
@@ -311,6 +314,7 @@ export const GUIDES: readonly Guide[] = [
     icon: "suppliers",
     permissions: ["suppliers.manage", "items.create"],
     tour: ["suppliers", "categories"],
+    opens: "/clinic/products/suppliers",
     sections: [
       { id: "suppliers", permissions: ["suppliers.manage"], module: "suppliers" },
       { id: "categories", permissions: ["items.create"], module: "categories", tip: true },
@@ -321,6 +325,7 @@ export const GUIDES: readonly Guide[] = [
     icon: "alerts",
     permissions: ["alerts.view"],
     tour: ["dashboard", "alerts"],
+    opens: "/clinic/products/alerts",
     sections: [
       { id: "kinds" },
       { id: "routine", tip: true },
@@ -336,6 +341,7 @@ export const GUIDES: readonly Guide[] = [
     permissions: ["stock.dispose"],
     module: "dispose",
     tour: ["dispose"],
+    opens: "/clinic/products/dispose",
     sections: [
       { id: "when" },
       { id: "steps", warn: true },
@@ -348,6 +354,7 @@ export const GUIDES: readonly Guide[] = [
     permissions: ["stock.count"],
     module: "counts",
     tour: ["counts"],
+    opens: "/clinic/products/counts",
     sections: [
       { id: "when", tip: true },
       { id: "start" },
@@ -362,6 +369,7 @@ export const GUIDES: readonly Guide[] = [
     permissions: ["stock.transfer"],
     several: true,
     tour: ["transfers"],
+    opens: "/clinic/products/transfers",
     sections: [
       { id: "send", tip: true, warn: true },
       { id: "receive", tip: true },
@@ -373,6 +381,7 @@ export const GUIDES: readonly Guide[] = [
     icon: "reports",
     permissions: ["reports.sales", "reports.financial"],
     tour: ["reports"],
+    opens: "/clinic/reports",
     sections: [
       { id: "period" },
       { id: "locations", several: true },
@@ -388,6 +397,7 @@ export const GUIDES: readonly Guide[] = [
     icon: "users",
     permissions: ["users.manage"],
     tour: ["users"],
+    opens: "/clinic/employees",
     sections: [
       { id: "create", tip: true },
       { id: "permissions", warn: true },
@@ -401,6 +411,7 @@ export const GUIDES: readonly Guide[] = [
     icon: "settings",
     permissions: ["settings.manage"],
     tour: ["settings"],
+    opens: "/clinic/settings/pharmacy",
     sections: [
       { id: "business" },
       { id: "receipt" },

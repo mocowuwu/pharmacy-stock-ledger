@@ -1,5 +1,5 @@
 import { notFound, redirect } from "next/navigation";
-import { canAny } from "@/lib/auth/permissions";
+import { can, canAny } from "@/lib/auth/permissions";
 import { ClinicError } from "@/lib/dal/clinic/book";
 import { readEmployee } from "@/lib/dal/clinic/catalogue";
 import { requireSession } from "@/lib/dal/session";
@@ -22,7 +22,7 @@ export async function loadEmployee(params: Promise<{ id: string }>, about: "work
   });
   if (!data) notFound();
   if (about === "work" && !data.mayManage) redirect(`/clinic/employees/${id}/account`);
-  return { id, ...data };
+  return { id, ...data, mayAttendance: can(session.grant, "attendance.view") };
 }
 
 /** Somebody's details as the form holds them; for somebody new, what is usual. */

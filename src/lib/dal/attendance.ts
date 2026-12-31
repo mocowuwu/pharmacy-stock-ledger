@@ -11,6 +11,8 @@ import {
   attendanceProfiles,
   attendanceSchedules,
   attendanceSessions,
+  clinicEmployees,
+  clinicShifts,
   users,
 } from "@/db/schema";
 import { alias } from "drizzle-orm/pg-core";
@@ -18,6 +20,7 @@ import { recordAudit } from "@/lib/audit";
 import { checkPasswordPolicy, generateTemporaryPassword, hashPassword } from "@/lib/auth/password";
 import { revokeAllSessions } from "@/lib/auth/session";
 import { isValidUsername, normaliseUsername } from "@/lib/accounts/rules";
+import { can, type Grant, type Permission } from "@/lib/auth/permissions";
 import { clinicsWithHeadcount, dayBoard, periodReport } from "@/lib/attendance/board";
 import { formatClock, parseClock } from "@/lib/attendance/schedule";
 import {
@@ -27,10 +30,12 @@ import {
   reviewFlag,
   revokeDevice,
   sweep,
+  weekFor,
 } from "@/lib/attendance/service";
 import { pharmacyTimezone, today } from "@/lib/format/date";
 import { isUuid } from "@/lib/format/ids";
-import { assertPermission } from "./session";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
+import { assertPermission, PermissionError } from "./session";
 
 /**
  * The owner's side of attendance: clinics and their weeks, attendee accounts,
@@ -50,6 +55,10 @@ export class AttendanceFormError extends Error {
     super(code);
     this.name = "AttendanceFormError";
   }
+}
+
+function assertMay(session: { grant: Grant }, permission: Permission) {
+  if (!can(session.grant, permission)) throw new PermissionError(permission);
 }
 
 function wholeNumber(raw: string, field: string, min: number, max: number): number {
@@ -112,7 +121,10 @@ export type ClinicInput = Record<
   | "pingMinutes"
   | "timezone",
   string
->;
+> & {
+  /** The location whose check-in circle this is; blank for none. */
+  branchId?: string;
+};
 
 function parseClinic(input: ClinicInput) {
   const name = input.name.trim();
@@ -130,6 +142,7 @@ function parseClinic(input: ClinicInput) {
     outsideLimitMinutes: wholeNumber(input.outsideLimitMinutes, "outsideLimitMinutes", 5, 720),
     pingMinutes: wholeNumber(input.pingMinutes, "pingMinutes", 2, 60),
     timezone: validTimezone(input.timezone),
+    ...(input.branchId !== undefined && { branchId: isUuid(input.branchId) ? input.branchId : null }),
   };
 }
 
@@ -167,6 +180,14 @@ export async function saveClinic(id: string | null, input: ClinicInput, weekInpu
     )
     .limit(1);
   if (clash) throw new AttendanceFormError("name_taken", "name");
+
+  if (values.branchId) {
+    const [linked] = await db
+      .select({ id: attendanceClinics.id })
+      .from(attendanceClinics)
+      .where(and(eq(attendanceClinics.branchId, values.branchId), id ? ne(attendanceClinics.id, id) : undefined));
+    if (linked) throw new AttendanceFormError("location_taken", "branchId");
+  }
 
   let before: unknown = null;
   const clinicId = await db.transaction(async (tx) => {
@@ -740,4 +761,88 @@ export async function clinicWeekLabels(offLabel: string): Promise<Record<string,
         : `${formatClock(row.startMinute)}–${formatClock(row.endMinute)}`;
   }
   return out;
+}
+
+/* ----------------------------------------------------- attendance and staff */
+
+/** The staff members an attendance account can still be linked to. */
+export async function linkChoices() {
+  await assertPermission("attendance.view");
+  const db = await getDb();
+  return db
+    .select({ id: clinicEmployees.userId, name: clinicEmployees.displayName })
+    .from(clinicEmployees)
+    .where(and(eq(clinicEmployees.active, true), sql`not exists (select 1 from attendance_profiles p where p.employee_id = "clinic"."employees"."user_id")`))
+    .orderBy(asc(clinicEmployees.displayName));
+}
+
+/** Who an attendance account is on the staff list, and who is linked to a staff member. */
+export async function attendanceLinks() {
+  await assertPermission("attendance.view");
+  const db = await getDb();
+  return db
+    .select({ userId: attendanceProfiles.userId, employeeId: attendanceProfiles.employeeId, employee: clinicEmployees.displayName })
+    .from(attendanceProfiles)
+    .leftJoin(clinicEmployees, eq(clinicEmployees.userId, attendanceProfiles.employeeId));
+}
+
+export async function setAttendeeEmployee(attendeeId: string, employeeId: string | null) {
+  const session = await assertPermission("attendance.manage");
+  const db = await getDb();
+  await requireAttendee(attendeeId);
+  if (employeeId) {
+    if (!isUuid(employeeId)) throw new AttendanceFormError("not_found");
+    const [person] = await db.select({ id: clinicEmployees.userId }).from(clinicEmployees).where(eq(clinicEmployees.userId, employeeId));
+    if (!person) throw new AttendanceFormError("not_found");
+    const [taken] = await db
+      .select({ id: attendanceProfiles.userId })
+      .from(attendanceProfiles)
+      .where(and(eq(attendanceProfiles.employeeId, employeeId), ne(attendanceProfiles.userId, attendeeId)));
+    if (taken) throw new AttendanceFormError("employee_taken");
+  }
+  const [before] = await db.select({ employeeId: attendanceProfiles.employeeId }).from(attendanceProfiles).where(eq(attendanceProfiles.userId, attendeeId));
+  if (!before) throw new AttendanceFormError("not_found");
+  await db.update(attendanceProfiles).set({ employeeId, updatedAt: new Date() }).where(eq(attendanceProfiles.userId, attendeeId));
+  await recordAudit({
+    userId: session.user.id, actorLabel: session.user.username, action: "attendance.staff_linked",
+    entityType: "users", entityId: attendeeId, before, after: { employeeId },
+  });
+}
+
+/**
+ * Puts somebody who only had an attendance account on the staff list, so their
+ * hours are paid. The week they had here becomes their clinic schedule.
+ */
+export async function addAttendeeToStaff(attendeeId: string) {
+  const session = await assertPermission("attendance.manage");
+  assertMay(session, "clinic.manage");
+  const db = await getDb();
+  const user = await requireAttendee(attendeeId);
+  await db.transaction(async (tx) => {
+    const [profile] = await tx
+      .select({ employeeId: attendanceProfiles.employeeId, clinicId: attendanceProfiles.clinicId, branchId: attendanceClinics.branchId })
+      .from(attendanceProfiles)
+      .innerJoin(attendanceClinics, eq(attendanceClinics.id, attendanceProfiles.clinicId))
+      .where(eq(attendanceProfiles.userId, attendeeId));
+    if (!profile || profile.employeeId) throw new AttendanceFormError("not_found");
+    const branchId = profile.branchId ?? MAIN_BRANCH_ID;
+    const [added] = await tx
+      .insert(clinicEmployees)
+      .values({ userId: attendeeId, displayName: user.fullName, branchId, onBook: false, onSite: false, onlineBookable: false, createdBy: session.user.id })
+      .onConflictDoNothing()
+      .returning({ id: clinicEmployees.userId });
+    if (added) {
+      const week = await weekFor(tx as unknown as typeof db, profile.clinicId, attendeeId);
+      const rows = Object.entries(week).flatMap(([weekday, slot]) =>
+        // The clinic's schedule ends on the day it starts.
+        slot && slot.end > slot.start ? [{ userId: attendeeId, weekday: Number(weekday), startMinute: slot.start, endMinute: slot.end }] : [],
+      );
+      if (rows.length > 0) await tx.insert(clinicShifts).values(rows);
+    }
+    await tx.update(attendanceProfiles).set({ employeeId: attendeeId, updatedAt: new Date() }).where(eq(attendanceProfiles.userId, attendeeId));
+  });
+  await recordAudit({
+    userId: session.user.id, actorLabel: session.user.username, action: "attendance.added_to_staff",
+    entityType: "users", entityId: attendeeId, after: { fullName: user.fullName },
+  });
 }

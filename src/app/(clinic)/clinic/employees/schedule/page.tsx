@@ -35,7 +35,7 @@ export default async function TeamSchedulePage({ searchParams }: PageProps<"/cli
   return (
     <>
       <style>{"@media print { @page { size: A4 landscape; margin: 12mm; } }"}</style>
-      <TitleBar title={t("clinic.nav.employees")} tabs={staffTabs(t, can(session.grant, "users.manage"))} actions={<PrintButton label={t("reports.print")} />}>
+      <TitleBar title={t("clinic.nav.employees")} tabs={staffTabs(t, { manage: true, access: can(session.grant, "users.manage") })} actions={<PrintButton label={t("reports.print")} />}>
         <Link href="/clinic/employees/schedule" className={neutral}>{t("clinic.book.today")}</Link>
         <span className="flex items-center">
           <Link href={go(-7)} aria-label={t("clinic.book.previous")} className={iconButton}><Icon name="left" /></Link>

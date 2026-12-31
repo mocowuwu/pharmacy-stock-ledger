@@ -5,9 +5,9 @@ import { requirePermission } from "@/lib/dal/session";
 import { getSettings } from "@/lib/dal/settings";
 import { clockIn } from "@/lib/attendance/schedule";
 import { formatDate, pharmacyTimezone } from "@/lib/format/date";
-import { Alert, Card, Chip, PageHeader, buttonPrimary, buttonSecondary } from "@/components/ui";
+import { Alert, Card, Chip, buttonPrimary, buttonSecondary } from "../_ui/pieces";
 import { decideDeviceAction, decideOvertimeAction, reviewFlagAction } from "../actions";
-import { AttendanceNav, Hours } from "../parts";
+import { AttendanceHead, body, Hours } from "../parts";
 import { Avatar, NoteWithPresets } from "../_ui/bits";
 import { ShiftTimeline } from "../_ui/ShiftTimeline";
 
@@ -29,7 +29,7 @@ function when(instant: Date, zone: string, locale: "id" | "en") {
  * and goes in the audit log; refusing or closing a flag needs a note, and the
  * usual notes are one tap away.
  */
-export default async function AttendanceReviewPage({ searchParams }: PageProps<"/attendance/review">) {
+export default async function AttendanceReviewPage({ searchParams }: PageProps<"/clinic/attendance/review">) {
   const session = await requirePermission("attendance.approve");
   await getSettings();
   const t = await getTranslations("attendance");
@@ -51,8 +51,11 @@ export default async function AttendanceReviewPage({ searchParams }: PageProps<"
 
   return (
     <>
-      <PageHeader title={t("review.title")} subtitle={t("review.subtitle")} />
-      <AttendanceNav grant={session.grant} current="review" waiting={waiting} />
+
+      <AttendanceHead grant={session.grant} waiting={waiting}>
+        <p className="text-sm text-muted">{t("review.subtitle")}</p>
+      </AttendanceHead>
+      <div className={body}>
 
       {typeof query.done === "string" && (
         <Alert tone="notice" className="mb-5">
@@ -112,7 +115,7 @@ export default async function AttendanceReviewPage({ searchParams }: PageProps<"
                 {takenBy && <Alert className="mt-4">{t("review.phoneTaken", { name: takenBy })}</Alert>}
                 <form action={decideDeviceAction} className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
                   <input type="hidden" name="id" value={device.id} />
-                  <input type="hidden" name="returnTo" value="/attendance/review" />
+                  <input type="hidden" name="returnTo" value="/clinic/attendance/review" />
                   <NoteWithPresets
                     name="note"
                     presets={[t("review.presets.notTheirs"), t("review.presets.codeMismatch")]}
@@ -189,7 +192,7 @@ export default async function AttendanceReviewPage({ searchParams }: PageProps<"
                   </blockquote>
                   <form action={decideOvertimeAction} className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
                     <input type="hidden" name="id" value={row.overtime.id} />
-                    <input type="hidden" name="returnTo" value="/attendance/review" />
+                    <input type="hidden" name="returnTo" value="/clinic/attendance/review" />
                     <NoteWithPresets
                       name="note"
                       presets={[t("review.presets.noPatients"), t("review.presets.notAgreed")]}
@@ -227,7 +230,7 @@ export default async function AttendanceReviewPage({ searchParams }: PageProps<"
                 <div className="flex items-center gap-3 border-b border-rule px-5 py-3.5">
                   <Avatar name={rows[0].fullName} />
                   <div className="min-w-0 flex-1">
-                    <Link href={`/attendance/people/${rows[0].flag.userId}`} className="font-medium hover:text-accent">
+                    <Link href={`/clinic/attendance/people/${rows[0].flag.userId}`} className="font-medium hover:text-accent">
                       {rows[0].fullName}
                     </Link>
                     <p className="text-sm text-muted">{rows[0].clinicName ?? "—"}</p>
@@ -260,7 +263,7 @@ export default async function AttendanceReviewPage({ searchParams }: PageProps<"
                         </details>
                         <form action={reviewFlagAction} className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end">
                           <input type="hidden" name="id" value={row.flag.id} />
-                          <input type="hidden" name="returnTo" value="/attendance/review" />
+                          <input type="hidden" name="returnTo" value="/clinic/attendance/review" />
                           <NoteWithPresets
                             name="note"
                             presets={[
@@ -283,6 +286,7 @@ export default async function AttendanceReviewPage({ searchParams }: PageProps<"
           </div>
         </section>
       )}
+      </div>
     </>
   );
 }

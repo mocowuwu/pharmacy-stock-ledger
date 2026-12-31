@@ -5,8 +5,8 @@ import { can } from "@/lib/auth/permissions";
 import { listAttendees, listClinics, reviewCount } from "@/lib/dal/attendance";
 import { requirePermission } from "@/lib/dal/session";
 import { attendanceInstallLink } from "@/lib/attendance/address";
-import { Card, Chip, EmptyState, PageHeader, buttonSecondary, inputClass } from "@/components/ui";
-import { AttendanceNav } from "../parts";
+import { Card, Chip, EmptyState, buttonSecondary, inputClass } from "../_ui/pieces";
+import { AttendanceHead, body } from "../parts";
 import { Avatar, CopyField } from "../_ui/bits";
 import { weekSummary } from "../_ui/week-summary";
 
@@ -18,7 +18,7 @@ type Person = Awaited<ReturnType<typeof listAttendees>>[number];
  * straight to that clinic. A person still belongs to exactly one clinic and
  * can be moved, or given their own week, from their settings.
  */
-export default async function ClinicsPage({ searchParams }: PageProps<"/attendance/clinics">) {
+export default async function ClinicsPage({ searchParams }: PageProps<"/clinic/attendance/places">) {
   const session = await requirePermission("attendance.view");
   const t = await getTranslations("attendance");
   const query = await searchParams;
@@ -43,25 +43,27 @@ export default async function ClinicsPage({ searchParams }: PageProps<"/attendan
 
   return (
     <>
-      <PageHeader
-        title={t("clinics.title")}
-        subtitle={t("clinics.subtitle")}
+      <AttendanceHead
+        grant={session.grant}
+        waiting={waiting}
         actions={
           canManage && (
-            <Link href="/attendance/clinics/new" className={`${buttonSecondary} min-h-11`}>
+            <Link href="/clinic/attendance/places/new" className={buttonSecondary}>
               + {t("clinics.add")}
             </Link>
           )
         }
-      />
-      <AttendanceNav grant={session.grant} current="clinics" waiting={waiting} />
+      >
+        <p className="text-sm text-muted">{t("clinics.subtitle")}</p>
+      </AttendanceHead>
+      <div className={body}>
 
       {clinics.length === 0 ? (
         <EmptyState title={t("noClinics")} body={t("noClinicsBody")} />
       ) : (
         <>
           {people.length > 6 && (
-            <form action="/attendance/clinics" className="mb-5" role="search">
+            <form action="/clinic/attendance/places" className="mb-5" role="search">
               {showArchived && <input type="hidden" name="archived" value="1" />}
               <input type="search" name="q" defaultValue={q} placeholder={t("people.search")} aria-label={t("people.search")} className={inputClass} />
             </form>
@@ -78,7 +80,7 @@ export default async function ClinicsPage({ searchParams }: PageProps<"/attendan
                   <div className="flex flex-wrap items-start gap-3 border-b border-rule px-5 py-4">
                     <div className="min-w-0 flex-1">
                       <h2 className="flex flex-wrap items-center gap-2 text-lg font-semibold">
-                        <Link href={`/attendance/clinics/${clinic.id}`} className="hover:text-accent">
+                        <Link href={`/clinic/attendance/places/${clinic.id}`} className="hover:text-accent">
                           {clinic.name}
                         </Link>
                         {clinic.archivedAt && <Chip>{t("clinics.archived")}</Chip>}
@@ -91,7 +93,7 @@ export default async function ClinicsPage({ searchParams }: PageProps<"/attendan
                       </p>
                     </div>
                     <Link
-                      href={`/attendance/clinics/${clinic.id}`}
+                      href={`/clinic/attendance/places/${clinic.id}`}
                       className="inline-flex min-h-11 items-center rounded-full px-3 text-sm text-muted hover:text-accent"
                     >
                       {canManage ? t("clinics.settings") : t("clinics.details")} ›
@@ -110,7 +112,7 @@ export default async function ClinicsPage({ searchParams }: PageProps<"/attendan
                   {canManage && !clinic.archivedAt && (
                     <div className="border-t border-rule px-5 py-3">
                       <Link
-                        href={`/attendance/people/new?clinic=${clinic.id}`}
+                        href={`/clinic/attendance/people/new?clinic=${clinic.id}`}
                         className="inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-accent"
                       >
                         + {t("clinics.addPerson", { clinic: clinic.name })}
@@ -150,10 +152,11 @@ export default async function ClinicsPage({ searchParams }: PageProps<"/attendan
       </section>
 
       <p className="mt-6 text-sm">
-        <Link href={showArchived ? "/attendance/clinics" : "/attendance/clinics?archived=1"} className="text-accent underline underline-offset-2">
+        <Link href={showArchived ? "/clinic/attendance/places" : "/clinic/attendance/places?archived=1"} className="text-accent underline underline-offset-2">
           {showArchived ? t("clinics.hideArchived") : t("clinics.showArchived")}
         </Link>
       </p>
+      </div>
     </>
   );
 }
@@ -161,7 +164,7 @@ export default async function ClinicsPage({ searchParams }: PageProps<"/attendan
 function PersonRow({ person, t }: { person: Person; t: Awaited<ReturnType<typeof getTranslations<"attendance">>> }) {
   return (
     <li>
-      <Link href={`/attendance/people/${person.id}`} className="flex min-h-16 items-center gap-3 px-5 py-3 hover:bg-surface-2/60">
+      <Link href={`/clinic/attendance/people/${person.id}`} className="flex min-h-16 items-center gap-3 px-5 py-3 hover:bg-surface-2/60">
         <Avatar name={person.fullName} muted={person.status === "suspended"} />
         <div className="min-w-0 flex-1">
           <p className={`truncate font-medium ${person.status === "suspended" ? "text-muted" : ""}`}>{person.fullName}</p>

@@ -37,6 +37,9 @@ export function resolveWeek(clinic: readonly WeekRow[], person: readonly WeekRow
   return week;
 }
 
+/** Hours that differ from date to date, as the clinic's schedule does. */
+export type DayWeek = (day: string) => { start: number; end: number } | null;
+
 export type Shift = {
   /** `YYYY-MM-DD`, the day the shift starts on, in the clinic's timezone. */
   workDate: string;
@@ -70,8 +73,8 @@ export function instantAt(day: string, minute: number, timezone: string): Date {
 }
 
 /** The shift that starts on a given day, or null on a day off. */
-export function shiftOn(week: Week, day: string, timezone: string): Shift | null {
-  const slot = week[isoWeekday(day)];
+export function shiftOn(week: Week | DayWeek, day: string, timezone: string): Shift | null {
+  const slot = typeof week === "function" ? week(day) : week[isoWeekday(day)];
   if (!slot) return null;
   const start = instantAt(day, slot.start, timezone);
   const end = instantAt(slot.end > slot.start ? day : addDay(day, 1), slot.end, timezone);
@@ -87,7 +90,7 @@ export function shiftOn(week: Week, day: string, timezone: string): Shift | null
  * and is unscheduled work, counted toward today.
  */
 export function shiftFor(
-  week: Week,
+  week: Week | DayWeek,
   at: Date,
   timezone: string,
 ): { workDate: string; shift: Shift | null } {

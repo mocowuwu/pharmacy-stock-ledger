@@ -4,6 +4,8 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import {
   AttendanceFormError,
+  addAttendeeToStaff,
+  setAttendeeEmployee,
   createAttendee,
   decideDeviceRequest,
   decideOvertimeRequest,
@@ -59,7 +61,7 @@ function weekFrom(formData: FormData): WeekInput {
 }
 
 function refresh() {
-  revalidatePath("/attendance", "layout");
+  revalidatePath("/clinic", "layout");
 }
 
 export async function saveClinicAction(
@@ -83,6 +85,7 @@ export async function saveClinicAction(
         outsideLimitMinutes: field(formData, "outsideLimitMinutes"),
         pingMinutes: field(formData, "pingMinutes"),
         timezone: field(formData, "timezone"),
+        branchId: field(formData, "branchId"),
       },
       weekFrom(formData),
     );
@@ -90,7 +93,7 @@ export async function saveClinicAction(
     return codeFor(error);
   }
   refresh();
-  if (!id) redirect(`/attendance/clinics/${savedId}?saved=1`);
+  if (!id) redirect(`/clinic/attendance/places/${savedId}?saved=1`);
   return { saved: true };
 }
 
@@ -100,10 +103,10 @@ export async function archiveClinicAction(formData: FormData) {
   try {
     await setClinicArchived(id, archived);
   } catch (error) {
-    redirect(`/attendance/clinics/${id}?error=${codeFor(error).error}`);
+    redirect(`/clinic/attendance/places/${id}?error=${codeFor(error).error}`);
   }
   refresh();
-  redirect(`/attendance/clinics/${id}`);
+  redirect(`/clinic/attendance/places/${id}`);
 }
 
 export async function createAttendeeAction(
@@ -176,7 +179,7 @@ export async function suspendAttendeeAction(formData: FormData) {
     back.set("error", codeFor(error).error);
   }
   refresh();
-  redirect(`/attendance/people/${id}/settings?${back.toString()}`);
+  redirect(`/clinic/attendance/people/${id}/settings?${back.toString()}`);
 }
 
 /** Every decision returns to the review screen, which stays in order. */
@@ -189,7 +192,7 @@ async function decide(run: () => Promise<unknown>, done: string, returnTo: strin
     back.set("error", codeFor(error).error);
   }
   refresh();
-  redirect(`${returnTo.startsWith("/attendance") ? returnTo.split("?")[0] : "/attendance/review"}?${back.toString()}`);
+  redirect(`${returnTo.startsWith("/clinic/attendance") ? returnTo.split("?")[0] : "/clinic/attendance/review"}?${back.toString()}`);
 }
 
 export async function decideDeviceAction(formData: FormData) {
@@ -224,4 +227,26 @@ export async function reviewFlagAction(formData: FormData) {
     "flag_reviewed",
     field(formData, "returnTo"),
   );
+}
+
+/** Back to the person's settings, saying why if it was refused. */
+async function onSettings(id: string, run: () => Promise<unknown>) {
+  const back = new URLSearchParams();
+  try {
+    await run();
+  } catch (error) {
+    back.set("error", codeFor(error).error);
+  }
+  refresh();
+  redirect(`/clinic/attendance/people/${id}/settings?${back.toString()}`);
+}
+
+export async function linkStaffAction(formData: FormData) {
+  const id = field(formData, "id");
+  await onSettings(id, () => setAttendeeEmployee(id, field(formData, "employeeId") || null));
+}
+
+export async function addStaffAction(formData: FormData) {
+  const id = field(formData, "id");
+  await onSettings(id, () => addAttendeeToStaff(id));
 }

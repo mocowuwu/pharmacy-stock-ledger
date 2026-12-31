@@ -20,6 +20,8 @@ import {
   overtimeStatus,
 } from "./enums";
 import { ts } from "./columns";
+import { branches } from "./branches";
+import { clinicEmployees } from "./clinic";
 import { users } from "./users";
 
 /**
@@ -59,6 +61,8 @@ export const attendanceClinics = pgTable(
     pingMinutes: integer("ping_minutes").notNull().default(10),
     /** IANA zone the clinic's shifts are written in. */
     timezone: text("timezone").notNull(),
+    /** The location this is the check-in circle of; null for a place that is no location of the clinic's. */
+    branchId: uuid("branch_id").references(() => branches.id),
     archivedAt: ts("archived_at"),
     archivedBy: uuid("archived_by").references(() => users.id),
     createdBy: uuid("created_by")
@@ -69,6 +73,7 @@ export const attendanceClinics = pgTable(
   },
   (t) => [
     uniqueIndex("attendance_clinics_name_idx").on(sql`lower(${t.name})`),
+    uniqueIndex("attendance_clinics_branch_idx").on(t.branchId),
     check(
       "attendance_clinics_position_valid",
       sql`${t.latitude} between -90 and 90 and ${t.longitude} between -180 and 180`,
@@ -97,6 +102,11 @@ export const attendanceProfiles = pgTable("attendance_profiles", {
   clinicId: uuid("clinic_id")
     .notNull()
     .references(() => attendanceClinics.id),
+  /**
+   * The staff member this attendance account is. Their clinic schedule is then
+   * the shift, and what they check in counts in payroll.
+   */
+  employeeId: uuid("employee_id").references(() => clinicEmployees.userId),
   /** Overrides the clinic's grace period for this person; null follows the clinic. */
   graceMinutes: integer("grace_minutes"),
   createdBy: uuid("created_by")
@@ -104,7 +114,7 @@ export const attendanceProfiles = pgTable("attendance_profiles", {
     .references(() => users.id),
   createdAt: ts("created_at").notNull().defaultNow(),
   updatedAt: ts("updated_at").notNull().defaultNow(),
-});
+}, (t) => [uniqueIndex("attendance_profiles_employee_idx").on(t.employeeId)]);
 
 /**
  * The working week: one row per weekday, for a clinic or for one person.

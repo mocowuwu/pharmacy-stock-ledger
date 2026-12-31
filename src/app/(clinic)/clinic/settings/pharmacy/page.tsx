@@ -10,11 +10,11 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: t("clinic.settings.item.pharmacy") };
 }
 
-/** What the pharmacy side shows, prints and allows. PPN and the clinic itself have a switch elsewhere. */
+/** What the pharmacy side shows, prints and allows. PPN has a page of its own; appointments and treatments come first. */
 export default async function PharmacySettingsPage() {
   await requirePermission("settings.manage");
   const s = await getSettings();
-  const switches = MODULES.filter((key) => key !== "tax" && key !== "clinic").map((key) => ({ key, column: MODULE_SETTING[key] }));
+  const switches = (["clinic", ...MODULES.filter((key) => key !== "tax" && key !== "clinic")] as const).map((key) => ({ key, column: MODULE_SETTING[key] }));
   return (
     <PharmacyForm
       switches={switches} taxOn={s.taxEnabled}

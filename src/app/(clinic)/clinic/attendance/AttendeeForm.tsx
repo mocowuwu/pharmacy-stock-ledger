@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useActionState, useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
-import { Alert, Card, Field, SectionHeading, buttonPrimary, buttonPrimaryLarge, inputClass } from "@/components/ui";
+import { Alert, Card, Field, SectionHeading, buttonPrimary, inputClass } from "./_ui/pieces";
 import {
   createAttendeeAction,
   setPasswordAction,
@@ -11,6 +11,7 @@ import {
   type AttendanceFormState,
 } from "./actions";
 import { WeekEditor, type WeekDay } from "./WeekEditor";
+import { SaveBar } from "@/app/(clinic)/_ui/parts";
 
 export type AttendeeValues = {
   id: string | null;
@@ -67,11 +68,14 @@ export function AttendeeForm({
   clinics,
   week,
   fromClinic = false,
+  followsStaff = false,
 }: {
   values: AttendeeValues;
   clinics: Clinic[];
   /** Opened from a clinic's "add person": that clinic is the answer unless changed. */
   fromClinic?: boolean;
+  /** On the staff list: the clinic schedule is their week. */
+  followsStaff?: boolean;
   /** Only when editing: their own days over the clinic's. */
   week?: WeekDay[];
 }) {
@@ -97,7 +101,7 @@ export function AttendeeForm({
         <p className="font-medium">{t("people.created")}</p>
         {state.temporaryPassword ? <OneTimePassword password={state.temporaryPassword} /> : <p className="text-sm text-muted">{t("people.createdOwnPassword")}</p>}
         <p className="text-sm text-muted">{t("people.nextSteps")}</p>
-        <Link href={`/attendance/people/${state.userId}`} className={buttonPrimary}>
+        <Link href={`/clinic/attendance/people/${state.userId}`} className={buttonPrimary}>
           {t("people.open")}
         </Link>
       </Card>
@@ -162,7 +166,16 @@ export function AttendeeForm({
         {!editing && err("password") && <Alert>{err("password")}</Alert>}
       </Card>
 
-      {editing && week && (
+      {/* Their own week is not used while they follow the clinic's schedule, and is not thrown away either. */}
+      {editing && week && followsStaff && week.map((d) => (
+        <span key={d.weekday}>
+          <input type="hidden" name={`mode${d.weekday}`} value={d.mode} />
+          <input type="hidden" name={`start${d.weekday}`} value={d.start} />
+          <input type="hidden" name={`end${d.weekday}`} value={d.end} />
+        </span>
+      ))}
+
+      {editing && week && !followsStaff && (
         <Card className="flex flex-col gap-4 p-5">
           <SectionHeading>{t("people.week")}</SectionHeading>
           <p className="-mt-2 text-sm text-muted">{t("people.weekHelp")}</p>
@@ -174,11 +187,11 @@ export function AttendeeForm({
         </Card>
       )}
 
-      <div className="sticky bottom-0 z-10 -mx-1 bg-background/90 px-1 py-3 backdrop-blur">
-        <button type="submit" className={buttonPrimaryLarge} disabled={pending}>
+      <SaveBar>
+        <button type="submit" className={buttonPrimary} disabled={pending}>
           {pending ? t("saving") : editing ? t("people.save") : t("people.create")}
         </button>
-      </div>
+      </SaveBar>
     </form>
   );
 }

@@ -19,7 +19,7 @@ import { setClientContact } from "@/lib/dal/clinic/clients";
 import { sendReceipt } from "@/lib/dal/clinic/messages";
 import { editGiftCard, writePromotion } from "@/lib/dal/clinic/offers";
 import { listProducts, productOrdering } from "@/lib/dal/clinic/orders";
-import { addLogin, readAccess, setAccessLevel, writeAccessLevel } from "@/lib/dal/clinic/staff";
+import { addLogin, listTime, punchClock, readAccess, setAccessLevel, writeAccessLevel } from "@/lib/dal/clinic/staff";
 import { RESET_CONFIRMATION, resetDemoData } from "@/lib/dal/maintenance";
 import { createReturn, voidSale } from "@/lib/dal/sales";
 import { PermissionError } from "@/lib/dal/session";
@@ -61,12 +61,15 @@ beforeAll(async () => {
   here.db = db;
   c = await seedClinic(ex());
   await db.insert(settings).values({ id: 1, clinicEnabled: true }).onConflictDoNothing();
+  [{ id: stranger }] = await db.insert(users).values({ username: "nobody", fullName: "Nobody", passwordHash: "x" }).returning({ id: users.id });
 });
 afterAll(async () => { await close(); });
 beforeEach(() => signIn(c.ownerId, "owner"));
 
 
 const junk = "00000000-0000-4000-8000-000000000000";
+/** An account with no permission and nobody on the staff list: staff may always use their own time clock. */
+let stranger: string;
 const words = (text: string) => new TextEncoder().encode(text);
 const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
 
@@ -109,8 +112,16 @@ describe("who may use the clinic's data", () => {
 
   it("turns away somebody signed in with no permission, at every door", async () => {
     expect((await doors()).length).toBeGreaterThan(150);
-    signIn(c.dewi, []);
+    signIn(stranger, []);
     expect(await answers()).toEqual([]);
+  });
+  it("lets somebody on the staff list keep their own hours, and only theirs", async () => {
+    signIn(c.dewi, []);
+    await punchClock({ on: true });
+    await punchClock({ on: false });
+    const seen = await listTime({ from: today(), to: today(), employeeId: c.rani });
+    expect(seen.rows.map((r) => r.userId)).toEqual([c.dewi]);
+    expect(seen.people).toEqual([]);
   });
   it("turns away an attendance account whatever it holds", async () => {
     signIn(c.dewi, ALL_PERMISSIONS, "attendee");

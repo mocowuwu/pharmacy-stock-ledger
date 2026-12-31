@@ -10,7 +10,8 @@ import {
   attendanceSessions,
   users,
 } from "@/db/schema";
-import { addDay, resolveWeek, shiftOn, type Shift, type Week } from "./schedule";
+import { clinicSchedule } from "./link";
+import { addDay, resolveWeek, shiftOn, type DayWeek, type Shift, type Week } from "./schedule";
 import { addSummaries, summariseSession, type SessionSummary } from "./summary";
 
 /**
@@ -73,7 +74,7 @@ export type BoardClinic = {
 type Roster = Awaited<ReturnType<typeof rosterOf>>;
 
 /** Every attendee with a clinic, their week, and their current phone. */
-async function rosterOf(db: Database) {
+async function rosterOf(db: Database, days: readonly string[]) {
   const people = await db
     .select({
       userId: users.id,
@@ -82,6 +83,7 @@ async function rosterOf(db: Database) {
       status: users.status,
       clinicId: attendanceProfiles.clinicId,
       graceMinutes: attendanceProfiles.graceMinutes,
+      employeeId: attendanceProfiles.employeeId,
     })
     .from(attendanceProfiles)
     .innerJoin(users, eq(users.id, attendanceProfiles.userId))
@@ -95,11 +97,13 @@ async function rosterOf(db: Database) {
     .where(inArray(attendanceDevices.status, ["approved", "pending"]))
     .orderBy(asc(attendanceDevices.requestedAt));
 
-  const weeks = new Map<string, Week>();
+  // Somebody linked to a staff member works the hours the clinic gives them.
+  const schedule = await clinicSchedule(db, days);
+  const weeks = new Map<string, Week | DayWeek>();
   for (const person of people) {
     weeks.set(
       person.userId,
-      resolveWeek(
+      person.employeeId ? schedule.week(person.employeeId) : resolveWeek(
         schedules.filter((s) => s.clinicId === person.clinicId && s.userId === null),
         schedules.filter((s) => s.userId === person.userId),
       ),
@@ -111,7 +115,12 @@ async function rosterOf(db: Database) {
     // The approved phone wins over a newer request waiting beside it.
     if (!current || current.status !== "approved") deviceOf.set(device.userId, device);
   }
-  return { people, weeks, deviceOf };
+  /** The place somebody belongs to on a day: the one at the location their schedule names, or their own. */
+  const placeOn = (person: (typeof people)[number], day: string) => {
+    const branchId = person.employeeId ? schedule.day(person.employeeId, day)?.branchId : undefined;
+    return (branchId && schedule.placeOf.get(branchId)?.id) || person.clinicId;
+  };
+  return { people, weeks, deviceOf, placeOn };
 }
 
 async function sessionsOn(db: Database, from: string, to: string, userIds: string[]) {
@@ -193,7 +202,7 @@ export async function dayBoard(db: Database, day: string, now: Date = new Date()
     .from(attendanceClinics)
     .where(isNull(attendanceClinics.archivedAt))
     .orderBy(asc(attendanceClinics.name));
-  const roster: Roster = await rosterOf(db);
+  const roster: Roster = await rosterOf(db, [day]);
   const { sessions, claims } = await sessionsOn(
     db,
     day,
@@ -211,7 +220,7 @@ export async function dayBoard(db: Database, day: string, now: Date = new Date()
 
   return clinics.map((clinic) => {
     const people: BoardPerson[] = roster.people
-      .filter((p) => p.clinicId === clinic.id)
+      .filter((p) => roster.placeOn(p, day) === clinic.id)
       .map((person) => {
         const grace = person.graceMinutes ?? clinic.graceMinutes;
         const shift = shiftOn(roster.weeks.get(person.userId) ?? {}, day, clinic.timezone);
@@ -313,7 +322,9 @@ export async function periodReport(
 ): Promise<PeriodRow[]> {
   const clinics = await db.select().from(attendanceClinics);
   const clinicById = new Map(clinics.map((c) => [c.id, c]));
-  const roster = await rosterOf(db);
+  const asked: string[] = [];
+  for (let day = from; day <= to; day = addDay(day, 1)) asked.push(day);
+  const roster = await rosterOf(db, asked);
   const { sessions, claims } = await sessionsOn(
     db,
     from,

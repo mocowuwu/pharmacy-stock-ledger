@@ -4,6 +4,7 @@ import { clinicEmployees } from "@/db/schema";
 import { addDay } from "@/lib/attendance/schedule";
 import { daysBetween } from "@/lib/format/date";
 import { loadShifts } from "../book";
+import { workedDays } from "../payroll";
 import type { PaidLine } from "../pay";
 import {
   add, atClinic, average, bps, byStaff, clientName, count, dayOf, facts, money, rows, say, share, SOLD, text, total, tz, unknown, within,
@@ -165,19 +166,30 @@ export async function employeeClients(tx: Database, p: ReportParams): Promise<Re
 }
 
 export async function hoursWorked(tx: Database, p: ReportParams): Promise<ReportResult> {
-  const list = await rows<{ staff: string; day: string; entries: number; minutes: number; first: string; last: string }>(tx, sql`
-    select u.full_name as staff, ${dayOf(sql`x.in_at`)}::text as day, count(*)::int as entries, round(sum(extract(epoch from (x.out_at - x.in_at)) / 60))::int as minutes,
+  const paid = await workedDays(tx, p.from, p.to, p.employeeId ?? undefined);
+  // When the clock was punched, for the days that came from it.
+  const punched = await rows<{ id: string; day: string; first: string; last: string }>(tx, sql`
+    select x.user_id as id, ${dayOf(sql`x.in_at`)}::text as day,
       to_char(min(x.in_at at time zone ${tz()}), 'HH24.MI') as first, to_char(max(x.out_at at time zone ${tz()}), 'HH24.MI') as last
-    from clinic.time_entries x join public.users u on u.id = x.user_id
-    where x.voided_at is null and x.out_at is not null and ${within(sql`x.in_at`, p)} and ${byStaff(sql`x.user_id`, p)} group by u.id, 1, 2 order by 1, 2`);
-  const people = [...Map.groupBy(list, (x) => x.staff)];
+    from clinic.time_entries x
+    where x.voided_at is null and x.out_at is not null and ${within(sql`x.in_at`, p)} and ${byStaff(sql`x.user_id`, p)} group by 1, 2`);
+  const times = new Map(punched.map((x) => [`${x.id} ${x.day}`, x]));
+  const names = await rows<{ id: string; staff: string }>(tx, sql`select id, full_name as staff from public.users`);
+  const nameOf = new Map(names.map((x) => [x.id, x.staff]));
+  const list = [...paid]
+    .flatMap(([id, days]) => days.map((d) => {
+      const at = d.source === "attendance" ? undefined : times.get(`${id} ${d.day}`);
+      return { id, staff: nameOf.get(id) ?? "", day: d.day, minutes: d.minutes, source: d.source, first: at?.first ?? null, last: at?.last ?? null };
+    }))
+    .sort((a, b) => a.staff.localeCompare(b.staff) || a.day.localeCompare(b.day));
+  const people = [...Map.groupBy(list, (x) => x.id).values()];
   return {
     figures: [{ key: "hoursWorked", value: Math.round(add(list, (x) => x.minutes) / 60), format: "int" }, { key: "people", value: people.length, format: "int" }],
     tables: [
-      { key: "people", columns: [text("employee", 26), count("days"), hour("minutes"), text("hours", 12)], rows: people.map(([name, g]) => [name, g.length, add(g, (x) => x.minutes), clockHours(add(g, (x) => x.minutes))]) },
-      { key: "days", columns: [text("employee", 26), text("day", 12), text("in", 8), text("out", 8), hour("minutes"), text("hours", 12)], rows: list.map((x) => [x.staff, x.day, x.first, x.last, x.minutes, clockHours(x.minutes)]) },
+      { key: "people", columns: [text("employee", 26), count("days"), hour("minutes"), text("hours", 12)], rows: people.map((g) => [g[0].staff, g.length, add(g, (x) => x.minutes), clockHours(add(g, (x) => x.minutes))]) },
+      { key: "days", columns: [text("employee", 26), text("day", 12), text("source", 18), text("in", 8), text("out", 8), hour("minutes"), text("hours", 12)], rows: list.map((x) => [x.staff, x.day, say(`report.source.${x.source}`), x.first, x.last, x.minutes, clockHours(x.minutes)]) },
     ],
-    notes: ["openEntries"],
+    notes: ["openEntries", "attendanceHours"],
   };
 }
 const clockHours = (minutes: number) => `${Math.floor(minutes / 60)}.${String(minutes % 60).padStart(2, "0")}`;

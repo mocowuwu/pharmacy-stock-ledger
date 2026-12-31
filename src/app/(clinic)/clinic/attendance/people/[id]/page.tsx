@@ -9,12 +9,12 @@ import { addDay, clockIn, isoWeekday } from "@/lib/attendance/schedule";
 import { summariseSession } from "@/lib/attendance/summary";
 import { formatDate, formatDateTime, today as todayIn } from "@/lib/format/date";
 import { isReportDay } from "@/lib/reports/catalogue";
-import { Alert, Card, Chip, buttonSecondary, buttonSecondarySmall } from "@/components/ui";
+import { Alert, Card, Chip, buttonSecondarySmall } from "../../_ui/pieces";
 import { revokeDeviceAction } from "../../actions";
-import { Hours } from "../../parts";
-import { Avatar } from "../../_ui/bits";
+import { Hours, body } from "../../parts";
 import { DayStepper } from "../../_ui/DayStepper";
 import { ShiftTimeline } from "../../_ui/ShiftTimeline";
+import { RecordBar } from "@/app/(clinic)/_ui/parts";
 
 const STRIP_DAYS = 14;
 const DEVICE_TONE = { approved: "accent", pending: "warning", rejected: "neutral", revoked: "neutral" } as const;
@@ -27,7 +27,7 @@ type Outcome = "ontime" | "late" | "absent" | "off" | "upcoming" | "extra";
  * password, access -- is on their settings page, so this one reads as a
  * record rather than a form.
  */
-export default async function AttendeePage({ params, searchParams }: PageProps<"/attendance/people/[id]">) {
+export default async function AttendeePage({ params, searchParams }: PageProps<"/clinic/attendance/people/[id]">) {
   const session = await requirePermission("attendance.view");
   await getSettings();
   const t = await getTranslations("attendance");
@@ -82,46 +82,31 @@ export default async function AttendeePage({ params, searchParams }: PageProps<"
 
   return (
     <>
-      <Link
-        href={clinic ? `/attendance/clinics#clinic-${clinic.id}` : "/attendance/clinics"}
-        className="mb-4 inline-flex min-h-11 items-center gap-1.5 text-sm text-muted hover:text-accent"
-      >
-        ‹ {clinic?.name ?? t("nav.clinics")}
-      </Link>
-      <div className="mb-6 flex flex-wrap items-center gap-4">
-        <Avatar name={person.fullName} size="lg" muted={person.status === "suspended"} />
-        <div className="min-w-0 flex-1">
-          <h1 className="text-[1.75rem] leading-tight font-semibold tracking-[-0.02em]">{person.fullName}</h1>
-          <p className="mt-1 text-sm text-muted">
-            @{person.username}
-            {clinic && (
-              <>
-                {" · "}
-                <Link href={`/attendance/clinics/${clinic.id}`} className="hover:text-accent">
-                  {clinic.name}
-                </Link>
-              </>
-            )}
-          </p>
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {person.status === "suspended" && <Chip tone="critical">{t("suspended")}</Chip>}
-            {approvedPhone ? (
-              <Chip tone="accent">
-                {approvedPhone.code} · {approvedPhone.name}
-              </Chip>
-            ) : waitingPhone ? (
-              <Chip tone="warning">{t("phoneWaiting")}</Chip>
-            ) : (
-              <Chip>{t("noPhone")}</Chip>
-            )}
-            {person.mustChangePassword && <Chip>{t("people.mustChangeChip")}</Chip>}
-          </div>
+      <RecordBar
+        close={clinic ? `/clinic/attendance/places#clinic-${clinic.id}` : "/clinic/attendance/places"}
+        over={clinic?.name ?? t("nav.clinics")}
+        title={person.fullName}
+        tabs={canManage ? [
+          { href: `/clinic/attendance/people/${id}`, label: t("people.record"), current: true },
+          { href: `/clinic/attendance/people/${id}/settings`, label: t("people.settings") },
+        ] : undefined}
+      />
+      <div className={body}>
+      <div className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-2">
+        <p className="text-sm text-muted">@{person.username}</p>
+        <div className="flex flex-wrap gap-1.5">
+          {person.status === "suspended" && <Chip tone="critical">{t("suspended")}</Chip>}
+          {approvedPhone ? (
+            <Chip tone="accent">
+              {approvedPhone.code} · {approvedPhone.name}
+            </Chip>
+          ) : waitingPhone ? (
+            <Chip tone="warning">{t("phoneWaiting")}</Chip>
+          ) : (
+            <Chip>{t("noPhone")}</Chip>
+          )}
+          {person.mustChangePassword && <Chip>{t("people.mustChangeChip")}</Chip>}
         </div>
-        {canManage && (
-          <Link href={`/attendance/people/${id}/settings`} className={`${buttonSecondary} min-h-11`}>
-            {t("people.settings")}
-          </Link>
-        )}
       </div>
 
       {typeof query.error === "string" && <Alert className="mb-5">{t(`errors.${query.error as "unknown"}`)}</Alert>}
@@ -156,7 +141,7 @@ export default async function AttendeePage({ params, searchParams }: PageProps<"
             return (
               <li key={d}>
                 <Link
-                  href={`/attendance/people/${id}${d === today ? "" : `?day=${d}`}`}
+                  href={`/clinic/attendance/people/${id}${d === today ? "" : `?day=${d}`}`}
                   scroll={false}
                   aria-current={selected ? "date" : undefined}
                   aria-label={`${formatDate(d, locale)}: ${t(`people.outcome.${o}`)}`}
@@ -197,7 +182,7 @@ export default async function AttendeePage({ params, searchParams }: PageProps<"
           <DayStepper
             day={day}
             today={today}
-            path={`/attendance/people/${id}`}
+            path={`/clinic/attendance/people/${id}`}
             locale={locale}
             labels={{ previous: t("previousDay"), next: t("nextDay"), today: t("today"), pick: t("pickDay") }}
           />
@@ -340,12 +325,12 @@ export default async function AttendeePage({ params, searchParams }: PageProps<"
                 {device.status === "approved" && canApprove && (
                   <form action={revokeDeviceAction}>
                     <input type="hidden" name="id" value={device.id} />
-                    <input type="hidden" name="returnTo" value={`/attendance/people/${id}`} />
+                    <input type="hidden" name="returnTo" value={`/clinic/attendance/people/${id}`} />
                     <button className={buttonSecondarySmall}>{t("people.revoke")}</button>
                   </form>
                 )}
                 {device.status === "pending" && canApprove && (
-                  <Link href="/attendance/review#phones" className="text-sm font-medium text-accent underline underline-offset-2">
+                  <Link href="/clinic/attendance/review#phones" className="text-sm font-medium text-accent underline underline-offset-2">
                     {t("people.decide")}
                   </Link>
                 )}
@@ -354,6 +339,7 @@ export default async function AttendeePage({ params, searchParams }: PageProps<"
           </Card>
         )}
       </section>
+      </div>
     </>
   );
 }

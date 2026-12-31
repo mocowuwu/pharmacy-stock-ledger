@@ -1,9 +1,9 @@
-import { canAny, type Grant, type Permission } from "@/lib/auth/permissions";
+import { can, canAny, type Grant, type Permission } from "@/lib/auth/permissions";
 import type { ModuleFlags, ModuleKey } from "@/lib/catalogue/modules";
-import { WIDGET_PERMISSION } from "@/lib/dashboard/widgets";
+import { DEFAULT_LAYOUT, visibleWidgets, WIDGET_PERMISSION } from "@/lib/dashboard/widgets";
 import type { IconName } from "./icons";
 import { SETTINGS_PERMISSIONS } from "./settings-menu";
-import { STOCK_PERMISSIONS } from "./stock-menu";
+import { STOCK_PERMISSIONS, stockMenu } from "./stock-menu";
 
 /**
  * The menu of the whole program: first what usually stands in the bar, then
@@ -12,11 +12,22 @@ import { STOCK_PERMISSIONS } from "./stock-menu";
  * where there are none -- less what the owner switched off. Each screen still
  * asks for itself. `also` is for a module's screens that live at another
  * address, so the menu still shows where one is.
+ *
+ * A screen somebody has nothing on sends them to `/`, which is the first entry
+ * of this menu. An entry must therefore never be listed for somebody its screen
+ * turns away, or the two send them round in a circle: where the permissions
+ * alone do not settle it, `may` does.
  */
-export type NavEntry = { key: string; href: string; icon: IconName; permissions: readonly Permission[]; module?: ModuleKey; also?: string[]; /** Also for whoever is on the staff list, whatever they may do. */ staff?: boolean };
+export type NavEntry = {
+  key: string; href: string; icon: IconName; permissions: readonly Permission[]; module?: ModuleKey; also?: string[];
+  /** Also for whoever is on the staff list, whatever they may do. */
+  staff?: boolean;
+  /** Whether there is anything on the screen for them, given what is switched on. */
+  may?: (grant: Grant, flags: ModuleFlags) => boolean;
+};
 
 export const NAV: NavEntry[] = [
-  { key: "dashboard", href: "/clinic/dashboard", icon: "dashboard", permissions: [...new Set(Object.values(WIDGET_PERMISSION))] },
+  { key: "dashboard", href: "/clinic/dashboard", icon: "dashboard", permissions: [...new Set(Object.values(WIDGET_PERMISSION))], may: (grant, flags) => visibleWidgets(DEFAULT_LAYOUT, grant, flags).length > 0 },
   { key: "book", href: "/clinic", icon: "book", permissions: ["clinic.view"], module: "clinic", also: ["/clinic/list"] },
   { key: "checkout", href: "/clinic/checkout", icon: "checkout", permissions: ["clinic.checkout"], module: "clinic", also: ["/clinic/tickets"] },
   // Medicine over the counter, with no visit and no client to it.
@@ -27,10 +38,10 @@ export const NAV: NavEntry[] = [
   { key: "services", href: "/clinic/services", icon: "services", permissions: ["clinic.manage"], module: "clinic" },
   { key: "employees", href: "/clinic/employees", icon: "employees", permissions: ["clinic.manage", "users.manage"] },
   { key: "campaigns", href: "/clinic/campaigns", icon: "campaigns", permissions: ["clinic.marketing"], module: "clinic" },
-  { key: "products", href: "/clinic/products", icon: "orders", permissions: STOCK_PERMISSIONS, also: ["/clinic/orders"] },
+  { key: "products", href: "/clinic/products", icon: "orders", permissions: STOCK_PERMISSIONS, also: ["/clinic/orders"], may: (grant, flags) => stockMenu(grant, flags).length > 0 },
   // Everybody on the book has at least their own totals in here.
-  { key: "reports", href: "/clinic/reports", icon: "reports", permissions: ["clinic.view", "reports.sales", "reports.financial"] },
-  { key: "attendance", href: "/clinic/attendance", icon: "attendance", permissions: ["attendance.view", "attendance.manage", "attendance.approve"] },
+  { key: "reports", href: "/clinic/reports", icon: "reports", permissions: ["clinic.view", "reports.sales", "reports.financial"], may: (grant, flags) => canAny(grant, ["reports.sales", "reports.financial"]) || (flags.clinic && can(grant, "clinic.view")) },
+  { key: "attendance", href: "/clinic/attendance", icon: "attendance", permissions: ["attendance.view", "attendance.approve"] },
   { key: "schedule", href: "/clinic/employees/schedule", icon: "schedule", permissions: ["clinic.manage"] },
   { key: "timeClock", href: "/clinic/time", icon: "time", permissions: ["clinic.view", "clinic.manage"], staff: true },
   { key: "payroll", href: "/clinic/payroll", icon: "payroll", permissions: ["clinic.payroll"] },
@@ -53,7 +64,7 @@ export const NAV: NavEntry[] = [
 
 /** The part of the menu one account sees. */
 export function myNav(grant: Grant, flags: ModuleFlags, onStaff = false): NavEntry[] {
-  return NAV.filter((e) => (e.permissions.length === 0 || canAny(grant, e.permissions) || (e.staff && onStaff)) && (!e.module || flags[e.module]));
+  return NAV.filter((e) => (e.permissions.length === 0 || canAny(grant, e.permissions) || (e.staff && onStaff)) && (!e.module || flags[e.module]) && (!e.may || e.may(grant, flags)));
 }
 
 /** What stands in the bar until the owner chooses. */

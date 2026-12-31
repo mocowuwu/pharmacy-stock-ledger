@@ -312,13 +312,18 @@ relax one without saying so explicitly.
   Approving a new phone retires the old one; that is what stops a colleague
   checking in for someone else.
 
-- **The clinic is a second area of the same app, not a second app.** `/clinic`
-  (its screens in `src/app/(clinic)/`, rules in `src/lib/clinic/`, permissions
-  and audit in `src/lib/dal/clinic/`) uses the pharmacy's accounts, sessions,
-  remote access and settings row. Its tables live in the Postgres schema
+- **The clinic is the app's main interface.** Sign-in lands there and every
+  screen is under `/clinic` (screens in `src/app/(clinic)/`, rules in
+  `src/lib/clinic/`, permissions and audit in `src/lib/dal/clinic/`), on the
+  pharmacy's accounts, sessions, remote access and settings row. The pharmacy's
+  old addresses are redirected by `movedTo` (`src/lib/ui/moved.ts`); its old
+  screens' code is still in `src/app/(app)/`, unreachable, so a change belongs
+  in the clinic's screen. Downloads (exports, templates, the APK) kept their
+  old addresses. The clinic's tables live in the Postgres schema
   `clinic` (`src/db/schema/clinic*.ts`), so `scripts/lock-data-api.ts` covers
-  that schema too. It is off until the owner switches it on in Settings; the
-  switch hides it, the `clinic.*` permissions control it. `clinic.view` alone
+  that schema too. The clinic switch in Settings means appointments and
+  treatments: off hides those, not the frame; the `clinic.*` permissions control
+  them. `clinic.view` alone
   shows a person their own column, tickets and hours; everyone else's needs
   `clinic.view_all`, and records, photos and form answers need
   `clinic.records`, which no front desk template carries.
@@ -428,7 +433,16 @@ relax one without saying so explicitly.
   business's; a clinic's profit report counts the wages of those whose usual
   clinic it is, and says so.
 - **Attendance's clinics are a separate list** (`attendance_clinics`): a perimeter
-  and a week for the Confi-D app, not a book, a shelf or a till.
+  and a week for the Confi-D app, not a book, a shelf or a till. Each may name
+  the location it is (`branch_id`).
+- **An attendance account may be somebody on the staff list**
+  (`attendance_profiles.employee_id`). It stays an attendee with no permission;
+  for a linked person the shift is the clinic schedule, not the attendance week.
+- **An hour is paid once** (`src/lib/clinic/hours.ts`), a day at a time: hours a
+  manager wrote into the time clock, else attendance (regular plus approved
+  overtime, even when that is nothing), else the person's own clock. Payroll,
+  the time clock screen and the hours report all read `workedDays`. A finished
+  run never changes.
 - **Two bookings cannot hold the same person or room by accident.** Every
   write to the book goes through `src/lib/clinic/book.ts`, which locks the day
   (`lockDay`) before checking: the clash is with rows that may not exist yet, so
@@ -584,9 +598,9 @@ example (`PanelList`, `PanelForm`, `PanelEntry`).
 
 **The dashboard is a catalogue of widgets, and a layout is never a grant.**
 `src/lib/dashboard/widgets.ts` lists each widget with the permission it needs
-and whether it takes a whole row or half of one; `layoutSpans` pairs the halves
-and widens one left without a partner, so a cashier's dashboard does not look
-like the owner's with holes in it. The page (`src/app/(app)/page.tsx`) fetches
+and how many of four columns it takes; `layoutSpans` packs them and widens the
+last of a row, so a cashier's dashboard does not look like the owner's with
+holes in it. The page (`src/app/(clinic)/clinic/dashboard/page.tsx`) fetches
 only what the visible widgets need. The permission follows the reports split:
 what the till already shows a cashier needs `sales.create`, who sold what and
 how it was paid needs `reports.sales`, and the one widget with cost prices in
@@ -641,12 +655,11 @@ row: that one only knows the business. Report functions take `clinic?: string | 
 DAL what that may mean. Words are "location" / "lokasi" on screen, "clinic" and
 "branch" in code.
 
-**Attendance is organised by clinic.** People are listed and added under
-their clinic (`/attendance/clinics`; "add a person" carries `?clinic=`), and
-`/attendance/people` only redirects there. A person still belongs to one
-clinic and can be moved, or given their own week, on
-`/attendance/people/[id]/settings`; their main page is a record (the last two
-weeks, the month, a day in detail), never a form. Day bars are
+**Attendance is organised by location.** It lives at `/clinic/attendance`:
+today, to review, hours, and locations with their people; a person is added
+under one (`?clinic=`). `people/[id]` is a record (the last two weeks, the
+month, a day in detail), never a form; `people/[id]/settings` holds the form and
+the link to the staff list. Day bars are
 `_ui/ShiftTimeline`, and rows on one list share one `sharedRange` so they line
 up. In a drizzle `sql` subquery over a single-table select, write the outer
 table's columns out by hand (`users.id`): interpolated columns lose their table

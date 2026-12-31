@@ -763,7 +763,16 @@
       "marginRate": "Margin",
       "atRisk": "Nilai stok berisiko",
       "atRiskHint": "Kedaluwarsa atau habis masa dalam 30 hari. Sudah kedaluwarsa: {expired}. Dimusnahkan 30 hari terakhir: {loss}."
-    }
+    },
+    "attendance": {
+      "in": "Sedang hadir",
+      "present": "Datang hari ini",
+      "late": "Terlambat",
+      "absent": "Belum datang",
+      "none": "Belum ada staf yang diatur untuk kehadiran."
+    },
+    "appointmentsNone": "Tidak ada janji temu hari ini.",
+    "customize": "Sesuaikan"
   },
   "returns": {
     "title": "Retur",
@@ -3615,7 +3624,27 @@
       "recent_sales": "Penjualan terakhir",
       "recent_salesHint": "Enam struk terakhir. Kasir tanpa izin melihat semua hanya melihat miliknya.",
       "money_overview": "Laba dan nilai stok",
-      "money_overviewHint": "Laba kotor, margin, nilai stok dan nilai yang berisiko kedaluwarsa. Memuat harga modal."
+      "money_overviewHint": "Laba kotor, margin, nilai stok dan nilai yang berisiko kedaluwarsa. Memuat harga modal.",
+      "clinic_productivity": "Produktivitas",
+      "clinic_productivityHint": "Berapa banyak jam kerja yang terisi janji temu.",
+      "clinic_sales": "Penjualan",
+      "clinic_salesHint": "Layanan dan produk terjual, dibandingkan target.",
+      "clinic_types": "Jenis janji temu",
+      "clinic_typesHint": "Kunjungan dan pendapatan menurut asalnya.",
+      "clinic_benchmarks": "Tolok ukur",
+      "clinic_benchmarksHint": "Janji ulang dan rata-rata belanja, dibandingkan target.",
+      "clinic_leaderboard": "Papan peringkat",
+      "clinic_leaderboardHint": "Siapa terdepan dalam produktivitas dan rata-rata penjualan.",
+      "clinic_counts": "Pemesanan",
+      "clinic_countsHint": "Janji temu, pasien baru, dan permintaan online.",
+      "clinic_retention": "Retensi",
+      "clinic_retentionHint": "Berapa pasien yang kembali.",
+      "clinic_visits": "Kunjungan",
+      "clinic_visitsHint": "Tiket, tidak hadir, dan pembatalan.",
+      "appointments_today": "Janji temu hari ini",
+      "appointments_todayHint": "Siapa yang dijadwalkan hari ini, berurutan.",
+      "attendance_today": "Kehadiran hari ini",
+      "attendance_todayHint": "Siapa yang sudah masuk, terlambat, atau belum datang."
     }
   },
   "alertRules": {
@@ -3908,7 +3937,10 @@
       "radiusShort": "Lingkaran {m} m",
       "settings": "Pengaturan klinik",
       "team": "Orang",
-      "unassignedHelp": "Orang-orang ini belum punya klinik, jadi tidak bisa absen masuk. Buka salah satunya untuk memilih kliniknya."
+      "unassignedHelp": "Orang-orang ini belum punya klinik, jadi tidak bisa absen masuk. Buka salah satunya untuk memilih kliniknya.",
+      "location": "Lokasi",
+      "locationHint": "Lokasi klinik yang mana, agar jadwal staf berlaku di sini.",
+      "noLocation": "Tidak ada"
     },
     "people": {
       "title": "Orang",
@@ -3992,7 +4024,8 @@
         "off": "Libur",
         "upcoming": "Terjadwal"
       },
-      "dayDetail": "Per hari"
+      "dayDetail": "Per hari",
+      "record": "Catatan"
     },
     "report": {
       "title": "Laporan kehadiran",
@@ -4066,7 +4099,9 @@
       "password_same_as_current": "Pilih kata sandi yang berbeda.",
       "not_pending": "Sudah diputuskan.",
       "phone_taken": "Ponsel ini sudah disetujui untuk orang lain.",
-      "already_reviewed": "Sudah ditinjau."
+      "already_reviewed": "Sudah ditinjau.",
+      "employee_taken": "Staf itu sudah punya akun absensi lain.",
+      "location_taken": "Tempat absensi lain sudah memakai lokasi itu."
     },
     "nextDay": "Hari berikutnya",
     "board": {
@@ -4106,6 +4141,16 @@
         "title": "Setujui ponsel mereka",
         "body": "Saat mereka masuk, cocokkan kode di ponselnya lalu setujui."
       }
+    },
+    "staff": {
+      "title": "Staf",
+      "linked": "Ini {name} di daftar staf. Sifnya mengikuti jadwal klinik, dan jamnya dihitung untuk gaji.",
+      "unlinked": "Belum ada di daftar staf, jadi jam ini tidak digaji. Pilih siapa orangnya, atau tambahkan.",
+      "person": "Staf",
+      "nobody": "Tidak ada di daftar staf",
+      "save": "Simpan",
+      "add": "Tambahkan ke Staf",
+      "addHelp": "Membuat data staf dengan nama ini. Jadwal mingguannya di sini menjadi jadwal kliniknya."
     }
   },
   "clinic": {
@@ -5416,7 +5461,8 @@
         "personal": "Data Pribadi",
         "setup": "Kepegawaian",
         "portfolio": "Portofolio",
-        "account": "Akun Masuk"
+        "account": "Akun Masuk",
+        "attendance": "Absensi"
       },
       "personal": "Data pribadi",
       "employment": "Kepegawaian",
@@ -5481,7 +5527,13 @@
       "addDay": "Tambah Hari",
       "working": "Masuk",
       "usualHours": "Kembali ke jam biasa",
-      "loginOnly": "Hanya Akun"
+      "loginOnly": "Hanya Akun",
+      "attendance": {
+        "none": "Belum ada akun absensi yang terhubung, jadi jam di sini berasal dari mesin absen.",
+        "link": "Akun Absensi",
+        "month": "Bulan ini: {days} hari, {hours} dikerjakan. Lembur menunggu: {pending}.",
+        "open": "Buka Catatan"
+      }
     },
     "info": {
       "name": "Nama",
@@ -6014,7 +6066,8 @@
         "whoCame": "Siapa yang datang",
         "withProduct": "Tiket dengan produk",
         "withheldTips": "Ditahan klinik",
-        "worth": "Nilai"
+        "worth": "Nilai",
+        "source": "Sumber"
       },
       "figure": {
         "afterSupplies": "Setelah bahan",
@@ -6108,7 +6161,8 @@
         "profit": "Gaji dihitung pada tanggal gajian dan pengeluaran pada tanggalnya. Biaya lain hanya muncul jika dicatat di Pengeluaran.",
         "ledger": "Pembayaran tercatat di \"Dibayar di muka\" sampai tiketnya ditutup. Debit dan kredit selalu sama.",
         "campaigns": "Pemesanan dihitung untuk kampanye jika dibuat dalam {days} hari setelah pesan dan belum ada kampanye lain yang lebih baru.",
-        "wagesHome": "Upah dihitung di lokasi utama tiap staf, juga untuk hari kerja di lokasi lain."
+        "wagesHome": "Upah dihitung di lokasi utama tiap staf, juga untuk hari kerja di lokasi lain.",
+        "attendanceHours": "Satu hari dihitung sekali: jam yang diisi manajer, kalau tidak ada maka aplikasi absensi (jam biasa dan lembur yang disetujui), kalau tidak ada maka mesin absen."
       },
       "names": {
         "sales_totals": {
@@ -6368,7 +6422,12 @@
       "addStar": "Tambah ke favorit",
       "removeStar": "Hapus dari favorit",
       "details": "Rincian",
-      "totals": "Total"
+      "totals": "Total",
+      "source": {
+        "manager": "Diisi manajer",
+        "attendance": "Aplikasi absensi",
+        "clock": "Mesin absen"
+      }
     },
     "done": "Selesai",
     "pick": {
@@ -6772,7 +6831,9 @@
       "outAt": "Keluar",
       "outHint": "Kosongkan bila masih bekerja.",
       "remove": "Hapus",
-      "keeps": "Jam semula tetap tersimpan di log aktivitas."
+      "keeps": "Jam semula tetap tersimpan di log aktivitas.",
+      "attendance": "Aplikasi absensi",
+      "replaced": "Tidak dihitung: memakai aplikasi absensi"
     },
     "payroll": {
       "runs": "Penggajian",
@@ -6890,7 +6951,13 @@
       "originalPrice": "Hitung komisi dari harga sebelum diskon",
       "period": "Periode Gaji",
       "payDayWas": "Tanggal Gajian: {date}",
-      "nobody": "Tidak ada yang digaji di sini."
+      "nobody": "Tidak ada yang digaji di sini.",
+      "warn": {
+        "open": "Buka",
+        "pendingOvertime": "{count} pengajuan lembur masih menunggu dan tidak akan dibayar.",
+        "openStretches": "{count} absen masuk belum ada absen pulang dan tidak akan dihitung.",
+        "unlinked": "{count} orang yang absen tidak ada di daftar staf, jadi tidak akan digaji."
+      }
     },
     "order": {
       "one": "Pesanan",

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useTranslations } from "next-intl";
-import { inputBase } from "@/components/ui";
+import { inputBase } from "./_ui/pieces";
 
 export type WeekDay = { weekday: number; mode: "work" | "off" | "inherit"; start: string; end: string };
 

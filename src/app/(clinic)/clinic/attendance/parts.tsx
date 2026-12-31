@@ -1,54 +1,48 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
+import { TitleBar } from "@/app/(clinic)/_ui/parts";
 import { getTranslations } from "next-intl/server";
 import { can, type Grant } from "@/lib/auth/permissions";
-import { Chip } from "@/components/ui";
+import { Chip } from "./_ui/pieces";
 import type { PersonStatus } from "@/lib/attendance/board";
 import { formatMinutes } from "@/lib/attendance/summary";
 
 /**
- * The attendance screens' own tabs. One menu entry opens the board; the rest
- * are a tap away and only shown to whoever may use them.
+ * The head of every attendance list: the area's name, its tabs, and a grey
+ * strip for what this tab can do. One menu entry opens the board; the rest are
+ * a tap away and only shown to whoever may use them.
  */
-export async function AttendanceNav({
+export async function AttendanceHead({
   grant,
-  current,
   waiting,
+  actions,
+  children,
 }: {
   grant: Grant;
-  current: "board" | "review" | "report" | "clinics";
   waiting?: number;
+  actions?: ReactNode;
+  children?: ReactNode;
 }) {
-  const t = await getTranslations("attendance.nav");
+  const t = await getTranslations("attendance");
   const tabs = [
-    { key: "board", href: "/attendance", show: true },
-    { key: "review", href: "/attendance/review", show: can(grant, "attendance.approve") },
-    { key: "report", href: "/attendance/report", show: true },
-    { key: "clinics", href: "/attendance/clinics", show: true },
-  ] as const;
+    { key: "board", href: "/clinic/attendance", show: can(grant, "attendance.view") },
+    { key: "review", href: "/clinic/attendance/review", show: can(grant, "attendance.approve") },
+    { key: "report", href: "/clinic/attendance/hours", show: can(grant, "attendance.view") },
+    { key: "clinics", href: "/clinic/attendance/places", show: can(grant, "attendance.view") },
+  ];
   return (
-    <nav aria-label={t("label")} className="mb-6 flex gap-1.5 overflow-x-auto pb-1 print:hidden">
-      {tabs
-        .filter((tab) => tab.show)
-        .map((tab) => (
-          <Link
-            key={tab.key}
-            href={tab.href}
-            aria-current={tab.key === current ? "page" : undefined}
-            className={`inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full px-4 text-sm font-medium transition-colors ${
-              tab.key === current
-                ? "bg-accent text-accent-contrast"
-                : "border border-rule bg-surface text-muted hover:text-accent"
-            }`}
-          >
-            {t(tab.key)}
-            {tab.key === "review" && waiting ? (
-              <span className="tabular rounded-full bg-critical px-1.5 text-xs text-white">{waiting}</span>
-            ) : null}
-          </Link>
-        ))}
-    </nav>
+    <TitleBar
+      title={t("title")}
+      actions={actions}
+      tabs={tabs.filter((tab) => tab.show).map((tab) => ({ href: tab.href, label: t(`nav.${tab.key}`), badge: tab.key === "review" ? waiting : undefined }))}
+    >
+      {children}
+    </TitleBar>
   );
 }
+
+/** Where a list's cards stand, under its head. */
+export const body = "mx-auto w-full max-w-6xl p-3 sm:px-5 sm:py-5";
 
 const STATUS_TONE: Record<PersonStatus, "neutral" | "accent" | "critical" | "warning" | "notice"> = {
   in: "accent",
@@ -86,10 +80,10 @@ export async function SetupGuide({
 }) {
   const t = await getTranslations("attendance.setup");
   const steps = [
-    { key: "clinic", href: "/attendance/clinics/new", done: done.clinic },
-    { key: "people", href: "/attendance/people/new", done: done.people },
-    { key: "invite", href: "/attendance/clinics#invite", done: done.invited },
-    { key: "approve", href: "/attendance/review", done: done.approved },
+    { key: "clinic", href: "/clinic/attendance/places/new", done: done.clinic },
+    { key: "people", href: "/clinic/attendance/people/new", done: done.people },
+    { key: "invite", href: "/clinic/attendance/places#invite", done: done.invited },
+    { key: "approve", href: "/clinic/attendance/review", done: done.approved },
   ] as const;
   const next = steps.find((s) => !s.done)?.key;
   return (

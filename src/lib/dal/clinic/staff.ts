@@ -19,8 +19,7 @@ import { CLINIC_REPORTS } from "@/lib/clinic/reporting/catalogue";
 import { minutesFrom } from "@/lib/clinic/scheduling";
 import {
   archivePayProfile, nextPeriod, recalculatePayroll, runPayroll, saveEmployeePay, savePayExceptions, savePayProfile, voidPayroll,
-  type EmployeePayInput, type ExceptionInput, type PayrollInput, type PayRules,
-} from "@/lib/clinic/payroll";
+  type EmployeePayInput, type ExceptionInput, type PayrollInput, type PayRules, payrollWarnings, workedDays } from "@/lib/clinic/payroll";
 import { clockIn, clockOut, entryMinutes, saveTimeEntry, voidTimeEntry, type EntryInput } from "@/lib/clinic/timeclock";
 import { addDays, pharmacyTimezone, today } from "@/lib/format/date";
 import { createUser, setUserStatus } from "../users";
@@ -236,7 +235,15 @@ export async function listTime(filter: { from: string; to: string; employeeId?: 
           .where(eq(clinicEmployees.active, true)).orderBy(asc(clinicEmployees.displayName))
       : Promise.resolve([]),
   ]);
-  return { rows, people, mayEdit: all };
+  // What attendance check-ins count for, on the days they are what is paid.
+  const paid = await workedDays(db, filter.from, filter.to, only || undefined);
+  const ids = [...paid].filter(([, days]) => days.some((day) => day.source === "attendance")).map(([id]) => id);
+  const names = ids.length
+    ? await db.select({ id: clinicEmployees.userId, name: clinicEmployees.displayName }).from(clinicEmployees).where(inArray(clinicEmployees.userId, ids))
+    : [];
+  const attended = names.flatMap((person) =>
+    paid.get(person.id)!.flatMap((day) => (day.source === "attendance" ? [{ userId: person.id, name: person.name, day: day.day, minutes: day.minutes }] : [])));
+  return { rows, attended, people, mayEdit: all };
 }
 export type TimeRow = Awaited<ReturnType<typeof listTime>>["rows"][number];
 
@@ -308,6 +315,14 @@ export type PayrollRun = NonNullable<Awaited<ReturnType<typeof readPayroll>>>;
 
 const runAudit = (action: string) => (r: { id: string; fromDay: string; toDay: string }) =>
   ({ action, entityType: "payrolls", entityId: r.id, after: { from: r.fromDay, to: r.toDay } });
+
+/** What a run over these days would leave out, to be read before it is made. */
+export async function readPayrollWarnings(from: string, to: string) {
+  const { db } = await clinicRead("clinic.payroll");
+  const day = /^\d{4}-\d{2}-\d{2}$/u;
+  if (!day.test(from) || !day.test(to) || from > to) return { pendingOvertime: 0, openStretches: 0, unlinked: 0 };
+  return payrollWarnings(db, from, to);
+}
 
 export async function createPayroll(input: PayrollInput) {
   return (await clinicWrite("clinic.payroll", (tx, s) => runPayroll(tx, input, s.user.id), runAudit("payroll_run"))).id;

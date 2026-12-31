@@ -217,7 +217,7 @@ describe("the menu and the locations", () => {
     expect(chosen.main.length + chosen.more.length).toBe(NAV.length);
     // Somebody who may open none of the chosen ones is not left without a menu.
     const theirs = NAV.filter((e) => ["book", "reports"].includes(e.key));
-    expect(splitNav(theirs, ["payroll"]).main.map((e) => e.key)).toEqual(["book"]);
+    expect(splitNav(theirs, ["payroll"]).main.map((e) => e.key)).toEqual(["book", "reports"]);
   });
   it("names every screen in the menu", () => {
     for (const { key } of NAV) expect((en.clinic.nav as Record<string, string>)[key], key).toBeTruthy();

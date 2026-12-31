@@ -763,7 +763,16 @@
       "marginRate": "Margin",
       "atRisk": "Stock value at risk",
       "atRiskHint": "Expired or expiring within 30 days. Already expired: {expired}. Written off in the last 30 days: {loss}."
-    }
+    },
+    "attendance": {
+      "in": "Checked in now",
+      "present": "Came today",
+      "late": "Late",
+      "absent": "Missing",
+      "none": "Nobody is set up for attendance yet."
+    },
+    "appointmentsNone": "No appointments today.",
+    "customize": "Customize"
   },
   "returns": {
     "title": "Return",
@@ -3615,7 +3624,27 @@
       "recent_sales": "Latest sales",
       "recent_salesHint": "The last six receipts. A cashier without view-all sees only their own.",
       "money_overview": "Profit and stock value",
-      "money_overviewHint": "Gross profit, margin, stock value and value at risk of expiry. Contains cost prices."
+      "money_overviewHint": "Gross profit, margin, stock value and value at risk of expiry. Contains cost prices.",
+      "clinic_productivity": "Productivity",
+      "clinic_productivityHint": "How much of the rostered time was booked.",
+      "clinic_sales": "Sales",
+      "clinic_salesHint": "Services and products sold, against the goals.",
+      "clinic_types": "Appointment types",
+      "clinic_typesHint": "Visits and takings by where they came from.",
+      "clinic_benchmarks": "Benchmarks",
+      "clinic_benchmarksHint": "Rebooking and average spend, against the goals.",
+      "clinic_leaderboard": "Leaderboard",
+      "clinic_leaderboardHint": "Who leads in productivity and average sale.",
+      "clinic_counts": "Bookings",
+      "clinic_countsHint": "Appointments, new patients and online requests.",
+      "clinic_retention": "Retention",
+      "clinic_retentionHint": "How many patients came back.",
+      "clinic_visits": "Visits",
+      "clinic_visitsHint": "Tickets, no-shows and cancellations.",
+      "appointments_today": "Today's appointments",
+      "appointments_todayHint": "Who is booked today, in order.",
+      "attendance_today": "Attendance today",
+      "attendance_todayHint": "Who is checked in, late or missing."
     }
   },
   "alertRules": {
@@ -3908,7 +3937,10 @@
       "radiusShort": "{m} m circle",
       "settings": "Clinic settings",
       "team": "People",
-      "unassignedHelp": "These people have no clinic, so they cannot check in. Open one to choose their clinic."
+      "unassignedHelp": "These people have no clinic, so they cannot check in. Open one to choose their clinic.",
+      "location": "Location",
+      "locationHint": "Which of the clinic's locations this is, so staff schedules apply here.",
+      "noLocation": "None"
     },
     "people": {
       "title": "People",
@@ -3992,7 +4024,8 @@
         "off": "Off",
         "upcoming": "Scheduled"
       },
-      "dayDetail": "Day by day"
+      "dayDetail": "Day by day",
+      "record": "Record"
     },
     "report": {
       "title": "Attendance report",
@@ -4066,7 +4099,9 @@
       "password_same_as_current": "Choose a different password.",
       "not_pending": "Already decided.",
       "phone_taken": "This phone is already approved for someone else.",
-      "already_reviewed": "Already reviewed."
+      "already_reviewed": "Already reviewed.",
+      "employee_taken": "That staff member already has another attendance account.",
+      "location_taken": "Another attendance place is already set to that location."
     },
     "nextDay": "Next day",
     "board": {
@@ -4106,6 +4141,16 @@
         "title": "Approve their phones",
         "body": "When they sign in, check the code on their phone and approve it."
       }
+    },
+    "staff": {
+      "title": "Staff Member",
+      "linked": "This is {name} on the staff list. Their shifts are the clinic schedule, and their hours count towards pay.",
+      "unlinked": "Not on the staff list, so these hours are not paid. Pick who this is, or add them.",
+      "person": "Staff Member",
+      "nobody": "Not on the staff list",
+      "save": "Save",
+      "add": "Add To Staff",
+      "addHelp": "Makes a staff record with this name. Their week here becomes their clinic schedule."
     }
   },
   "clinic": {
@@ -5416,7 +5461,8 @@
         "personal": "Personal Info",
         "setup": "Employment Setup",
         "portfolio": "Portfolio",
-        "account": "Sign-In"
+        "account": "Sign-In",
+        "attendance": "Attendance"
       },
       "personal": "Personal info",
       "employment": "Employment",
@@ -5481,7 +5527,13 @@
       "addDay": "Add Day",
       "working": "Working",
       "usualHours": "Back to usual hours",
-      "loginOnly": "Account Only"
+      "loginOnly": "Account Only",
+      "attendance": {
+        "none": "No attendance account is linked, so hours here come from the time clock.",
+        "link": "Attendance Accounts",
+        "month": "This month: {days} days, {hours} worked. {pending} overtime waiting.",
+        "open": "Open Record"
+      }
     },
     "info": {
       "name": "Name",
@@ -6014,7 +6066,8 @@
         "whoCame": "Who came",
         "withProduct": "Tickets with a product",
         "withheldTips": "Held by the clinic",
-        "worth": "Value"
+        "worth": "Value",
+        "source": "Source"
       },
       "figure": {
         "afterSupplies": "After supplies",
@@ -6108,7 +6161,8 @@
         "profit": "Pay counts on the pay day and expenses on their own date. Other business costs appear only if they were entered under Expenses.",
         "ledger": "Payments wait under \"Paid ahead\" until their ticket is closed. Debits and credits always match.",
         "campaigns": "A booking counts for a campaign when it was made within {days} days of the message and no later campaign reached that client first.",
-        "wagesHome": "Wages are counted at the location each employee belongs to, also for days worked elsewhere."
+        "wagesHome": "Wages are counted at the location each employee belongs to, also for days worked elsewhere.",
+        "attendanceHours": "A day is counted once: hours a manager entered, else the attendance app (regular time and approved overtime), else the time clock."
       },
       "names": {
         "sales_totals": {
@@ -6368,7 +6422,12 @@
       "addStar": "Add to favorites",
       "removeStar": "Remove from favorites",
       "details": "Details",
-      "totals": "Totals"
+      "totals": "Totals",
+      "source": {
+        "manager": "Entered by a manager",
+        "attendance": "Attendance app",
+        "clock": "Time clock"
+      }
     },
     "done": "Done",
     "pick": {
@@ -6772,7 +6831,9 @@
       "outAt": "Out",
       "outHint": "Empty if they are still working.",
       "remove": "Remove",
-      "keeps": "The original times stay in the activity log."
+      "keeps": "The original times stay in the activity log.",
+      "attendance": "Attendance app",
+      "replaced": "Not counted: attendance app used"
     },
     "payroll": {
       "runs": "Payroll",
@@ -6890,7 +6951,13 @@
       "originalPrice": "Use the price before discounts for commission",
       "period": "Pay Period",
       "payDayWas": "Pay Date: {date}",
-      "nobody": "Nobody was paid in this one."
+      "nobody": "Nobody was paid in this one.",
+      "warn": {
+        "open": "Open",
+        "pendingOvertime": "Overtime claims still waiting, which will not be paid: {count}.",
+        "openStretches": "Check-ins with no check-out yet, which will not be counted: {count}.",
+        "unlinked": "People who checked in but are not on the staff list, so will not be paid: {count}."
+      }
     },
     "order": {
       "one": "Order",

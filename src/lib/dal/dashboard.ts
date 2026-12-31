@@ -1,6 +1,6 @@
 import "server-only";
 
-import { asc, sql } from "drizzle-orm";
+import { asc, ne, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { userPermissions, users } from "@/db/schema";
 import { recordAudit } from "@/lib/audit";
@@ -64,6 +64,8 @@ export async function dashboardAccounts(): Promise<DashboardAccount[]> {
       status: users.status,
     })
     .from(users)
+    // An attendance account has no first screen to arrange.
+    .where(ne(users.kind, "attendee"))
     .orderBy(sql`${users.isOwner} desc`, asc(users.fullName));
 
   const granted = await db

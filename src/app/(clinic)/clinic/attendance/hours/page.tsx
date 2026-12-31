@@ -6,15 +6,15 @@ import { requirePermission } from "@/lib/dal/session";
 import { getSettings } from "@/lib/dal/settings";
 import { formatDate, formatDateTime } from "@/lib/format/date";
 import { resolveRange } from "@/lib/reports/catalogue";
-import { Card, Chip, EmptyState, PageHeader, Th } from "@/components/ui";
-import { PrintLetterhead, RangePicker, ReportActions } from "../../reports/RangePicker";
-import { AttendanceNav, Hours } from "../parts";
+import { Card, Chip, EmptyState, Th } from "../_ui/pieces";
+import { PrintLetterhead, RangePicker, ReportActions } from "@/app/(app)/reports/RangePicker";
+import { AttendanceHead, body, Hours } from "../parts";
 
 /**
  * A period added up per person: days worked and missed, lateness, hours and
  * overtime. A table on paper and on a wide screen, cards on a phone.
  */
-export default async function AttendanceReportPage({ searchParams }: PageProps<"/attendance/report">) {
+export default async function AttendanceReportPage({ searchParams }: PageProps<"/clinic/attendance/hours">) {
   const session = await requirePermission("attendance.view");
   const settings = await getSettings();
   const t = await getTranslations();
@@ -41,15 +41,15 @@ export default async function AttendanceReportPage({ searchParams }: PageProps<"
         period={period}
         printedBy={t("reports.printedBy", { name: session.user.fullName, when: formatDateTime(new Date(), locale) })}
       />
-      <div className="print:hidden">
-        <PageHeader
-          title={t("attendance.report.title")}
-          subtitle={period}
-          actions={<ReportActions basePath="/attendance/report" from={range.from} to={range.to} preset={range.preset} />}
-        />
-        <AttendanceNav grant={session.grant} current="report" waiting={waiting} />
-        <RangePicker basePath="/attendance/report" preset={range.preset} from={range.from} to={range.to} />
-      </div>
+      <AttendanceHead
+        grant={session.grant}
+        waiting={waiting}
+        actions={<ReportActions basePath="/attendance/report" from={range.from} to={range.to} preset={range.preset} />}
+      >
+        <RangePicker basePath="/clinic/attendance/hours" preset={range.preset} from={range.from} to={range.to} />
+        <p className="text-sm text-muted">{period}</p>
+      </AttendanceHead>
+      <div className={body}>
 
       {rows.length === 0 ? (
         <EmptyState title={t("attendance.people.empty")} body={t("attendance.people.emptyBody")} />
@@ -58,7 +58,7 @@ export default async function AttendanceReportPage({ searchParams }: PageProps<"
           <ul className="flex flex-col gap-3 @4xl:hidden print:hidden">
             {rows.map((r) => (
               <li key={r.userId}>
-                <Link href={`/attendance/people/${r.userId}`}>
+                <Link href={`/clinic/attendance/people/${r.userId}`}>
                   <Card className="p-4">
                     <div className="flex items-start justify-between gap-2">
                       <div>
@@ -109,7 +109,7 @@ export default async function AttendanceReportPage({ searchParams }: PageProps<"
                   <tr key={r.userId} className="border-b border-rule last:border-0">
                     <td className="px-3 py-2.5 text-muted">{r.clinicName}</td>
                     <td className="px-3 py-2.5">
-                      <Link href={`/attendance/people/${r.userId}`} className="hover:text-accent">
+                      <Link href={`/clinic/attendance/people/${r.userId}`} className="hover:text-accent">
                         {r.fullName}
                       </Link>
                     </td>
@@ -130,6 +130,7 @@ export default async function AttendanceReportPage({ searchParams }: PageProps<"
           <p className="mt-3 text-xs text-faint">{t("attendance.export.note")}</p>
         </div>
       )}
+      </div>
     </>
   );
 }

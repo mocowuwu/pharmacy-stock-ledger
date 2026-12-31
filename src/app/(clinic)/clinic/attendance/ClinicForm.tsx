@@ -2,9 +2,10 @@
 
 import { useActionState, useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
-import { Alert, Card, Field, SectionHeading, buttonPrimaryLarge, buttonSecondary, inputClass } from "@/components/ui";
+import { Alert, Card, Field, SectionHeading, buttonPrimary, buttonSecondary, inputClass } from "./_ui/pieces";
 import { saveClinicAction, type AttendanceFormState } from "./actions";
 import { WeekEditor, type WeekDay } from "./WeekEditor";
+import { SaveBar } from "@/app/(clinic)/_ui/parts";
 
 export type ClinicValues = {
   id: string | null;
@@ -19,6 +20,8 @@ export type ClinicValues = {
   outsideLimitMinutes: string;
   pingMinutes: string;
   timezone: string;
+  /** The location on the clinic's side that this is, or blank. */
+  branchId: string;
 };
 
 /**
@@ -28,7 +31,9 @@ export type ClinicValues = {
  * am") or be pasted from a map; "check on a map" opens what was typed so a
  * slipped digit is seen before anyone is turned away at the door.
  */
-export function ClinicForm({ values, week, zones }: { values: ClinicValues; week: WeekDay[]; zones: Array<{ zone: string; label: string }> }) {
+export function ClinicForm({ values, week, zones, places }: {
+  values: ClinicValues; week: WeekDay[]; zones: Array<{ zone: string; label: string }>; places: Array<{ id: string; name: string }>;
+}) {
   const t = useTranslations("attendance");
   const [state, action, pending] = useActionState<AttendanceFormState, FormData>(saveClinicAction, {});
   const [lat, setLat] = useState(values.latitude);
@@ -87,6 +92,16 @@ export function ClinicForm({ values, week, zones }: { values: ClinicValues; week
         <Field label={t("clinics.address")}>
           <input name="address" defaultValue={values.address} className={inputClass} maxLength={200} />
         </Field>
+        {places.length > 0 && (!values.branchId || places.some((p) => p.id === values.branchId)) ? (
+          <Field label={t("clinics.location")} hint={t("clinics.locationHint")} error={err("branchId")}>
+            <select name="branchId" defaultValue={values.branchId} className={inputClass}>
+              <option value="">{t("clinics.noLocation")}</option>
+              {places.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </Field>
+        ) : (
+          <input type="hidden" name="branchId" value={values.branchId} />
+        )}
       </Card>
 
       <Card className="flex flex-col gap-4 p-5">
@@ -181,11 +196,11 @@ export function ClinicForm({ values, week, zones }: { values: ClinicValues; week
         <WeekEditor initial={week} allowInherit={false} />
       </Card>
 
-      <div className="sticky bottom-0 z-10 -mx-1 bg-background/90 px-1 py-3 backdrop-blur">
-        <button type="submit" className={buttonPrimaryLarge} disabled={pending}>
+      <SaveBar>
+        <button type="submit" className={buttonPrimary} disabled={pending}>
           {pending ? t("saving") : t("clinics.save")}
         </button>
-      </div>
+      </SaveBar>
     </form>
   );
 }

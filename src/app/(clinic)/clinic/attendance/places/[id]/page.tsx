@@ -4,15 +4,18 @@ import { getTranslations } from "next-intl/server";
 import { can } from "@/lib/auth/permissions";
 import { getClinic, listAttendees } from "@/lib/dal/attendance";
 import { requirePermission } from "@/lib/dal/session";
-import { Alert, Card, Chip, PageHeader, SummaryRow, buttonSecondary } from "@/components/ui";
+import { Alert, Card, Chip, SummaryRow, buttonSecondary } from "../../_ui/pieces";
 import { Avatar } from "../../_ui/bits";
 import { weekSummary } from "../../_ui/week-summary";
 import { formatClock } from "@/lib/attendance/schedule";
 import { archiveClinicAction } from "../../actions";
 import { ClinicForm } from "../../ClinicForm";
 import { timezoneChoices, weekForEditor } from "../../clinic-values";
+import { RecordBar } from "@/app/(clinic)/_ui/parts";
+import { body } from "../../parts";
+import { clinicChoices } from "@/lib/dal/branches";
 
-export default async function ClinicPage({ params, searchParams }: PageProps<"/attendance/clinics/[id]">) {
+export default async function ClinicPage({ params, searchParams }: PageProps<"/clinic/attendance/places/[id]">) {
   const session = await requirePermission("attendance.view");
   const t = await getTranslations("attendance");
   const { id } = await params;
@@ -26,13 +29,15 @@ export default async function ClinicPage({ params, searchParams }: PageProps<"/a
 
   return (
     <>
-      <Link href="/attendance/clinics" className="mb-4 inline-flex min-h-11 items-center gap-1.5 text-sm text-muted hover:text-accent">
-        ‹ {t("nav.clinics")}
-      </Link>
-      <PageHeader
+      <RecordBar
+        close="/clinic/attendance/places"
+        over={t("nav.clinics")}
         title={clinic.name}
-        subtitle={clinic.archivedAt ? t("clinics.archivedNote") : hours.length > 0 ? hours.join(" · ") : t("clinics.noHours")}
       />
+      <div className={body}>
+      <p className="mb-5 text-sm text-muted">
+        {clinic.archivedAt ? t("clinics.archivedNote") : hours.length > 0 ? hours.join(" · ") : t("clinics.noHours")}
+      </p>
       {query.saved === "1" && <Alert tone="notice" className="mb-5">{t("clinics.saved")}</Alert>}
       {typeof query.error === "string" && <Alert className="mb-5">{t(`errors.${query.error as "unknown"}`)}</Alert>}
 
@@ -42,7 +47,7 @@ export default async function ClinicPage({ params, searchParams }: PageProps<"/a
             {t("clinics.team")} <span className="font-normal text-faint tabular">{staff.length}</span>
           </h2>
           {canManage && !clinic.archivedAt && (
-            <Link href={`/attendance/people/new?clinic=${clinic.id}`} className="inline-flex min-h-11 items-center text-sm font-medium text-accent">
+            <Link href={`/clinic/attendance/people/new?clinic=${clinic.id}`} className="inline-flex min-h-11 items-center text-sm font-medium text-accent">
               + {t("clinics.addPersonShort")}
             </Link>
           )}
@@ -54,7 +59,7 @@ export default async function ClinicPage({ params, searchParams }: PageProps<"/a
             {staff.map((person) => (
               <Link
                 key={person.id}
-                href={`/attendance/people/${person.id}`}
+                href={`/clinic/attendance/people/${person.id}`}
                 className="flex min-h-14 items-center gap-3 px-5 py-2.5 hover:bg-surface-2/60"
               >
                 <Avatar name={person.fullName} muted={person.status === "suspended"} />
@@ -93,9 +98,11 @@ export default async function ClinicPage({ params, searchParams }: PageProps<"/a
             outsideLimitMinutes: String(clinic.outsideLimitMinutes),
             pingMinutes: String(clinic.pingMinutes),
             timezone: clinic.timezone,
+            branchId: clinic.branchId ?? "",
           }}
           week={weekForEditor(week, "off")}
           zones={timezoneChoices()}
+          places={(await clinicChoices()).clinics}
         />
       ) : (
         <Card className="flex flex-col gap-2 p-5">
@@ -128,6 +135,7 @@ export default async function ClinicPage({ params, searchParams }: PageProps<"/a
           <button className={buttonSecondary}>{clinic.archivedAt ? t("clinics.restore") : t("clinics.archive")}</button>
         </form>
       )}
+      </div>
     </>
   );
 }
