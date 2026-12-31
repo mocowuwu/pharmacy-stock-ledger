@@ -5,11 +5,13 @@ import type { ReactNode } from "react";
 import { AWAY_DAYS } from "@/lib/clinic/reporting/clients";
 import { goalFor } from "@/lib/clinic/reporting/dashboard";
 import { clinicDashboard } from "@/lib/dal/clinic/reports";
+import { clinicChoices } from "@/lib/dal/branches";
 import { requirePermission } from "@/lib/dal/session";
 import { getSettings } from "@/lib/dal/settings";
 import { daysBetween } from "@/lib/format/date";
 import { formatMoney } from "@/lib/format/money";
 import { resolveRange } from "@/lib/reports/catalogue";
+import { FilterSelect } from "../../_ui/lists";
 import { Columns, Dial, niceEnd, Rod } from "./charts";
 import { Goals } from "./Goals";
 import { RunFor } from "./RunFor";
@@ -37,7 +39,7 @@ export default async function ClinicDashboardPage({ searchParams }: PageProps<"/
   const query = await searchParams;
   const text = (key: string) => (typeof query[key] === "string" ? (query[key] as string) : undefined);
   const range = resolveRange({ preset: text("preset") ?? "today", from: text("from"), to: text("to") });
-  const d = await clinicDashboard(range);
+  const [d, places] = [await clinicDashboard(range, text("clinic")), await clinicChoices()];
   const number = new Intl.NumberFormat(locale);
   const brief = new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 });
   const hours = (minutes: number) => number.format(Math.round(minutes / 6) / 10);
@@ -64,8 +66,11 @@ export default async function ClinicDashboardPage({ searchParams }: PageProps<"/
     <div className="flex-1 bg-[#e2e2e2] pb-6">
       <h1 className="sr-only">{t("clinic.nav.dashboard")}</h1>
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-4">
-        <RunFor value={range} length={daysBetween(range.from, range.to) + 1} />
-        {d.mayGoals && <Goals goals={d.goals} />}
+        <div className="flex flex-wrap items-center gap-2 [&_select]:bg-white">
+          <RunFor value={range} length={daysBetween(range.from, range.to) + 1} />
+          {d.clinic && <FilterSelect name="clinic" label={t("clinic.branch.one")} usual={places.open} options={[...places.clinics.map((c) => ({ value: c.id, label: c.name })), { value: "all", label: t("clinic.branch.all") }]} />}
+        </div>
+        {d.mayGoals && d.clinic !== "all" && <Goals goals={d.goals} />}
       </div>
       <div className="grid grid-cols-1 gap-3.5 px-3 sm:px-4 lg:grid-cols-[1fr_2.05fr_1fr]">
         <Card title={t("clinic.dash.productivity")}>

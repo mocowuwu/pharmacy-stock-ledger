@@ -3,6 +3,7 @@ import "server-only";
 import { and, desc, eq, inArray, lte, or, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { batches, disposals, items, suppliers, users } from "@/db/schema";
+import { onMyShelves } from "./branches";
 import { assertPermission } from "./session";
 import { recordAudit } from "@/lib/audit";
 import { disposeStock, type DisposeRequest } from "@/lib/stock/disposal";
@@ -23,7 +24,7 @@ export type CreateDisposalRequest = Omit<DisposeRequest, "actorId">;
  * queue.
  */
 export async function disposableBatches() {
-  await assertPermission("stock.dispose");
+  const { branch } = await assertPermission("stock.dispose");
   const db = await getDb();
 
   return db
@@ -47,6 +48,7 @@ export async function disposableBatches() {
     .innerJoin(suppliers, eq(suppliers.id, batches.supplierId))
     .where(
       and(
+        eq(batches.branchId, branch.shelfId),
         sql`${batches.qtyRemaining} > 0`,
         or(
           inArray(batches.status, ["expired", "quarantined"]),
@@ -62,7 +64,7 @@ export async function disposableBatches() {
 
 /** One batch, with enough context to confirm what is about to be destroyed. */
 export async function batchForDisposal(batchId: string) {
-  await assertPermission("stock.dispose");
+  const session = await assertPermission("stock.dispose");
   const db = await getDb();
 
   const [row] = await db
@@ -84,7 +86,7 @@ export async function batchForDisposal(batchId: string) {
     .from(batches)
     .innerJoin(items, eq(items.id, batches.itemId))
     .innerJoin(suppliers, eq(suppliers.id, batches.supplierId))
-    .where(eq(batches.id, batchId))
+    .where(and(eq(batches.id, batchId), onMyShelves(session, batches.branchId)))
     .limit(1);
 
   return row ?? null;
@@ -93,6 +95,9 @@ export async function batchForDisposal(batchId: string) {
 export async function createDisposal(request: CreateDisposalRequest) {
   const session = await assertPermission("stock.dispose");
   const db = await getDb();
+  if (!(await batchForDisposal(request.batchId))) {
+    throw new LedgerError("batch_not_found", "That batch does not exist.");
+  }
 
   const result = await db.transaction(async (tx) =>
     disposeStock(tx as unknown as typeof db, {
@@ -146,7 +151,7 @@ export async function witnessOptions() {
  * should not change depending on how many rows the screen happened to fetch.
  */
 export async function recentDisposalLoss(days = 30) {
-  await assertPermission("stock.dispose");
+  const { branch } = await assertPermission("stock.dispose");
   const db = await getDb();
   const [row] = await db
     .select({
@@ -154,13 +159,14 @@ export async function recentDisposalLoss(days = 30) {
       count: sql<number>`count(*)::int`,
     })
     .from(disposals)
-    .where(sql`${disposals.disposedAt} >= current_date - make_interval(days => ${days})`);
+    .innerJoin(batches, eq(batches.id, disposals.batchId))
+    .where(sql`${batches.branchId} = ${branch.shelfId} and ${disposals.disposedAt} >= current_date - make_interval(days => ${days})`);
   return { value: Number(row?.value ?? 0), count: row?.count ?? 0 };
 }
 
 /** The disposal record, most recent first. Feeds the expiry-loss report later. */
 export async function listDisposals(limit = 100) {
-  await assertPermission("stock.dispose");
+  const { branch } = await assertPermission("stock.dispose");
   const db = await getDb();
 
   return db
@@ -184,6 +190,7 @@ export async function listDisposals(limit = 100) {
     .innerJoin(batches, eq(batches.id, disposals.batchId))
     .innerJoin(items, eq(items.id, batches.itemId))
     .innerJoin(users, eq(users.id, disposals.disposedBy))
+    .where(eq(batches.branchId, branch.shelfId))
     .orderBy(desc(disposals.disposedAt))
     .limit(limit);
 }

@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { getLocale, getTranslations } from "next-intl/server";
 import { PrintLetterhead } from "@/app/(app)/reports/RangePicker";
 import { buildExportModel, type ExportTable } from "@/app/(app)/reports/[report]/export/model";
+import { reportPlace } from "@/lib/dal/branches";
 import { requirePermission } from "@/lib/dal/session";
 import { getSettings } from "@/lib/dal/settings";
 import { formatDate, formatDateTime } from "@/lib/format/date";
@@ -13,7 +14,7 @@ import { Bars } from "../../../../reports/_ui/Bars";
 import { ReportTable } from "../../../../reports/_ui/ReportTable";
 import { Downloads } from "../../../../../_ui/Downloads";
 import { Head } from "../../../../../_ui/Head";
-import { RangeFilter } from "../../../../../_ui/lists";
+import { FilterSelect, RangeFilter } from "../../../../../_ui/lists";
 import { plain } from "../../../../../_ui/styles";
 
 export async function generateMetadata({ params }: PageProps<"/clinic/products/reports/[report]">): Promise<Metadata> {
@@ -32,12 +33,13 @@ export default async function StockReportPage({ params, searchParams }: PageProp
   if (!isReportSlug(report)) notFound();
   const session = await requirePermission(REPORT_PERMISSION[report]);
   // Read first: it sets the timezone the dates below are worked out in.
-  const settings = await getSettings();
+  await getSettings();
   const [t, locale, query] = [await getTranslations(), (await getLocale()) as "id" | "en", await searchParams];
   const text = (key: string) => (typeof query[key] === "string" ? (query[key] as string) : undefined);
   const range = resolveRange({ preset: text("preset"), from: text("from"), to: text("to") });
   const item = report === "movements" && isUuid(query.item) ? query.item : undefined;
-  const model = await buildExportModel(t, report, range, item);
+  const place = await reportPlace(text("clinic"));
+  const model = await buildExportModel(t, report, range, item, place.clinic);
   // The shelf as it stands now has no period.
   const dated = report !== "valuation";
   const day = (from: string, to: string) => (from === to ? formatDate(from, locale) : `${formatDate(from, locale)} – ${formatDate(to, locale)}`);
@@ -61,16 +63,17 @@ export default async function StockReportPage({ params, searchParams }: PageProp
       <style>{"@media print { @page { size: A4; margin: 14mm; } }"}</style>
       <Head
         title={title} hint={t(`reports.blurb.${report}`)}
-        end={<Downloads href={`/reports/${report}/export?${new URLSearchParams({ from: range.from, to: range.to, ...(item && { item }) })}`} />}
+        end={<Downloads href={`/reports/${report}/export?${new URLSearchParams({ from: range.from, to: range.to, ...(item && { item }), ...(place.clinic && { clinic: place.clinic }) })}`} />}
       >
         {dated ? <RangeFilter preset={range.preset} from={range.from} to={range.to} options={PRESETS.map((p) => ({ value: p, label: t(`reports.preset.${p}`) }))} /> : <span className="text-sm">{period}</span>}
+        {place.clinics.length > 0 && <FilterSelect name="clinic" label={t("clinic.branch.one")} usual={place.clinics.some((c) => c.id === session.branch.id) ? session.branch.id : ""} options={[...place.clinics.map((c) => ({ value: c.id, label: c.name })), { value: "all", label: t("clinic.branch.all") }]} />}
       </Head>
       <div className="flex flex-col gap-5 p-3 sm:p-6 print:block print:p-0">
-        <PrintLetterhead business={settings.businessName || t("app.name")} address={settings.businessAddress} title={title} period={period} printedBy={t("reports.printedBy", { name: session.user.fullName, when: formatDateTime(new Date(), locale) })} />
+        <PrintLetterhead business={place.business || t("app.name")} address={place.address} title={[title, place.all && t("clinic.branch.all")].filter(Boolean).join(" · ")} period={period} printedBy={t("reports.printedBy", { name: session.user.fullName, when: formatDateTime(new Date(), locale) })} />
         {item && (
           <p className="flex flex-wrap items-center gap-2 text-sm">
             {t("clinic.stock.onlyProduct", { name: String(model.tables[1].rows[0]?.[1] ?? "") })}
-            <Link href={`/clinic/products/reports/movements?from=${range.from}&to=${range.to}`} className={plain}>{t("clinic.stock.allProducts")}</Link>
+            <Link href={`/clinic/products/reports/movements?from=${range.from}&to=${range.to}${place.clinic ? `&clinic=${place.clinic}` : ""}`} className={plain}>{t("clinic.stock.allProducts")}</Link>
           </p>
         )}
         {drawn && drawnAt > 0 && <Bars table={drawn} title={drawn.columns[drawnAt].label} at={drawnAt} />}

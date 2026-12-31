@@ -9,7 +9,7 @@ import {
 } from "@/lib/clinic/drawer";
 import { loadOptions } from "@/lib/clinic/options";
 import { pharmacyTimezone } from "@/lib/format/date";
-import { clinicRead, clinicWrite } from "./write";
+import { assertMine, clinicRead, clinicWrite } from "./write";
 
 /** The cash drawer, tips held for staff, and what the clinic spends. */
 
@@ -18,20 +18,20 @@ import { clinicRead, clinicWrite } from "./write";
 export async function readDrawer() {
   const { db, session } = await clinicRead("clinic.drawer");
   const [now, counts, entries, options] = [
-    await drawerNow(db),
+    await drawerNow(db, session.branch.id),
     await db
       .select({
         id: drawerCounts.id, toAt: drawerCounts.toAt, fromAt: drawerCounts.fromAt, starting: drawerCounts.starting, expected: drawerCounts.expected,
         counted: drawerCounts.counted, nonCash: drawerCounts.nonCash, pieces: drawerCounts.pieces, comment: drawerCounts.comment,
         voidedAt: drawerCounts.voidedAt, by: users.fullName,
       })
-      .from(drawerCounts).innerJoin(users, eq(users.id, drawerCounts.createdBy)).orderBy(desc(drawerCounts.toAt)).limit(60),
+      .from(drawerCounts).innerJoin(users, eq(users.id, drawerCounts.createdBy)).where(eq(drawerCounts.branchId, session.branch.id)).orderBy(desc(drawerCounts.toAt)).limit(60),
     await db
       .select({
         id: drawerEntries.id, kind: drawerEntries.kind, amount: drawerEntries.amount, category: drawerEntries.category,
         comment: drawerEntries.comment, createdAt: drawerEntries.createdAt, voidedAt: drawerEntries.voidedAt, by: users.fullName,
       })
-      .from(drawerEntries).innerJoin(users, eq(users.id, drawerEntries.createdBy)).orderBy(desc(drawerEntries.createdAt)).limit(200),
+      .from(drawerEntries).innerJoin(users, eq(users.id, drawerEntries.createdBy)).where(eq(drawerEntries.branchId, session.branch.id)).orderBy(desc(drawerEntries.createdAt)).limit(200),
     await loadOptions(db),
   ];
   const last = counts.find((c) => c.voidedAt == null)?.id ?? null;
@@ -43,14 +43,14 @@ export async function readDrawer() {
 
 /** The same figures for a stretch the person picks themself. */
 export async function drawerFor(span: CountSpan | null) {
-  const { db } = await clinicRead("clinic.drawer");
-  return drawerNow(db, span);
+  const { db, session } = await clinicRead("clinic.drawer");
+  return drawerNow(db, session.branch.id, span);
 }
 
 export async function countDrawer(input: Parameters<typeof saveDrawerCount>[1]) {
   return clinicWrite(
     "clinic.drawer",
-    (tx, session) => saveDrawerCount(tx, input, session.user.id),
+    (tx, session) => saveDrawerCount(tx, input, session.user.id, session.branch.id),
     (row) => ({ action: "drawer_counted", entityType: "drawer_counts", entityId: row.id, after: { expected: row.expected, counted: row.counted, comment: row.comment } }),
   );
 }
@@ -58,7 +58,7 @@ export async function countDrawer(input: Parameters<typeof saveDrawerCount>[1]) 
 export async function undoDrawerCount(id: string) {
   return clinicWrite(
     "clinic.manage",
-    (tx, session) => voidDrawerCount(tx, id, session.user.id),
+    async (tx, session) => { await assertMine(tx, session, drawerCounts, id); return voidDrawerCount(tx, id, session.user.id); },
     (row) => ({ action: "drawer_count_voided", entityType: "drawer_counts", entityId: id, after: { counted: row.counted } }),
   );
 }
@@ -66,7 +66,7 @@ export async function undoDrawerCount(id: string) {
 export async function moveCash(input: DrawerEntryInput) {
   return clinicWrite(
     "clinic.drawer",
-    (tx, session) => addDrawerEntry(tx, input, session.user.id),
+    (tx, session) => addDrawerEntry(tx, input, session.user.id, session.branch.id),
     (row) => ({ action: row.kind === "drop" ? "cash_dropped" : "petty_cash", entityType: "drawer_entries", entityId: row.id, after: { amount: row.amount, category: row.category, comment: row.comment } }),
   );
 }
@@ -74,7 +74,7 @@ export async function moveCash(input: DrawerEntryInput) {
 export async function undoCashMove(id: string) {
   return clinicWrite(
     "clinic.manage",
-    (tx, session) => voidDrawerEntry(tx, id, session.user.id),
+    async (tx, session) => { await assertMine(tx, session, drawerEntries, id); return voidDrawerEntry(tx, id, session.user.id); },
     (row) => ({ action: "drawer_entry_voided", entityType: "drawer_entries", entityId: id, after: { amount: row.amount, category: row.category } }),
   );
 }
@@ -110,7 +110,7 @@ export async function listTips(filter: TipFilter) {
 export async function payTips(input: Parameters<typeof settleTips>[1]) {
   return clinicWrite(
     "clinic.payroll",
-    (tx, session) => settleTips(tx, input, session.user.id),
+    (tx, session) => settleTips(tx, input, session.user.id, session.branch.id),
     (done) => ({ action: "tips_settled", entityType: "ticket_tips", after: { count: done.count, amount: done.amount, fromDrawer: Boolean(input.drawerCategory) } }),
   );
 }
@@ -118,7 +118,7 @@ export async function payTips(input: Parameters<typeof settleTips>[1]) {
 /* ---------------------------------------------------------------- expenses */
 
 export async function listExpenses(filter: { from: string; to: string; category?: string }) {
-  const { db } = await clinicRead("clinic.expenses");
+  const { db, session } = await clinicRead("clinic.expenses");
   const rows = await db
     .select({
       id: expenses.id, day: expenses.day, category: expenses.category, vendor: expenses.vendor, description: expenses.description, amount: expenses.amount,
@@ -126,7 +126,7 @@ export async function listExpenses(filter: { from: string; to: string; category?
     })
     .from(expenses)
     .innerJoin(users, eq(users.id, expenses.createdBy))
-    .where(and(gte(expenses.day, filter.from), lte(expenses.day, filter.to), filter.category ? eq(expenses.category, filter.category) : undefined))
+    .where(and(eq(expenses.branchId, session.branch.id), gte(expenses.day, filter.from), lte(expenses.day, filter.to), filter.category ? eq(expenses.category, filter.category) : undefined))
     .orderBy(desc(expenses.day), desc(expenses.createdAt))
     .limit(500);
   const words = await db.selectDistinct({ category: expenses.category, vendor: expenses.vendor }).from(expenses).where(isNull(expenses.voidedAt));
@@ -137,7 +137,7 @@ export async function listExpenses(filter: { from: string; to: string; category?
 export async function writeExpense(input: ExpenseInput) {
   return clinicWrite(
     "clinic.expenses",
-    (tx, session) => addExpense(tx, input, session.user.id),
+    (tx, session) => addExpense(tx, input, session.user.id, session.branch.id),
     (row) => ({ action: "expense_added", entityType: "expenses", entityId: row.id, after: { day: row.day, category: row.category, amount: row.amount, fromDrawer: row.drawerEntryId != null } }),
   );
 }
@@ -145,7 +145,7 @@ export async function writeExpense(input: ExpenseInput) {
 export async function undoExpense(input: { id: string; reason: string }) {
   return clinicWrite(
     "clinic.expenses",
-    (tx, session) => voidExpense(tx, input, session.user.id),
+    async (tx, session) => { await assertMine(tx, session, expenses, input.id); return voidExpense(tx, input, session.user.id); },
     (row) => ({ action: "expense_voided", entityType: "expenses", entityId: row.id, after: { amount: row.amount, reason: input.reason } }),
   );
 }

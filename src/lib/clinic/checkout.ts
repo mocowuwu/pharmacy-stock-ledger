@@ -26,6 +26,7 @@ import {
   ticketTips,
   tickets,
 } from "@/db/schema";
+import { shelfOf } from "@/lib/branches/branches";
 import { today } from "@/lib/format/date";
 import { allocateFefo, fefoOrder, isSellable } from "@/lib/stock/fefo";
 import { applyMovement } from "@/lib/stock/ledger";
@@ -138,13 +139,13 @@ const isCovered = (l: OwnLine) =>
 /** A sale with no appointment: a product at the desk, a gift card, a package. */
 export async function openTransaction(
   tx: Database,
-  input: { clientId: string | null },
+  input: { branchId: string; clientId: string | null },
   actorId: string,
 ) {
   const ticketNumber = await nextTicketNumber(tx, today());
   const [ticket] = await tx
     .insert(tickets)
-    .values({ ticketNumber, clientId: input.clientId, createdBy: actorId, status: "scheduled" })
+    .values({ ticketNumber, branchId: input.branchId, clientId: input.clientId, createdBy: actorId, status: "scheduled" })
     .returning();
   await writeLog(tx, ticket.id, actorId, "opened");
   return ticket;
@@ -229,7 +230,7 @@ export async function saveCheckoutLines(
 
   let order = 100;
   for (const extra of input.extras) {
-    const values = await extraLine(tx, extra, own, clientId, price, discount, actor);
+    const values = await extraLine(tx, extra, own, ticket.branchId, clientId, price, discount, actor);
     await tx.insert(ticketLines).values({
       ticketId: ticket.id, sortOrder: order, employeeId: "employeeId" in extra ? extra.employeeId || null : null, ...values, manualDiscount: "discount" in values ? values.discount : 0,
     });
@@ -266,6 +267,7 @@ type OwnLine = typeof ticketLines.$inferSelect;
  */
 async function pickedBatch(
   tx: Database,
+  branchId: string,
   itemId: string,
   picked: { batchId?: string | null; batchReason?: string | null },
   before: readonly OwnLine[],
@@ -273,7 +275,8 @@ async function pickedBatch(
 ) {
   const usual = { batchId: null, batchReason: null };
   if (!picked.batchId) return usual;
-  const stock = await tx.select().from(batches).where(and(eq(batches.itemId, itemId), eq(batches.status, "active")));
+  const stock = await tx.select().from(batches)
+    .where(and(eq(batches.itemId, itemId), eq(batches.status, "active"), eq(batches.branchId, await shelfOf(tx, branchId))));
   const sellable = fefoOrder(stock).filter((b) => isSellable(b));
   if (!sellable.some((b) => b.id === picked.batchId)) throw new ClinicError("batch_gone");
   if (sellable[0].id === picked.batchId) return usual;
@@ -289,6 +292,7 @@ async function extraLine(
   tx: Database,
   extra: ExtraLine,
   before: readonly OwnLine[],
+  branchId: string,
   clientId: string | null,
   price: (given: number | null | undefined, listed: number) => number,
   discount: (given: number | undefined, before: number, gross: number) => number,
@@ -344,7 +348,7 @@ async function extraLine(
       unitPrice,
       discount: free ? 0 : discount(extra.discount, was?.manualDiscount ?? 0, extra.qty * unitPrice),
       taxable: !item.isTaxExempt,
-      ...(await pickedBatch(tx, item.id, extra, before, actor)),
+      ...(await pickedBatch(tx, branchId, item.id, extra, before, actor)),
       ...covered,
     };
   }
@@ -673,7 +677,7 @@ function saleMethod(payments: readonly PaymentInput[]) {
 /** Uses up what the services on a ticket consume, first expired first out. */
 async function takeConsumables(
   tx: Database,
-  ticket: { id: string },
+  ticket: { id: string; branchId: string },
   lines: readonly OwnLine[],
   allowShort: boolean,
   actorId: string,
@@ -702,6 +706,7 @@ async function takeConsumables(
     needed.set(r.itemId, entry);
   }
 
+  const shelfId = await shelfOf(tx, ticket.branchId);
   const short: string[] = [];
   for (const [itemId, need] of needed) {
     const available = await tx
@@ -714,7 +719,7 @@ async function takeConsumables(
         status: batches.status,
       })
       .from(batches)
-      .where(and(eq(batches.itemId, itemId), eq(batches.status, "active")))
+      .where(and(eq(batches.branchId, shelfId), eq(batches.itemId, itemId), eq(batches.status, "active")))
       .for("update");
     const { allocations, shortfall } = allocateFefo(available, need.qty);
     if (shortfall > 0) short.push(`${need.name} (${shortfall})`);
@@ -858,6 +863,8 @@ export async function closeTickets(
   const group = ids.length > 1;
   const held = new Map<string, Awaited<ReturnType<typeof lockOpenTicket>>>();
   for (const id of [...ids].sort()) held.set(id, await lockOpenTicket(tx, id));
+  // One drawer takes the money, so they all have to be this clinic's.
+  if (new Set([...held.values()].map((t) => t.branchId)).size > 1) throw new ClinicError("group_two_clinics");
   const payer = group ? input.payerClientId : null;
   if (payer && ![...held.values()].some((t) => t.clientId === payer)) throw new ClinicError("payer_not_in_group");
   // The clients before any card, everywhere, so two checkouts queue in one order.
@@ -944,7 +951,7 @@ export async function closeTickets(
   const itemIds = [...new Set(bills.flatMap((b) => retail(b).map((l) => l.itemId!)))];
   if (group && itemIds.length > 0) {
     await tx.select({ id: batches.id }).from(batches)
-      .where(and(inArray(batches.itemId, itemIds), eq(batches.status, "active")))
+      .where(and(inArray(batches.itemId, itemIds), eq(batches.status, "active"), eq(batches.branchId, await shelfOf(tx, bills[0].ticket.branchId))))
       .orderBy(asc(batches.itemId), asc(batches.id)).for("update");
   }
   const { tickets: rules } = await loadOptions(tx);
@@ -954,6 +961,7 @@ export async function closeTickets(
     const goods = retail(bill);
     if (goods.length > 0) {
       const sale = await commitSale(tx, {
+        branchId: ticket.branchId,
         actorId: actor.id,
         actorIsPharmacist: actor.isPharmacist,
         lines: goods.map((l) => ({ itemId: l.itemId!, qty: l.qty, unitPrice: l.unitPrice, preferBatchId: l.batchId, overrideReason: l.batchReason })),

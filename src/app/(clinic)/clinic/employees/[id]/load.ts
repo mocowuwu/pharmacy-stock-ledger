@@ -20,13 +20,13 @@ export async function loadEmployee(params: Promise<{ id: string }>) {
 }
 
 /** Somebody's details as the form holds them; for somebody new, what is usual. */
-export function startForm({ id, account, employee: e }: Awaited<ReturnType<typeof loadEmployee>>) {
+export function startForm({ id, account, employee: e, home }: Awaited<ReturnType<typeof loadEmployee>>) {
   return {
     userId: id, displayName: e?.displayName ?? account.name, title: e?.title ?? "", bio: e?.bio ?? "", onlineBookable: e?.onlineBookable ?? true, active: e?.active ?? true,
     details: {
       onBook: e?.onBook ?? true, onSite: e?.onSite ?? true, contractor: e?.contractor ?? false, color: e?.color ?? null, email: e?.email ?? null, phone: e?.phone ?? null,
       address: e?.address ?? null, birthday: e?.birthday ?? null, hiredOn: e?.hiredOn ?? null, leftOn: e?.leftOn ?? null, notifyEmail: e?.notifyEmail ?? false,
-      services: e?.services ?? null, branchId: e?.branchId ?? null, sortOrder: e?.sortOrder ?? 0,
+      services: e?.services ?? null, branchId: home, sortOrder: e?.sortOrder ?? 0,
     },
   };
 }

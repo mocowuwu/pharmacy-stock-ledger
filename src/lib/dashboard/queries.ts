@@ -3,6 +3,8 @@ import type { Database } from "@/db/client";
 import { alerts, batches, items, returns, sales } from "@/db/schema";
 import { addDays, daysBetween } from "@/lib/format/date";
 import type { AlertRules, Thresholds } from "@/lib/alerts/rules";
+import { inScope, type BranchScope } from "@/lib/branches/branches";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 
 /**
  * What the dashboard reads that no report already answers.
@@ -26,9 +28,9 @@ export type TillTakings = { gross: number; refunds: number; net: number; count: 
  */
 export async function tillTakingsOn(
   tx: Database,
-  options: { day: string; timezone: string; until?: Date },
+  options: { day: string; timezone: string; branches: BranchScope; until?: Date },
 ): Promise<TillTakings> {
-  const { day, timezone, until } = options;
+  const { day, timezone, until, branches } = options;
 
   const [sold] = await tx
     .select({
@@ -40,6 +42,7 @@ export async function tillTakingsOn(
       and(
         // A voided sale never happened as far as the money is concerned.
         eq(sales.status, "completed"),
+        inScope(sales.branchId, branches),
         sql`(${sales.soldAt} at time zone ${timezone})::date = ${day}::date`,
         until ? lte(sales.soldAt, until) : undefined,
       ),
@@ -48,8 +51,10 @@ export async function tillTakingsOn(
   const [refunded] = await tx
     .select({ total: sql<number>`coalesce(sum(${returns.refundTotal}), 0)::bigint` })
     .from(returns)
+    .innerJoin(sales, eq(sales.id, returns.saleId))
     .where(
       and(
+        inScope(sales.branchId, branches),
         sql`(${returns.returnedAt} at time zone ${timezone})::date = ${day}::date`,
         until ? lte(returns.returnedAt, until) : undefined,
       ),
@@ -109,6 +114,8 @@ export async function expiryCalendar(
   tx: Database,
   options: {
     on: string;
+    /** Whose shelf. */
+    shelfId: string;
     months?: number;
     thresholds: Pick<Thresholds, "expiringUrgentDays" | "expiringNoticeDays">;
     rules: Pick<AlertRules, "expiring_urgent" | "expiring_notice">;
@@ -131,6 +138,7 @@ export async function expiryCalendar(
     .innerJoin(items, eq(items.id, batches.itemId))
     .where(
       and(
+        eq(batches.branchId, options.shelfId),
         gt(batches.qtyRemaining, 0),
         inArray(batches.status, ["active", "quarantined", "expired"]),
         eq(items.status, "active"),
@@ -186,12 +194,20 @@ export type StockHealth = { items: number; out: number; low: number; healthy: nu
  * them, and this counts what the job found. Two definitions of low on one
  * screen would be worse than either. A snoozed or acknowledged alert still
  * counts -- the shelf is no fuller for having been snoozed.
+ *
+ * Out of how many follows the alert job as well: the main shelf answers for the
+ * whole catalogue, another clinic's for what it has ever kept.
  */
-export async function stockHealth(tx: Database): Promise<StockHealth> {
+export async function stockHealth(tx: Database, shelfId: string): Promise<StockHealth> {
   const [catalogue] = await tx
     .select({ items: sql<number>`count(*)::int` })
     .from(items)
-    .where(eq(items.status, "active"));
+    .where(
+      and(
+        eq(items.status, "active"),
+        sql`(${shelfId} = (select coalesce(m.stock_branch_id, m.id) from clinic.branches m where m.id = ${MAIN_BRANCH_ID}) or exists (select 1 from batches b where b.item_id = "items"."id" and b.branch_id = ${shelfId}))`,
+      ),
+    );
 
   const flagged = await tx
     .select({ type: alerts.type, items: sql<number>`count(distinct ${alerts.itemId})::int` })
@@ -200,6 +216,7 @@ export async function stockHealth(tx: Database): Promise<StockHealth> {
     .where(
       and(
         ne(alerts.status, "resolved"),
+        eq(alerts.branchId, shelfId),
         inArray(alerts.type, ["out_of_stock", "low_stock"]),
         eq(items.status, "active"),
       ),

@@ -17,8 +17,11 @@ import { callOffAction, comingAction, moveToAction, moveWeekAction, openFormActi
 import { TimePicker, type Slot } from "./TimePicker";
 
 /** One visit, and what its client may still do about it. */
-export function VisitCard({ visit, by, today, brand, place, phone, payWords }: { visit: ClientVisit; by: VisitAccess; today: string; brand: string; place: string | null; phone: string | null; payWords: string | null }) {
+export function VisitCard({ visit, by, today, brand, place: usual, phone: line, payWords }: { visit: ClientVisit; by: VisitAccess; today: string; brand: string; place: string | null; phone: string | null; payWords: string | null }) {
   const t = useTranslations();
+  // The visit's own clinic, once there is more than one to come to.
+  const { clinic } = visit;
+  const [where, place, phone] = clinic ? [clinic.name, clinic.address, clinic.phone ?? line] : [brand, usual, line];
   const router = useRouter();
   const [mode, setMode] = useState<"look" | "move" | "cancel">("look");
   const [slot, setSlot] = useState<Slot | null>(null);
@@ -65,7 +68,7 @@ export function VisitCard({ visit, by, today, brand, place, phone, payWords }: {
           <p className="tabular mt-1.5 text-muted">{t("clinic.public.number", { number: visit.number })}</p>
         </WhenCard>
       )}
-      <PlaceCard name={visit.address ? t("clinic.public.address") : brand} address={visit.address ?? place} />
+      <PlaceCard name={visit.address ? t("clinic.public.address") : where} address={visit.address ?? place} />
       {visit.meetingUrl && !visit.over && <a href={visit.meetingUrl} target="_blank" rel="noreferrer" className={primary}><Icon name="video" size={20} /> {t("clinic.visit.join")}</a>}
       {live && !visit.over && visit.deposit > 0 && (
         <InfoCard icon="card" title={t("clinic.public.payTitle")}>

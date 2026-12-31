@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { MaintenanceError, resetDemoData } from "@/lib/dal/maintenance";
-import { revokeDevice } from "@/lib/dal/offline";
+import { moveDevice, revokeDevice } from "@/lib/dal/offline";
 import * as settings from "@/lib/dal/settings";
 import * as users from "@/lib/dal/users";
 import { attempt, change } from "./result";
@@ -58,6 +58,9 @@ export async function signOutEverywhereAction(id: string) {
 }
 export async function accountStatusAction(id: string, active: boolean) {
   return change(async () => void (await users.setUserStatus(id, active ? "active" : "suspended")));
+}
+export async function movePhoneAction(id: string, branchId: string) {
+  return change(async () => void (await moveDevice(id, branchId)));
 }
 export async function revokePhoneAction(id: string) {
   return change(async () => void (await revokeDevice(id)));

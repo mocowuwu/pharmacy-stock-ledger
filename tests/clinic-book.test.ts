@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
 import { createTestDb, violatedConstraint, type TestDb } from "./helpers/db";
 import { seedClinic } from "./helpers/clinic";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import { clients, clinicSettings, services, ticketLines, ticketLog, tickets, timeBlocks, waitlist } from "@/db/schema";
 import {
   checkIn, decideRequest, loadSettings, moveAppointment, removeTimeBlock, saveAppointment, saveTimeBlock,
@@ -44,7 +45,7 @@ async function book(over: Partial<BookingInput> & { serviceId: string; employeeI
     saveAppointment(
       tx,
       {
-        day: DAY,
+        branchId: MAIN_BRANCH_ID, day: DAY,
         lines: [{ serviceId, employeeId: employeeId ?? c.dewi, startMinute: startMinute ?? 600, durationMinutes: 60 }],
         ...rest, clientId,
       },
@@ -123,7 +124,7 @@ describe("booking", () => {
       inTx((tx) =>
         saveAppointment(
           tx,
-          { clientId: client.id, day: DAY, lines: [{ serviceId: service.id, employeeId: c.rani, startMinute: 900, durationMinutes: 60, unitPrice: 1 }] },
+          { branchId: MAIN_BRANCH_ID, clientId: client.id, day: DAY, lines: [{ serviceId: service.id, employeeId: c.rani, startMinute: 900, durationMinutes: 60, unitPrice: 1 }] },
           { id: c.ownerId },
         ),
       ),
@@ -207,7 +208,7 @@ describe("the booking page", () => {
 
   it("offers nothing until it is switched on", async () => {
     const service = await c.service();
-    expect(await onlineCatalogue(ex())).toBeNull();
+    expect(await onlineCatalogue(ex(), MAIN_BRANCH_ID)).toBeNull();
     expect((await refusal(ask(600, service.id))).code).toBe("online_off");
     await db.update(clinicSettings).set({ onlineEnabled: true, onlinePolicy: "Batal 24 jam sebelumnya." });
   });
@@ -217,7 +218,7 @@ describe("the booking page", () => {
     const first = await ask(600, service.id);
     expect(first.status).toBe("requested");
     expect((await refusal(ask(630, service.id, { firstName: "Nia", phone: "081200002222" }))).code).toBe("slot_taken");
-    const slots = await onlineSlots(ex(), day, [{ serviceId: service.id, employeeId: null }]);
+    const slots = await onlineSlots(ex(), MAIN_BRANCH_ID, day, [{ serviceId: service.id, employeeId: null }]);
     const minutes = slots.map((s) => s.minute);
     expect(minutes).toContain(660);
     expect(minutes).not.toContain(570);
@@ -276,8 +277,8 @@ describe("the booking page", () => {
   it("does not offer a day past the limit or inside the notice period", async () => {
     const service = await c.service();
     const choice = [{ serviceId: service.id, employeeId: null }];
-    expect(await onlineSlots(ex(), today(), choice)).toEqual([]);
-    expect((await refusal(onlineSlots(ex(), addDays(today(), 61), choice))).code).toBe("day_not_offered");
+    expect(await onlineSlots(ex(), MAIN_BRANCH_ID, today(), choice)).toEqual([]);
+    expect((await refusal(onlineSlots(ex(), MAIN_BRANCH_ID, addDays(today(), 61), choice))).code).toBe("day_not_offered");
   });
 });
 

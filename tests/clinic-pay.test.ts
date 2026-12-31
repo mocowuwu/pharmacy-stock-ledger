@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "./helpers/db";
 import { seedClinic } from "./helpers/clinic";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import { accessLevelUsers, clinicEmployees, payrollLines, settings, ticketLines, ticketTips, timeEntries, userPermissions } from "@/db/schema";
 import { assignLevel, leaveLevelIfDifferent, saveAccessLevel } from "@/lib/clinic/access";
 import { saveService } from "@/lib/clinic/catalogue";
@@ -89,7 +90,7 @@ describe("a payroll", () => {
   }
   const sell = (extras: ExtraLine[], total: number, clientId: string | null = null, tip = 0) =>
     inTx(async (tx) => {
-      const t = await openTransaction(tx, { clientId }, c.ownerId);
+      const t = await openTransaction(tx, { branchId: MAIN_BRANCH_ID, clientId }, c.ownerId);
       await saveCheckoutLines(tx, { ticketId: t.id, services: [], extras }, { id: c.ownerId, mayPrice: true });
       await closeTicket(tx, {
         ticketId: t.id, payments: total + tip > 0 ? [{ tender: "tunai", amount: total + tip }] : [],

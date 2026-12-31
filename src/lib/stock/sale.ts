@@ -15,6 +15,7 @@ import { allocateFefo, isOverride } from "./fefo";
 import { dayOf, today } from "@/lib/format/date";
 import { saleTotals } from "./totals";
 import { RESTRICTED_DRUG_CLASSES } from "@/lib/catalogue/enums";
+import { shelfOf } from "@/lib/branches/branches";
 
 /**
  * The sale transaction.
@@ -33,6 +34,8 @@ export type SaleLineRequest = {
 };
 
 export type CommitSaleRequest = {
+  /** Where it is rung up. Only that clinic's shelf is sold from. */
+  branchId: string;
   actorId: string;
   actorIsPharmacist?: boolean;
   lines: SaleLineRequest[];
@@ -127,6 +130,7 @@ export async function commitSale(tx: Database, request: CommitSaleRequest) {
 
   const saleDate = request.offline ? dayOf(request.offline.soldAt) : today();
   const tax = await activeTax(tx, saleDate);
+  const shelfId = await shelfOf(tx, request.branchId);
   let needsPharmacist = false;
 
   const planned: Array<{
@@ -166,7 +170,9 @@ export async function commitSale(tx: Database, request: CommitSaleRequest) {
         status: batches.status,
       })
       .from(batches)
-      .where(and(eq(batches.itemId, line.itemId), eq(batches.status, "active")))
+      .where(
+        and(eq(batches.itemId, line.itemId), eq(batches.branchId, shelfId), eq(batches.status, "active")),
+      )
       .for("update");
 
     const result = allocateFefo(available, line.qty, {
@@ -219,6 +225,7 @@ export async function commitSale(tx: Database, request: CommitSaleRequest) {
     .insert(sales)
     .values({
       saleNumber,
+      branchId: request.branchId,
       cashierId: request.actorId,
       pharmacistId:
         needsPharmacist && request.actorIsPharmacist ? request.actorId : null,

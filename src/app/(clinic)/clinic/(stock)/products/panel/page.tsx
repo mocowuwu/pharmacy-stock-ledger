@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { paperOf } from "@/lib/dal/branches";
 import Link from "next/link";
 import { getLocale, getTranslations } from "next-intl/server";
 import { PrintLetterhead } from "@/app/(app)/reports/RangePicker";
@@ -28,7 +29,8 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function PanelPage({ searchParams }: PageProps<"/clinic/products/panel">) {
   const session = await requirePermission("panel.view");
   // Read first: it sets the timezone the dates below are worked out in.
-  const settings = await getSettings();
+  await getSettings();
+  const paper = await paperOf();
   const [t, locale, query] = [await getTranslations(), (await getLocale()) as "id" | "en", await searchParams];
   const text = (key: string) => (typeof query[key] === "string" ? (query[key] as string) : undefined);
   const range = resolveRange({ preset: text("preset"), from: text("from"), to: text("to") });
@@ -41,7 +43,7 @@ export default async function PanelPage({ searchParams }: PageProps<"/clinic/pro
   return (
     <>
       <style>{"@media print { @page { size: A4 landscape; margin: 12mm; } }"}</style>
-      <PrintLetterhead business={settings.businessName || t("app.name")} address={settings.businessAddress} title={t("panel.title")} period={waitingOnly ? t("panel.statusPending") : period} printedBy={t("reports.printedBy", { name: session.user.fullName, when: formatDateTime(new Date(), locale) })} />
+      <PrintLetterhead business={paper.business || t("app.name")} address={paper.address} title={t("panel.title")} period={waitingOnly ? t("panel.statusPending") : period} printedBy={t("reports.printedBy", { name: session.user.fullName, when: formatDateTime(new Date(), locale) })} />
       <Head title={t("panel.title")} hint={t("clinic.stock.panelHint")} end={!waitingOnly && <Downloads href={`/panel/export?from=${range.from}&to=${range.to}`} />}>
         {may("panel.create") && <Link href="/clinic/products/panel/new" className={create}><Icon name="plus" size={18} /> {t("panel.newEntry")}</Link>}
         {!waitingOnly && <RangeFilter preset={range.preset} from={range.from} to={range.to} options={PRESETS.map((p) => ({ value: p, label: t(`reports.preset.${p}`) }))} />}

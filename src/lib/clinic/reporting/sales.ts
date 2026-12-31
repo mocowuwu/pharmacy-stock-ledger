@@ -1,7 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import {
-  add, average, bps, byStaff, clientName, count, dayOf, facts, money, rows, say, share, SOLD, text, ticketOfStaff, total, unknown, within,
+  add, atClinic, average, bps, byStaff, clientName, count, dayOf, facts, money, rows, say, share, SOLD, text, ofTicket, ticketOfStaff, total, unknown, within,
   type Cell, type ReportParams, type ReportResult, type ReportTable,
 } from "./facts";
 
@@ -24,13 +24,13 @@ export async function salesTotals(tx: Database, p: ReportParams): Promise<Totals
     // Taxes of the clinic's own belong to a ticket, not a person, so they are
     // only stated for everybody.
     rows<{ extra: number; back: number }>(tx, sql`
-      select (select ${total(sql`t.extra_tax`)} from clinic.tickets t where t.status = 'closed' and ${within(sql`t.closed_at`, p)})
-           - (select ${total(sql`r.extra_tax`)} from clinic.refunds r join clinic.tickets t on t.id = r.ticket_id where t.status = 'closed' and ${within(sql`r.created_at`, p)}) as extra,
-        (select ${total(sql`r.amount`)} from clinic.refunds r where ${within(sql`r.created_at`, p)} and ${byStaff(sql`r.employee_id`, p)}) as back`),
+      select (select ${total(sql`t.extra_tax`)} from clinic.tickets t where t.status = 'closed' and ${within(sql`t.closed_at`, p)} and ${atClinic(sql`t.branch_id`, p)})
+           - (select ${total(sql`r.extra_tax`)} from clinic.refunds r join clinic.tickets t on t.id = r.ticket_id where t.status = 'closed' and ${within(sql`r.created_at`, p)} and ${atClinic(sql`t.branch_id`, p)}) as extra,
+        (select ${total(sql`r.amount`)} from clinic.refunds r where ${within(sql`r.created_at`, p)} and ${ofTicket(sql`r.ticket_id`, p)} and ${byStaff(sql`r.employee_id`, p)}) as back`),
     rows<{ withheld: number; direct: number }>(tx, sql`
       select ${total(sql`x.amount`, sql`x.kind = 'withheld'`)} as withheld, ${total(sql`x.amount`, sql`x.kind = 'direct'`)} as direct
       from clinic.ticket_tips x join clinic.tickets t on t.id = x.ticket_id
-      where t.status = 'closed' and x.removed_at is null and ${within(sql`t.closed_at`, p)} and ${byStaff(sql`x.employee_id`, p)}`),
+      where t.status = 'closed' and x.removed_at is null and ${within(sql`t.closed_at`, p)} and ${atClinic(sql`t.branch_id`, p)} and ${byStaff(sql`x.employee_id`, p)}`),
     rows<{ taken: number; kept: number }>(tx, sql`
       select (select ${total(sql`y.amount`)} from clinic.ticket_payments y where y.kind = 'deposit' and ${within(sql`y.created_at`, p)} and ${ticketOfStaff(sql`y.ticket_id`, p)}) as taken,
         (select ${total(sql`y.amount`)} from clinic.ticket_payments y join clinic.tickets t on t.id = y.ticket_id
@@ -38,7 +38,7 @@ export async function salesTotals(tx: Database, p: ReportParams): Promise<Totals
   ]);
   const net = (event: string, ...kinds: string[]) => add(lines.filter((l) => l.event === event && kinds.includes(l.kind)), (l) => l.net);
   const revenue = ["service", "package", "membership", "product"];
-  const everybody = !p.employeeId && !p.branchId;
+  const everybody = !p.employeeId;
   return {
     services: net("sale", "service"), packages: net("sale", "package"), memberships: net("sale", "membership"), products: net("sale", "product"),
     serviceReturns: -net("refund", "service", "package", "membership"), productReturns: -net("refund", "product"),
@@ -100,7 +100,7 @@ export async function salesTotalsReport(tx: Database, p: ReportParams): Promise<
         rows: tickets.map((x) => [x.day, x.number, x.client ?? unknown, say(x.back ? "report.refund" : "report.sale"), x.services, x.products, x.discount, x.ppn, x.net]),
       },
     ],
-    notes: ["sales", "tenders", ...(p.employeeId || p.branchId ? ["staffTender"] : [])],
+    notes: ["sales", "tenders", ...(p.employeeId ? ["staffTender"] : [])],
   };
 }
 
@@ -320,7 +320,7 @@ export async function deposits(tx: Database, p: ReportParams): Promise<ReportRes
     select ${dayOf(sql`y.created_at`)}::text as day, t.ticket_number as number, ${clientName} as client, ${dayOf(sql`t.starts_at`)}::text as visit, t.status::text as status,
       y.tender::text as tender, y.tender_name as name, y.amount::float8 as amount
     from clinic.ticket_payments y join clinic.tickets t on t.id = y.ticket_id left join clinic.clients c on c.id = t.client_id
-    where y.kind = 'deposit' and ${within(sql`y.created_at`, p)} order by y.created_at`);
+    where y.kind = 'deposit' and ${within(sql`y.created_at`, p)} and ${atClinic(sql`t.branch_id`, p)} order by y.created_at`);
   const held = add(list.filter((x) => ["requested", "scheduled", "checked_in"].includes(x.status)), (x) => x.amount);
   return {
     figures: [{ key: "depositsTaken", value: add(list, (x) => x.amount), format: "money" }, { key: "depositsHeld", value: held, format: "money" }, { key: "count", value: list.length, format: "int" }],

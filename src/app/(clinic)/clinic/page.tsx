@@ -4,6 +4,7 @@ import { can } from "@/lib/auth/permissions";
 import { clockIn, parseClock } from "@/lib/attendance/schedule";
 import { bookingChoices, listWaitlist, readBook } from "@/lib/dal/clinic/book";
 import { pickClient } from "@/lib/dal/clinic/clients";
+import { paperOf } from "@/lib/dal/branches";
 import { requirePermission } from "@/lib/dal/session";
 import { getSettings } from "@/lib/dal/settings";
 import { pharmacyTimezone, today as todayIn } from "@/lib/format/date";
@@ -21,7 +22,8 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function BookPage({ searchParams }: PageProps<"/clinic">) {
   const session = await requirePermission("clinic.view");
   const t = await getTranslations();
-  const settings = await getSettings();
+  await getSettings();
+  const paper = await paperOf();
   const query = await searchParams;
   const today = todayIn();
   const day = dayParam(query.day, today);
@@ -37,7 +39,6 @@ export default async function BookPage({ searchParams }: PageProps<"/clinic">) {
   ]);
   const asked = typeof query.employee === "string" ? query.employee.split(",") : [];
   const people = book.employees.filter((e) => asked.includes(e.id)).map((e) => e.id);
-  const branchId = book.branches.some((b) => b.id === query.branch) ? String(query.branch) : null;
   const now = new Date();
   return (
     // The book fills the screen between the bars and scrolls inside itself.
@@ -46,9 +47,9 @@ export default async function BookPage({ searchParams }: PageProps<"/clinic">) {
       <style>{"@media print { @page { size: A4 landscape; margin: 10mm; } }"}</style>
       <BookTabs grant={session.grant} />
       <BookScreen
-        book={book} choices={choices} waitlist={waitlist} day={day} view={view} people={people} branchId={branchId} today={today} bookFor={bookFor}
+        book={book} choices={choices} waitlist={waitlist} day={day} view={view} people={people} today={today} bookFor={bookFor}
         openTicket={typeof query.ticket === "string" && isUuid(query.ticket) ? query.ticket : null}
-        nowMinute={parseClock(clockIn(now, pharmacyTimezone())) ?? 0} brand={settings.businessName || t("app.name")}
+        nowMinute={parseClock(clockIn(now, pharmacyTimezone())) ?? 0} brand={paper.business || t("app.name")}
         rights={{
           book: mayBook, addClient: can(session.grant, "clinic.clients"), checkout: can(session.grant, "clinic.checkout"),
           price: can(session.grant, "clinic.price"), products: can(session.grant, "sales.create"),

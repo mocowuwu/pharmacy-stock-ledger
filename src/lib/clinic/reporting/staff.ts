@@ -6,7 +6,7 @@ import { daysBetween } from "@/lib/format/date";
 import { loadShifts } from "../book";
 import type { PaidLine } from "../pay";
 import {
-  add, average, bps, byStaff, clientName, count, dayOf, facts, money, rows, say, share, SOLD, text, total, tz, unknown, within,
+  add, atClinic, average, bps, byStaff, clientName, count, dayOf, facts, money, rows, say, share, SOLD, text, total, tz, unknown, within,
   type ReportParams, type ReportResult,
 } from "./facts";
 
@@ -21,12 +21,13 @@ export type StaffTime = { id: string; name: string; rostered: number; booked: nu
 /**
  * Minutes each person could have been booked, and were. Closed days, days off,
  * breaks and blocked time are not time they could have been booked; the later
- * days of a treatment over several are booked time like the first.
+ * days of a treatment over several are booked time like the first. Somebody who
+ * divides their week counts at each clinic for the days they are there.
  */
 export async function staffTime(tx: Database, p: ReportParams): Promise<StaffTime[]> {
   const days = inDays(p);
-  const [people, shiftOf, blocks, booked] = await Promise.all([
-    tx.select({ id: clinicEmployees.userId, name: clinicEmployees.displayName, branchId: clinicEmployees.branchId, onBook: clinicEmployees.onBook })
+  const [people, anywhere, blocks, booked] = await Promise.all([
+    tx.select({ id: clinicEmployees.userId, name: clinicEmployees.displayName, onBook: clinicEmployees.onBook })
       .from(clinicEmployees).where(eq(clinicEmployees.active, true)).orderBy(clinicEmployees.sortOrder, clinicEmployees.displayName),
     loadShifts(tx, days),
     rows<{ id: string; day: string; start: number; end: number }>(tx, sql`
@@ -40,11 +41,16 @@ export async function staffTime(tx: Database, p: ReportParams): Promise<StaffTim
       from (select ticket_id, employee_id, starts_at, ends_at from clinic.ticket_lines
         union all select ticket_id, employee_id, starts_at, ends_at from clinic.time_blocks where ticket_id is not null and removed_at is null) l
         join clinic.tickets t on t.id = l.ticket_id
-      where l.employee_id is not null and l.starts_at is not null and t.status in ('scheduled', 'checked_in', 'closed') and ${within(sql`l.starts_at`, p)} group by 1`),
+      where l.employee_id is not null and l.starts_at is not null and t.status in ('scheduled', 'checked_in', 'closed') and ${within(sql`l.starts_at`, p)} and ${atClinic(sql`t.branch_id`, p)} group by 1`),
   ]);
+  const clinics = p.scope?.branches;
+  const shiftOf = (id: string, day: string) => {
+    const shift = anywhere(id, day);
+    return shift && (!clinics || clinics.includes(shift.branchId)) ? shift : null;
+  };
   const blocked = Map.groupBy(blocks, (b) => `${b.id}|${b.day}`);
   return people
-    .filter((x) => x.onBook && (!p.employeeId || x.id === p.employeeId) && (!p.branchId || x.branchId === p.branchId))
+    .filter((x) => x.onBook && (!p.employeeId || x.id === p.employeeId))
     .map((person) => {
       let rostered = 0;
       for (const day of days) {
@@ -62,7 +68,9 @@ export async function staffTime(tx: Database, p: ReportParams): Promise<StaffTim
         rostered += shift.end - shift.start - lost;
       }
       return { id: person.id, name: person.name, rostered, booked: booked.find((b) => b.id === person.id)?.minutes ?? 0 };
-    });
+    })
+    // Asked about one clinic, it lists the people who were there.
+    .filter((x) => !clinics || x.rostered > 0 || x.booked > 0);
 }
 
 /** Clients who left with their next visit already in the book. */
@@ -137,7 +145,7 @@ export async function hoursByCategory(tx: Database, p: ReportParams): Promise<Re
     select e.display_name as staff, sc.name as category, ${total(sql`l.qty`)} as sessions, ${total(sql`extract(epoch from (l.ends_at - l.starts_at)) / 60`)} as minutes
     from clinic.ticket_lines l join clinic.tickets t on t.id = l.ticket_id join clinic.services s on s.id = l.service_id join clinic.service_categories sc on sc.id = s.category_id
       left join clinic.employees e on e.user_id = l.employee_id
-    where l.kind = 'service' and l.starts_at is not null and t.status in ('scheduled', 'checked_in', 'closed') and ${within(sql`l.starts_at`, p)} and ${byStaff(sql`l.employee_id`, p)}
+    where l.kind = 'service' and l.starts_at is not null and t.status in ('scheduled', 'checked_in', 'closed') and ${within(sql`l.starts_at`, p)} and ${atClinic(sql`t.branch_id`, p)} and ${byStaff(sql`l.employee_id`, p)}
     group by e.user_id, e.display_name, sc.id, sc.name order by 1 nulls last, 4 desc`);
   return {
     figures: [{ key: "hoursBooked", value: Math.round(add(list, (x) => x.minutes) / 60), format: "int" }, { key: "sessions", value: add(list, (x) => x.sessions), format: "int" }],
@@ -179,7 +187,7 @@ const tipRows = (tx: Database, p: ReportParams) =>
     select e.user_id as id, e.display_name as staff, ${dayOf(sql`t.closed_at`)}::text as day, t.ticket_number as number, ${clientName} as client, x.kind::text as kind, x.amount::float8 as amount,
       ${dayOf(sql`x.settled_at`)}::text as settled
     from clinic.ticket_tips x join clinic.tickets t on t.id = x.ticket_id join clinic.employees e on e.user_id = x.employee_id left join clinic.clients c on c.id = t.client_id
-    where t.status = 'closed' and x.removed_at is null and ${within(sql`t.closed_at`, p)} and ${byStaff(sql`x.employee_id`, p)} order by 2, t.closed_at`);
+    where t.status = 'closed' and x.removed_at is null and ${within(sql`t.closed_at`, p)} and ${atClinic(sql`t.branch_id`, p)} and ${byStaff(sql`x.employee_id`, p)} order by 2, t.closed_at`);
 
 export async function tipsClaimed(tx: Database, p: ReportParams): Promise<ReportResult> {
   const list = await tipRows(tx, p);
@@ -200,7 +208,7 @@ export async function returnsByEmployee(tx: Database, p: ReportParams): Promise<
       r.amount::float8 as amount, r.tender::text as tender, r.tender_name as "tenderName", r.reason, u.full_name as by
     from clinic.refunds r join clinic.tickets t on t.id = r.ticket_id join clinic.ticket_lines l on l.id = r.line_id left join clinic.employees e on e.user_id = r.employee_id
       left join clinic.clients c on c.id = t.client_id join public.users u on u.id = r.created_by
-    where ${within(sql`r.created_at`, p)} and ${byStaff(sql`r.employee_id`, p)} order by 1 nulls last, r.created_at`);
+    where ${within(sql`r.created_at`, p)} and ${atClinic(sql`t.branch_id`, p)} and ${byStaff(sql`r.employee_id`, p)} order by 1 nulls last, r.created_at`);
   return {
     figures: [{ key: "refunded", value: add(list, (x) => x.amount), format: "money" }, { key: "count", value: list.length, format: "int" }],
     tables: [

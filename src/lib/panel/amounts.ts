@@ -1,6 +1,7 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import { panelEntries } from "@/db/schema";
+import { inScope, type BranchScope } from "@/lib/branches/branches";
 
 /**
  * What a Panel entry is worth, and when it counts -- said once.
@@ -52,6 +53,7 @@ export async function panelTakingsByDay(
   tx: Database,
   from: string,
   to: string,
+  branches: BranchScope,
 ): Promise<Map<string, { paid: number; entries: number }>> {
   const rows = await tx
     .select({
@@ -60,7 +62,7 @@ export async function panelTakingsByDay(
       entries: sql<number>`count(*)::int`,
     })
     .from(panelEntries)
-    .where(and(panelCounts, sql`${panelEntries.entryDate} between ${from} and ${to}`))
+    .where(and(panelCounts, inScope(panelEntries.branchId, branches), sql`${panelEntries.entryDate} between ${from} and ${to}`))
     .groupBy(panelEntries.entryDate);
 
   return new Map(rows.map((row) => [row.day, { paid: Number(row.paid), entries: row.entries }]));

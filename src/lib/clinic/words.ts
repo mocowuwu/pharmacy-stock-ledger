@@ -7,7 +7,7 @@
  */
 
 /** What a message can fill in for itself. */
-export const BLANKS = ["client", "clinic", "phone", "employee", "services", "date", "time", "meeting", "points", "link", "amount", "number", "code", "until", "recipient", "message"] as const;
+export const BLANKS = ["client", "clinic", "phone", "employee", "services", "date", "time", "meeting", "place", "points", "link", "amount", "number", "code", "until", "recipient", "message"] as const;
 export type Blank = (typeof BLANKS)[number];
 
 /** The blanks as themselves, to read a default out of the catalogue with its blanks still in it. */

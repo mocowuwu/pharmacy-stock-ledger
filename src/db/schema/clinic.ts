@@ -33,6 +33,7 @@ import {
   tipKind,
   waitlistStatus,
 } from "./clinic-base";
+import { branches, branchId } from "./branches";
 import { membershipPlans, memberships, payrolls } from "./clinic-money";
 import { money, qty, ts } from "./columns";
 import { items } from "./catalog";
@@ -148,7 +149,8 @@ export const clinicEmployees = clinic.table("employees", {
   services: jsonb("services").$type<string[] | null>(),
   /** Which reports they may open; null is every one their permissions allow. */
   reports: jsonb("reports").$type<string[] | null>(),
-  branchId: uuid("branch_id").references((): AnyPgColumn => branches.id),
+  /** Where they work unless their hours say otherwise. */
+  branchId: branchId(),
   createdBy: uuid("created_by")
     .notNull()
     .references(() => users.id),
@@ -170,6 +172,8 @@ export const clinicShifts = clinic.table(
     /** One break, or the gap in a split shift. */
     breakStart: smallint("break_start"),
     breakEnd: smallint("break_end"),
+    /** Which clinic they are at that day. Null is the one they belong to. */
+    branchId: uuid("branch_id").references(() => branches.id),
   },
   (t) => [
     primaryKey({ columns: [t.userId, t.weekday] }),
@@ -197,6 +201,8 @@ export const clinicShiftDays = clinic.table(
     endMinute: smallint("end_minute"),
     breakStart: smallint("break_start"),
     breakEnd: smallint("break_end"),
+    /** Which clinic they are at that day. Null is the one they belong to. */
+    branchId: uuid("branch_id").references(() => branches.id),
     reason: text("reason"),
     updatedBy: uuid("updated_by")
       .notNull()
@@ -212,25 +218,37 @@ export const clinicShiftDays = clinic.table(
   ],
 );
 
-/** A day the whole clinic is closed. Nobody is bookable, whatever their week says. */
-export const closedDays = clinic.table("closed_days", {
-  day: date("day", { mode: "string" }).primaryKey(),
-  reason: text("reason"),
-  createdBy: uuid("created_by")
-    .notNull()
-    .references(() => users.id),
-  createdAt: ts("created_at").notNull().defaultNow(),
-});
+/** A day a clinic is closed. Nobody is bookable there, whatever their week says. */
+export const closedDays = clinic.table(
+  "closed_days",
+  {
+    day: date("day", { mode: "string" }).notNull(),
+    branchId: branchId(),
+    reason: text("reason"),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ name: "clinic_closed_days_pk", columns: [t.day, t.branchId] })],
+);
 
-/** A second address sharing the same clients, services and accounts. */
-export const branches = clinic.table("branches", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  name: text("name").notNull(),
-  address: text("address"),
-  phone: text("phone"),
-  sortOrder: integer("sort_order").notNull().default(0),
-  archivedAt: ts("archived_at"),
-});
+/**
+ * Which clinics an account may open. No rows is the main clinic alone, which is
+ * everybody until there is a second one; the owner may open them all.
+ */
+export const branchUsers = clinic.table(
+  "branch_users",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    branchId: uuid("branch_id")
+      .notNull()
+      .references(() => branches.id),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.branchId] }), index("clinic_branch_users_branch_idx").on(t.branchId)],
+);
 
 /* --------------------------------------------------------------- catalogue */
 
@@ -406,10 +424,24 @@ export const resources = clinic.table("resources", {
   category: text("category"),
   /** When it can be used, by weekday. Null is whenever the clinic is open. */
   hours: jsonb("hours").$type<WeekHours | null>(),
-  branchId: uuid("branch_id").references(() => branches.id),
+  branchId: branchId(),
   sortOrder: integer("sort_order").notNull().default(0),
   archivedAt: ts("archived_at"),
 });
+
+/** The only clinics that do a service. None listed is every one. */
+export const serviceBranches = clinic.table(
+  "service_branches",
+  {
+    serviceId: uuid("service_id")
+      .notNull()
+      .references(() => services.id),
+    branchId: uuid("branch_id")
+      .notNull()
+      .references(() => branches.id),
+  },
+  (t) => [primaryKey({ columns: [t.serviceId, t.branchId] })],
+);
 
 /** A service with any rows here needs one of these, free, for its whole length. */
 export const serviceResources = clinic.table(
@@ -632,6 +664,8 @@ export const tickets = clinic.table(
     id: uuid("id").primaryKey().defaultRandom(),
     /** Allocated under `lockNumberSeries`, in the series of the day it was made. */
     ticketNumber: text("ticket_number").notNull(),
+    /** Where it takes place: whose book it is on, whose drawer it is paid into, whose shelf it uses. */
+    branchId: branchId(),
     status: ticketStatus("status").notNull().default("scheduled"),
     source: ticketSource("source").notNull().default("staff"),
     /** Null for a walk-in sale to nobody in particular. */
@@ -700,7 +734,7 @@ export const tickets = clinic.table(
   },
   (t) => [
     uniqueIndex("clinic_tickets_number_idx").on(t.ticketNumber),
-    index("clinic_tickets_starts_idx").on(t.startsAt),
+    index("clinic_tickets_starts_idx").on(t.branchId, t.startsAt),
     index("clinic_tickets_client_idx").on(t.clientId),
     index("clinic_tickets_closed_idx").on(t.closedAt),
     index("clinic_tickets_requested_idx").on(t.createdAt).where(sql`${t.status} = 'requested'`),
@@ -948,6 +982,7 @@ export const waitlist = clinic.table(
   "waitlist",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    branchId: branchId(),
     clientId: uuid("client_id")
       .notNull()
       .references(() => clients.id),

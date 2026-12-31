@@ -6,6 +6,7 @@ import { Analytics } from "./_ui/Analytics";
 import { Frame, Notice } from "./_ui/Frame";
 import { Door } from "./Door";
 import { BookingFlow } from "./BookingFlow";
+import { ClinicPick } from "./_ui/ClinicPick";
 
 export async function generateMetadata(): Promise<Metadata> {
   const [t, { name }] = await Promise.all([getTranslations(), bookingPage()]);
@@ -14,15 +15,17 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function BookPage({ searchParams }: PageProps<"/book">) {
   const t = await getTranslations();
-  const { catalogue, ...look } = await bookingPage();
+  const { service: wanted, clinic } = await searchParams;
+  const { catalogue, ...look } = await bookingPage(typeof clinic === "string" ? clinic : undefined);
   // A link to one service opens with it already chosen.
-  const wanted = (await searchParams).service;
   const service = catalogue?.services.find((s) => s.id === wanted && s.employeeIds.length > 0)?.id ?? null;
   const brand = look.name ?? t("app.name");
   return (
-    <Frame named={!catalogue || catalogue.services.length === 0} brand={brand} logo={look.logo} color={look.color} action={look.gifts ? <Link href="/book/gift-cards" className="ml-auto inline-flex min-h-11 shrink-0 items-center text-sm font-medium text-accent underline underline-offset-4">{t("clinic.nav.giftCards")}</Link> : undefined}>
+    <Frame named={(!catalogue || catalogue.services.length === 0) && look.clinics.length < 2} brand={brand} logo={look.logo} color={look.color} action={look.gifts ? <Link href="/book/gift-cards" className="ml-auto inline-flex min-h-11 shrink-0 items-center text-sm font-medium text-accent underline underline-offset-4">{t("clinic.nav.giftCards")}</Link> : undefined}>
       <Analytics id={look.analyticsId} />
-      {look.locked ? <Door /> : catalogue && catalogue.services.length > 0 ? (
+      {look.locked ? <Door /> : look.clinics.length > 1 && !look.at ? (
+        <ClinicPick clinics={look.clinics} brand={brand} service={typeof wanted === "string" ? wanted : null} />
+      ) : catalogue && catalogue.services.length > 0 ? (
         <BookingFlow catalogue={catalogue} brand={brand} look={look} service={service} />
       ) : (
         <Notice title={t("clinic.errors.online_off")}>{look.phone && <p className="tabular font-medium">{look.phone}</p>}</Notice>

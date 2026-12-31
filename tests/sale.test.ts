@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { createTestDb, type TestDb } from "./helpers/db";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import {
   batches,
   categories,
@@ -49,6 +50,7 @@ async function makeItem(opts: {
 
 async function stock(itemId: string, lot: string, qty: number, days: number, cost = 500) {
   const { batchId } = await receiveStock(ex(), {
+    branchId: MAIN_BRANCH_ID,
     itemId,
     lotNumber: lot,
     expiryDate: addDays(today(), days),
@@ -102,6 +104,7 @@ describe("a sale", () => {
 
     const result = await db.transaction(async (tx) =>
       commitSale(tx as unknown as Executor, {
+        branchId: MAIN_BRANCH_ID,
         actorId: cashierId,
         lines: [{ itemId, qty: 30, unitPrice: 500 }],
         paymentMethod: "tunai",
@@ -123,6 +126,7 @@ describe("a sale", () => {
 
     await db.transaction(async (tx) =>
       commitSale(tx as unknown as Executor, {
+        branchId: MAIN_BRANCH_ID,
         actorId: cashierId,
         lines: [{ itemId, qty: 50, unitPrice: 800 }],
         paymentMethod: "qris",
@@ -149,6 +153,7 @@ describe("a sale", () => {
 
     const { saleId } = await db.transaction(async (tx) =>
       commitSale(tx as unknown as Executor, {
+        branchId: MAIN_BRANCH_ID,
         actorId: cashierId,
         lines: [{ itemId, qty: 15, unitPrice: 1_000 }],
         paymentMethod: "tunai",
@@ -172,6 +177,7 @@ describe("a sale", () => {
     for (let i = 0; i < 3; i++) {
       const r = await db.transaction(async (tx) =>
         commitSale(tx as unknown as Executor, {
+          branchId: MAIN_BRANCH_ID,
           actorId: cashierId,
           lines: [{ itemId, qty: 1, unitPrice: 700 }],
           paymentMethod: "tunai",
@@ -194,6 +200,7 @@ describe("what a sale refuses", () => {
     await expect(
       db.transaction(async (tx) =>
         commitSale(tx as unknown as Executor, {
+          branchId: MAIN_BRANCH_ID,
           actorId: cashierId,
           lines: [{ itemId, qty: 1, unitPrice: 2_500 }],
           paymentMethod: "tunai",
@@ -216,6 +223,7 @@ describe("what a sale refuses", () => {
     await expect(
       db.transaction(async (tx) =>
         commitSale(tx as unknown as Executor, {
+          branchId: MAIN_BRANCH_ID,
           actorId: cashierId,
           lines: [{ itemId, qty: 25, unitPrice: 1_500 }],
           paymentMethod: "tunai",
@@ -242,6 +250,7 @@ describe("what a sale refuses", () => {
     await expect(
       db.transaction(async (tx) =>
         commitSale(tx as unknown as Executor, {
+          branchId: MAIN_BRANCH_ID,
           actorId: cashierId,
           lines: [
             { itemId: good, qty: 10, unitPrice: 1_000 },
@@ -264,6 +273,7 @@ describe("what a sale refuses", () => {
     await expect(
       db.transaction(async (tx) =>
         commitSale(tx as unknown as Executor, {
+          branchId: MAIN_BRANCH_ID,
           actorId: cashierId,
           lines: [{ itemId, qty: 5, unitPrice: 800, preferBatchId: late }],
           paymentMethod: "tunai",
@@ -273,6 +283,7 @@ describe("what a sale refuses", () => {
 
     const ok = await db.transaction(async (tx) =>
       commitSale(tx as unknown as Executor, {
+        branchId: MAIN_BRANCH_ID,
         actorId: cashierId,
         lines: [
           {
@@ -299,6 +310,7 @@ describe("what a sale refuses", () => {
       await expect(
         db.transaction(async (tx) =>
           commitSale(tx as unknown as Executor, {
+            branchId: MAIN_BRANCH_ID,
             actorId: cashierId,
             lines: [{ itemId, qty, unitPrice: 1_000 }],
             paymentMethod: "tunai",
@@ -317,6 +329,7 @@ describe("voiding a sale", () => {
 
     const { saleId } = await db.transaction(async (tx) =>
       commitSale(tx as unknown as Executor, {
+        branchId: MAIN_BRANCH_ID,
         actorId: cashierId,
         lines: [{ itemId, qty: 50, unitPrice: 600 }],
         paymentMethod: "tunai",
@@ -342,6 +355,7 @@ describe("voiding a sale", () => {
 
     const { saleId } = await db.transaction(async (tx) =>
       commitSale(tx as unknown as Executor, {
+        branchId: MAIN_BRANCH_ID,
         actorId: cashierId,
         lines: [{ itemId, qty: 2, unitPrice: 1_500 }],
         paymentMethod: "kartu_debit",
@@ -367,6 +381,7 @@ describe("voiding a sale", () => {
 
     const { saleId } = await db.transaction(async (tx) =>
       commitSale(tx as unknown as Executor, {
+        branchId: MAIN_BRANCH_ID,
         actorId: cashierId,
         lines: [{ itemId, qty: 3, unitPrice: 4_000 }],
         paymentMethod: "tunai",
@@ -392,6 +407,7 @@ describe("voiding a sale", () => {
     await stock(itemId, "V4-1", 10, 300);
     const { saleId } = await db.transaction(async (tx) =>
       commitSale(tx as unknown as Executor, {
+        branchId: MAIN_BRANCH_ID,
         actorId: cashierId,
         lines: [{ itemId, qty: 1, unitPrice: 900 }],
         paymentMethod: "tunai",
@@ -413,6 +429,7 @@ describe("tax", () => {
     await stock(itemId, "T1-1", 100, 900);
     const r = await db.transaction(async (tx) =>
       commitSale(tx as unknown as Executor, {
+        branchId: MAIN_BRANCH_ID,
         actorId: cashierId,
         lines: [{ itemId, qty: 10, unitPrice: 1_500 }],
         paymentMethod: "tunai",
@@ -437,6 +454,7 @@ describe("tax", () => {
 
     const r = await db.transaction(async (tx) =>
       commitSale(tx as unknown as Executor, {
+        branchId: MAIN_BRANCH_ID,
         actorId: cashierId,
         lines: [
           { itemId: taxed, qty: 10, unitPrice: 1_000 },
@@ -462,6 +480,7 @@ describe("tax", () => {
 
     const r = await db.transaction(async (tx) =>
       commitSale(tx as unknown as Executor, {
+        branchId: MAIN_BRANCH_ID,
         actorId: cashierId,
         lines: [{ itemId, qty: 10, unitPrice: 2_000 }],
         paymentMethod: "tunai",

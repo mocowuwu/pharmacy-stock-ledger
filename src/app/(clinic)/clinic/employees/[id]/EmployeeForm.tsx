@@ -92,10 +92,9 @@ export function EmployeeForm({ part, initial, username, isNew, services, branche
               <div className="mt-2 grid grid-cols-1 gap-x-4 gap-y-3.5 sm:grid-cols-2">
                 {text("hiredOn", "date")}
                 {text("leftOn", "date")}
-                {branches.length > 0 && (
-                  <Field label={t("clinic.branch.one")}>
-                    <select value={d.branchId ?? ""} onChange={(e) => detail({ branchId: e.target.value || null })} className={inputClass}>
-                      <option value="">{t("clinic.branch.any")}</option>
+                {branches.length > 1 && (
+                  <Field label={t("clinic.branch.home")} hint={t("clinic.branch.homeHint")}>
+                    <select value={d.branchId} onChange={(e) => detail({ branchId: e.target.value })} className={inputClass}>
                       {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
                     </select>
                   </Field>

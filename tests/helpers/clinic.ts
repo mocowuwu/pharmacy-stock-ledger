@@ -1,3 +1,4 @@
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import { batches, clients, clinicEmployees, clinicShifts, items, suppliers, users } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { savePackage, saveCategory, saveResource, saveService, type ServiceInput } from "@/lib/clinic/catalogue";
@@ -46,7 +47,7 @@ export async function seedClinic(ex: Executor) {
         ownerId,
       );
     },
-    room: (name: string) => saveResource(ex, { name, kind: "room" }),
+    room: (name: string) => saveResource(ex, { name, kind: "room", branchId: MAIN_BRANCH_ID }),
     pack: (serviceId: string, qty: number, price: number) =>
       savePackage(ex, { name: "Paket", price, taxable: false, items: [{ serviceId, qty }] }, ownerId),
     async client(firstName: string, phone?: string) {
@@ -62,6 +63,7 @@ export async function seedClinic(ex: Executor) {
     },
     async stock(itemId: string, qty: number, days = 200) {
       const { batchId } = await receiveStock(ex, {
+        branchId: MAIN_BRANCH_ID,
         itemId, lotNumber: `L${qty}-${days}`, expiryDate: addDays(today(), days), supplierId,
         receivedDate: today(), qty, unitCost: 10_000, performedBy: ownerId,
       });

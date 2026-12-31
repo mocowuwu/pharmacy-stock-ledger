@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { getLocale, getTranslations } from "next-intl/server";
 import { can } from "@/lib/auth/permissions";
 import { getSale, returnableLines, returnsForSale } from "@/lib/dal/sales";
+import { paperOf } from "@/lib/dal/branches";
 import { requirePermission } from "@/lib/dal/session";
 import { getSettings } from "@/lib/dal/settings";
 import { formatDateTime, formatExpiry } from "@/lib/format/date";
@@ -28,8 +29,8 @@ export default async function SalePage({ params }: PageProps<"/clinic/products/s
   const [t, locale, settings, sale] = [await getTranslations(), (await getLocale()) as "id" | "en", await getSettings(), await getSale(id)];
   if (!sale) notFound();
   const open = sale.status === "completed" && !sale.ticketId;
-  const [refunds, back] = await Promise.all([
-    returnsForSale(id), open && settings.returnsEnabled && can(session.grant, "sales.return") ? returnableLines(id) : null,
+  const [refunds, paper, back] = await Promise.all([
+    returnsForSale(id), paperOf(sale.branchId), open && settings.returnsEnabled && can(session.grant, "sales.return") ? returnableLines(id) : null,
   ]);
   const left = back?.lines.filter((l) => l.returnable > 0) ?? [];
   const line = "flex justify-between gap-3";
@@ -47,8 +48,8 @@ export default async function SalePage({ params }: PageProps<"/clinic/products/s
       <div className="mx-auto grid w-full max-w-5xl grid-cols-1 items-start gap-5 p-3 sm:px-5 sm:py-6 lg:grid-cols-[24rem_minmax(0,1fr)] print:block print:p-0">
         <Panel className="p-5 print:border-0 print:p-0 print:shadow-none">
           <div className="text-center">
-            <p className="font-semibold">{settings.businessName || t("app.name")}</p>
-            {settings.businessAddress && <p className="text-xs whitespace-pre-line text-muted">{settings.businessAddress}</p>}
+            <p className="font-semibold">{paper.business || t("app.name")}</p>
+            {paper.address && <p className="text-xs whitespace-pre-line text-muted">{paper.address}</p>}
             <p className="tabular mt-1 text-xs text-muted">{[sale.saleNumber, sale.offlineNumber].filter(Boolean).join(" · ")}</p>
             <p className="tabular text-xs text-muted">{formatDateTime(sale.soldAt, locale)}</p>
             {sale.status === "voided" && <p className="mt-2 border-y border-current py-1 font-bold uppercase">{t("sales.voided")}</p>}

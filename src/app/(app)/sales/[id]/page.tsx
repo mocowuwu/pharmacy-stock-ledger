@@ -1,3 +1,4 @@
+import { paperOf } from "@/lib/dal/branches";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { isUuid } from "@/lib/format/ids";
@@ -82,7 +83,7 @@ export default async function SaleDetailPage({
       <Card tour="sale-receipt" className="mx-auto max-w-sm p-5 print:max-w-none print:border-0 print:shadow-none">
         <div className="text-center">
           <div className="font-semibold">
-            {settings.businessName || t("app.name")}
+            {(await paperOf(sale.branchId)).business || t("app.name")}
           </div>
           <div className="tabular mt-1 text-xs text-muted">{sale.saleNumber}</div>
           {sale.offlineNumber && (

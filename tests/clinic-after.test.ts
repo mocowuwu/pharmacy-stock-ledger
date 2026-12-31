@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq, isNull } from "drizzle-orm";
 import { createTestDb, type TestDb } from "./helpers/db";
 import { seedClinic } from "./helpers/clinic";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import {
   batches, clientPackageItems, clientPackages, clients, giftCards, memberships, refunds, returns, settings, taxRates,
   ticketLines, ticketPayments, tickets, ticketTips,
@@ -47,7 +48,7 @@ async function refusal(run: Promise<unknown>): Promise<string> {
 const did = (serviceId: string, more: object = {}): ExtraLine => ({ kind: "service", serviceId, employeeId: c.dewi, qty: 1, ...more });
 const desk = (clientId: string | null, extras: ExtraLine[]) =>
   inTx(async (tx) => {
-    const ticket = await openTransaction(tx, { clientId }, c.ownerId);
+    const ticket = await openTransaction(tx, { branchId: MAIN_BRANCH_ID, clientId }, c.ownerId);
     await saveCheckoutLines(tx, { ticketId: ticket.id, services: [], extras }, actor());
     return ticket.id;
   });

@@ -35,6 +35,10 @@ export async function loadClient(id: string) {
 export async function searchClientsAction(query: string) {
   return attempt(() => people.findClients(query));
 }
+/** What can be booked at another clinic, for a visit that is being moved there. */
+export async function choicesAtAction(clinicId: string) {
+  return attempt(() => book.bookingChoices(clinicId));
+}
 export async function bookAction(...args: Args<typeof book.bookAppointment>) {
   return change(() => book.bookAppointment(...args));
 }
@@ -129,11 +133,11 @@ export async function replyReviewAction(...args: Args<typeof mail.replyToReview>
 export async function startTransactionAction(clientId: string | null) {
   return change(async () => (await checkout.startTransaction(clientId)).id);
 }
-export async function searchSellableAction(query: string) {
-  return attempt(() => checkout.searchSellable(query));
+export async function searchSellableAction(query: string, clinicId?: string) {
+  return attempt(() => checkout.searchSellable(query, clinicId));
 }
-export async function batchesToSellAction(itemId: string) {
-  return attempt(() => checkout.batchesToSell(itemId));
+export async function batchesToSellAction(itemId: string, clinicId?: string) {
+  return attempt(() => checkout.batchesToSell(itemId, clinicId));
 }
 export async function saveLinesAction(...args: Args<typeof checkout.saveLines>) {
   return change(() => checkout.saveLines(...args));
@@ -348,6 +352,9 @@ export async function runImportAction(body: FormData) {
 
 export async function saveBranchAction(...args: Args<typeof catalogue.writeBranch>) {
   return change(async () => (await catalogue.writeBranch(...args)).id);
+}
+export async function saveUserClinicsAction(...args: Args<typeof catalogue.writeUserBranches>) {
+  return change(() => catalogue.writeUserBranches(...args));
 }
 export async function saveReportListAction(...args: Args<typeof staff.writeReportList>) {
   return change(() => staff.writeReportList(...args));

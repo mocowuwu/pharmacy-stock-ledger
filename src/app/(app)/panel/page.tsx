@@ -1,3 +1,4 @@
+import { paperOf } from "@/lib/dal/branches";
 import { getTranslations } from "next-intl/server";
 import { can } from "@/lib/auth/permissions";
 import { panelOverview, panelPending, panelPharmacists, panelTaxInfo } from "@/lib/dal/panel";
@@ -45,6 +46,7 @@ export default async function PanelPage({ searchParams }: PageProps<"/panel">) {
     canApprove ? panelPending() : Promise.resolve(0),
   ]);
   const { totals } = overview;
+  const paper = await paperOf();
   // The owner has nobody above them, so their orders are never held.
   const needsApproval = settings.panelApprovalRequired && !session.user.isOwner;
 
@@ -55,8 +57,8 @@ export default async function PanelPage({ searchParams }: PageProps<"/panel">) {
       <style>{`@media print { @page { size: A4 portrait; margin: 12mm 11mm; } body { font-size: 10pt !important; } }`}</style>
 
       <PrintLetterhead
-        business={settings.businessName || t("app.name")}
-        address={settings.businessAddress}
+        business={paper.business || t("app.name")}
+        address={paper.address}
         title={t("panel.title")}
         period={period}
         printedBy={t("reports.printedBy", {

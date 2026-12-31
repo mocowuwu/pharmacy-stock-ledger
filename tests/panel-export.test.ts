@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { strFromU8, unzipSync } from "fflate";
 import { createTestDb, type TestDb } from "./helpers/db";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import { users } from "@/db/schema";
 import type { Database } from "@/db/client";
 import { toCsv } from "@/lib/format/csv";
@@ -37,7 +38,8 @@ function translator(messages: unknown): Translate {
   };
 }
 
-const input = (over: Partial<PanelInput> = {}): PanelInput & { actorId: string } => ({
+const input = (over: Partial<PanelInput> = {}): PanelInput & { actorId: string; branchId: string } => ({
+  branchId: MAIN_BRANCH_ID,
   entryDate: "2026-05-10",
   orderRef: "SP/1",
   itemCode: "PARA500",
@@ -54,7 +56,7 @@ const input = (over: Partial<PanelInput> = {}): PanelInput & { actorId: string }
   ...over,
 });
 
-const range = { from: "2026-05-01", to: "2026-05-31" };
+const range = { branches: null, from: "2026-05-01", to: "2026-05-31" };
 
 async function dataFor(canSeeCost: boolean, window = range) {
   const { rows } = await listPanelRows(ex(), window, null);
@@ -178,7 +180,7 @@ describe("the panel export model", () => {
   });
 
   it("includes every row, not only the first screen of them", async () => {
-    const window = { from: "2026-06-01", to: "2026-06-30" };
+    const window = { branches: null, from: "2026-06-01", to: "2026-06-30" };
     for (let i = 0; i < 205; i += 1) {
       await recordPanelEntry(ex(), input({ entryDate: "2026-06-15", orderRef: `BULK/${i}`, qty: 1 }));
     }

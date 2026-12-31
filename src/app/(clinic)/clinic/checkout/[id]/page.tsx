@@ -28,7 +28,7 @@ export default async function CheckoutTicketPage({ params, searchParams }: PageP
   if (ticket.status !== "scheduled" && ticket.status !== "checked_in") redirect("/clinic/checkout");
   const [settings, choices, offers] = await Promise.all([
     getSettings(),
-    bookingChoices(),
+    bookingChoices(ticket.branchId),
     checkoutOffers({ promotionIds: ticket.offers.promotionIds, at: ticket.startsAt }),
   ]);
   const ids = typeof group === "string" ? group.split(",").filter(isUuid) : [];

@@ -1,15 +1,13 @@
 import { getTranslations } from "next-intl/server";
-import { eq } from "drizzle-orm";
-import { getDb } from "@/db";
-import { tickets } from "@/db/schema";
 import { can, type Grant } from "@/lib/auth/permissions";
+import { newestRequest } from "@/lib/dal/clinic/book";
 import { TitleBar } from "../../_ui/parts";
 
 /** The Appointment Book's four tabs, as far as this account may open them. */
 export async function BookTabs({ grant }: { grant: Grant }) {
   const t = await getTranslations();
   const requests = can(grant, "clinic.requests");
-  const waiting = requests ? await (await getDb()).$count(tickets, eq(tickets.status, "requested")) : 0;
+  const waiting = requests ? (await newestRequest()).count : 0;
   return (
     <TitleBar
       title={t("clinic.tab.book")}

@@ -29,7 +29,7 @@ export function ServiceForm({ data }: { data: Data }) {
     id: s?.id ?? null, code: s?.code ?? "", name: s?.name ?? "", clientDescription: s?.clientDescription ?? "",
     categoryId: s?.categoryId ?? data.categories[0]?.id ?? "", price: s?.price ?? null, durationMinutes: s?.durationMinutes ?? 60, days: s?.days ?? 1,
     taxable: s?.taxable ?? true, depositMode: s?.depositMode ?? "none", depositValue: s?.depositValue ?? 0, onlineBookable: s?.onlineBookable ?? false, video: s?.video ?? false,
-    employeeIds: data.employeeIds, resourceIds: data.resourceIds, setupMinutes: s?.setupMinutes ?? 0, processingMinutes: s?.processingMinutes ?? 0,
+    employeeIds: data.employeeIds, resourceIds: data.resourceIds, branchIds: data.branchIds, setupMinutes: s?.setupMinutes ?? 0, processingMinutes: s?.processingMinutes ?? 0,
     color: s?.color ?? null, backbar: s?.backbar ?? 0, backbarAfter: s?.backbarAfter ?? false, bonus: s?.bonus ?? 0,
     prepaidOffers: s?.prepaidOffers ?? [], terms: data.terms, taxIds: data.taxIds, commission: data.commission,
   });
@@ -48,7 +48,7 @@ export function ServiceForm({ data }: { data: Data }) {
       if (result.ok) router.push("/clinic/services");
       else setFailure(result);
     });
-  const people = (title: string, hint: string, rows: Array<{ id: string; name: string }>, key: "employeeIds" | "resourceIds") => (
+  const people = (title: string, hint: string, rows: Array<{ id: string; name: string }>, key: "employeeIds" | "resourceIds" | "branchIds") => (
     <Panel title={title}>
       <div className="px-5 pb-4">
         <p className="mb-1 text-sm text-muted">{hint}</p>
@@ -99,6 +99,7 @@ export function ServiceForm({ data }: { data: Data }) {
           {form.processingMinutes > 0 && <p className="tabular text-sm sm:col-span-2">{t("clinic.service.processingShown", { from: form.setupMinutes, to: form.setupMinutes + form.processingMinutes, total: form.durationMinutes })}</p>}
         </div>
       </Panel>
+      {data.clinics.length > 1 && people(t("clinic.branch.offered"), t("clinic.branch.offeredHint"), data.clinics, "branchIds")}
       {people(t("clinic.service.people"), t("clinic.service.peopleHint"), data.people, "employeeIds")}
       <Panel title={t("clinic.service.terms")}>
         <div className="flex flex-col gap-3 px-5 pb-5">

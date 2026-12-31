@@ -1,6 +1,8 @@
 import "server-only";
 
+import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db";
+import { panelEntries } from "@/db/schema";
 import { recordAudit } from "@/lib/audit";
 import { can } from "@/lib/auth/permissions";
 import {
@@ -9,6 +11,7 @@ import {
   listPanelRows,
   panelPendingCount,
   panelTaxChoices,
+  PanelError,
   panelTotals,
   parsePanelInput,
   pharmacistChoices,
@@ -18,10 +21,12 @@ import {
   type PanelRange,
   type RawPanelInput,
 } from "@/lib/panel/entries";
+import type { ActiveSession } from "@/lib/auth/session";
+import { mine } from "./branches";
 import { assertPermission } from "./session";
 import { getSettings } from "./settings";
 
-export { PanelError } from "@/lib/panel/entries";
+export { PanelError };
 
 /**
  * Records an entry for a panel order. Writes no stock movement: see
@@ -43,6 +48,7 @@ export async function createPanelEntry(raw: RawPanelInput) {
     const created = await recordPanelEntry(executor, {
       ...input,
       actorId: session.user.id,
+      branchId: session.branch.id,
       // The owner has nobody above them, so an order of theirs is never held for
       // approval; everyone else's is, when the pharmacy asks for it.
       actorIsOwner: session.user.isOwner,
@@ -81,11 +87,25 @@ export async function createPanelEntry(raw: RawPanelInput) {
   });
 }
 
+type Dates = Omit<PanelRange, "branches">;
+
+/** An order placed at a clinic this person does not work at is one they cannot find. */
+async function assertEntry(session: ActiveSession, entryId: string) {
+  const db = await getDb();
+  const [entry] = await db
+    .select({ id: panelEntries.id })
+    .from(panelEntries)
+    .where(and(eq(panelEntries.id, entryId), mine(session, panelEntries.branchId)))
+    .limit(1);
+  if (!entry) throw new PanelError("entry_not_found");
+}
+
 /** Voids an entry with a reason. The row stays; it just stops counting. */
 export async function voidPanelEntry(entryId: string, reason: string) {
   const session = await assertPermission("panel.void");
   await getSettings();
   const db = await getDb();
+  await assertEntry(session, entryId);
 
   return db.transaction(async (tx) => {
     const executor = tx as unknown as typeof db;
@@ -118,6 +138,7 @@ export async function decidePanelEntry(
   const session = await assertPermission("panel.approve");
   await getSettings();
   const db = await getDb();
+  await assertEntry(session, entryId);
 
   return db.transaction(async (tx) => {
     const executor = tx as unknown as typeof db;
@@ -145,8 +166,8 @@ export async function decidePanelEntry(
 
 /** How many entries are waiting, for whoever may decide them. */
 export async function panelPending() {
-  await assertPermission("panel.approve");
-  return panelPendingCount(await getDb());
+  const { branch } = await assertPermission("panel.approve");
+  return panelPendingCount(await getDb(), [branch.id]);
 }
 
 /** What the order form needs to offer PPN. Needs `panel.create`: it exists to fill that form. */
@@ -164,11 +185,12 @@ export async function panelTaxInfo() {
  * before the data leaves the DAL: someone without `reports.financial` gets the
  * selling side only.
  */
-export async function panelOverview(range: PanelRange, only?: { status: "pending" }) {
+export async function panelOverview(dates: Dates, only?: { status: "pending" }) {
   const session = await assertPermission("panel.view");
   await getSettings();
   const db = await getDb();
   const canSeeCost = can(session.grant, "reports.financial");
+  const range = { ...dates, branches: [session.branch.id] };
 
   const [{ rows, truncated }, totals] = await Promise.all([
     listPanelRows(db, range, 200, only),
@@ -183,11 +205,12 @@ export async function panelOverview(range: PanelRange, only?: { status: "pending
  * terms as the screen. A route handler is as exposed as a page, so the
  * permission is checked here and not assumed from the link that led to it.
  */
-export async function panelExport(range: PanelRange) {
+export async function panelExport(dates: Dates) {
   const session = await assertPermission("panel.view");
   await getSettings();
   const db = await getDb();
   const canSeeCost = can(session.grant, "reports.financial");
+  const range = { ...dates, branches: [session.branch.id] };
 
   const [{ rows }, totals] = await Promise.all([
     listPanelRows(db, range, null),

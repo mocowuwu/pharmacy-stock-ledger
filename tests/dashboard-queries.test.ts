@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "./helpers/db";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import { batches, items, sales, settings, suppliers, users } from "@/db/schema";
 import type { Database } from "@/db/client";
 import { runAlertJob } from "@/lib/alerts/job";
@@ -37,6 +38,7 @@ async function makeItem(code: string, reorderPoint = 0) {
 
 async function stock(itemId: string, lot: string, qty: number, days: number) {
   const { batchId } = await receiveStock(ex() as unknown as Executor, {
+    branchId: MAIN_BRANCH_ID,
     itemId, lotNumber: lot, expiryDate: addDays(ON, Math.max(days, 1)),
     supplierId, receivedDate: ON, qty, unitCost: 1_000, performedBy: userId,
   });
@@ -49,7 +51,7 @@ async function stock(itemId: string, lot: string, qty: number, days: number) {
 }
 
 const calendar = (rules = DEFAULT_ALERT_RULES) =>
-  expiryCalendar(ex(), { on: ON, thresholds: DEFAULT_THRESHOLDS, rules });
+  expiryCalendar(ex(), { shelfId: MAIN_BRANCH_ID, on: ON, thresholds: DEFAULT_THRESHOLDS, rules });
 
 beforeAll(async () => {
   ({ db, close } = await createTestDb());
@@ -100,6 +102,7 @@ describe("the expiry calendar", () => {
     await stock(emptied, "C-gone", 5, 15);
     await db.transaction(async (tx) =>
       commitSale(tx as unknown as Database, {
+        branchId: MAIN_BRANCH_ID,
         actorId: userId,
         lines: [{ itemId: emptied, qty: 5, unitPrice: 1_000 }],
         paymentMethod: "tunai",
@@ -157,7 +160,7 @@ describe("stock health", () => {
     await makeItem("H-OUT", 10); // never stocked
     await runAlertJob(ex());
 
-    const health = await stockHealth(ex());
+    const health = await stockHealth(ex(), MAIN_BRANCH_ID);
     const [{ n }] = await db
       .select({ n: db.$count(items, eq(items.status, "active")) })
       .from(settings);
@@ -173,11 +176,12 @@ describe("the till's takings for one day", () => {
     const itemId = await makeItem("TILL-1");
     await stock(itemId, "TILL-1-1", 100, 400);
 
-    const before = await tillTakingsOn(ex(), { day: ON, timezone: DEFAULT_TIMEZONE });
+    const before = await tillTakingsOn(ex(), { branches: null, day: ON, timezone: DEFAULT_TIMEZONE });
 
     const ring = (qty: number) =>
       db.transaction(async (tx) =>
         commitSale(tx as unknown as Database, {
+          branchId: MAIN_BRANCH_ID,
           actorId: userId,
           lines: [{ itemId, qty, unitPrice: 1_000 }],
           paymentMethod: "tunai",
@@ -189,7 +193,7 @@ describe("the till's takings for one day", () => {
       reverseSale(tx as unknown as Database, { saleId, actorId: userId, reason: "salah input" }),
     );
 
-    const after = await tillTakingsOn(ex(), { day: ON, timezone: DEFAULT_TIMEZONE });
+    const after = await tillTakingsOn(ex(), { branches: null, day: ON, timezone: DEFAULT_TIMEZONE });
     expect(after.gross - before.gross).toBe(3_000);
     expect(after.count - before.count).toBe(1);
     expect(after.net).toBe(after.gross - after.refunds);
@@ -197,6 +201,7 @@ describe("the till's takings for one day", () => {
     // An hour ago none of today's sales in this test had been rung up.
     const [first] = await db.select({ soldAt: sales.soldAt }).from(sales).orderBy(sales.soldAt).limit(1);
     const earlier = await tillTakingsOn(ex(), {
+      branches: null,
       day: ON,
       timezone: DEFAULT_TIMEZONE,
       until: new Date(first!.soldAt.getTime() - 1_000),

@@ -4,6 +4,7 @@ import { clientAccounts, clientLinks, clients, clinicEmployees, formResponses, m
 import { hashPassword, verifyPassword } from "@/lib/auth/password";
 import { checkPasswordPolicy } from "@/lib/auth/password-policy";
 import { clockIn, localDay } from "@/lib/attendance/schedule";
+import { clinicCards } from "@/lib/branches/branches";
 import { pharmacyTimezone } from "@/lib/format/date";
 import { checkIn, lockDay, lockOpenTicket, moveAppointment, paidSoFar, writeLog } from "./book";
 import { activeForms } from "./catalogue";
@@ -56,6 +57,7 @@ export async function visitsOf(tx: Database, clientId: string, input: { ticketId
     activeForms(tx),
     tx.select({ formId: formResponses.formId, ticketId: formResponses.ticketId, createdAt: formResponses.createdAt }).from(formResponses).where(eq(formResponses.clientId, clientId)),
   ]);
+  const clinics = await clinicCards(tx);
   const zone = pharmacyTimezone();
   const now = Date.now();
   return rows.map((ticket) => {
@@ -66,7 +68,9 @@ export async function visitsOf(tx: Database, clientId: string, input: { ticketId
       ? formsNeeded(rules, answers, { ticketId: ticket.id, serviceIds: mine.map((l) => l.serviceId).filter((x) => x != null), on: ticket.startsAt }).filter((n) => !n.done)
       : [];
     return {
-      id: ticket.id, number: ticket.ticketNumber, status: ticket.status, confirmation: ticket.confirmation,
+      id: ticket.id, number: ticket.ticketNumber, status: ticket.status, confirmation: ticket.confirmation, branchId: ticket.branchId,
+      /** Which clinic to come to, once there is more than one. */
+      clinic: clinics.length > 1 ? (clinics.find((c) => c.id === ticket.branchId) ?? null) : null,
       day: ticket.startsAt && localDay(ticket.startsAt, zone), time: ticket.startsAt && clockIn(ticket.startsAt, zone),
       over: ticket.startsAt == null || ticket.startsAt.getTime() <= now,
       services: mine.map((l) => l.name), employees: [...new Set(mine.map((l) => l.employee).filter((x) => x != null))],
@@ -120,7 +124,7 @@ export async function moveSlots(tx: Database, clientId: string, ticketId: string
   const visit = await visitOf(tx, clientId, ticketId);
   if (!visit.mayMove) throw new ClinicError("change_too_late", { hours: visit.changeHours });
   const { choices, own: mine } = own(visit);
-  return onlineSlots(tx, day, choices, mine);
+  return onlineSlots(tx, visit.branchId, day, choices, mine);
 }
 
 /**
@@ -133,7 +137,7 @@ export async function moveVisit(tx: Database, clientId: string, input: { ticketI
   if (!visit.mayMove) throw new ClinicError("change_too_late", { hours: visit.changeHours });
   await lockDay(tx, input.day);
   const { choices, own: mine } = own(visit);
-  if (!(await fitsAt(tx, input.day, input.minute, choices, mine))) throw new ClinicError("slot_taken");
+  if (!(await fitsAt(tx, visit.branchId, input.day, input.minute, choices, mine))) throw new ClinicError("slot_taken");
   await moveAppointment(tx, { ticketId: input.ticketId, day: input.day, startMinute: input.minute, acceptWarnings: true }, { id: null });
   await writeLog(tx, input.ticketId, null, "moved_online", { day: input.day, minute: input.minute });
   await queueVisit(tx, "changed", input.ticketId, null);
@@ -243,18 +247,18 @@ export async function sendAccountLink(tx: Database, typed: string, setup: MailSe
 /* ------------------------------------------------------------------ kiosk */
 
 /** Today's visits under a phone number, as somebody standing at the desk may see them. */
-export async function visitsToday(tx: Database, phone: string, from: Date, to: Date) {
+export async function visitsToday(tx: Database, branchId: string, phone: string, from: Date, to: Date) {
   return tx
     .select({ id: tickets.id, firstName: clients.firstName, startsAt: tickets.startsAt, status: tickets.status, services: sql<string>`(select string_agg(l.name, ', ' order by l.sort_order) from clinic.ticket_lines l where l.ticket_id = "clinic"."tickets"."id" and l.kind = 'service')` })
     .from(tickets)
     .innerJoin(clients, eq(clients.id, tickets.clientId))
-    .where(and(eq(clients.phone, phone), inArray(tickets.status, ["scheduled", "checked_in"]), gt(tickets.startsAt, from), lt(tickets.startsAt, to)))
+    .where(and(eq(clients.phone, phone), eq(tickets.branchId, branchId), inArray(tickets.status, ["scheduled", "checked_in"]), gt(tickets.startsAt, from), lt(tickets.startsAt, to)))
     .orderBy(asc(tickets.startsAt));
 }
 
-export async function arrive(tx: Database, ticketId: string, phone: string) {
+export async function arrive(tx: Database, branchId: string, ticketId: string, phone: string) {
   // The number again: an id alone must not check in somebody else.
-  const [row] = await tx.select({ id: tickets.id }).from(tickets).innerJoin(clients, eq(clients.id, tickets.clientId)).where(and(eq(tickets.id, ticketId), eq(clients.phone, phone)));
+  const [row] = await tx.select({ id: tickets.id }).from(tickets).innerJoin(clients, eq(clients.id, tickets.clientId)).where(and(eq(tickets.id, ticketId), eq(tickets.branchId, branchId), eq(clients.phone, phone)));
   if (!row) throw new ClinicError("ticket_not_found");
   await checkIn(tx, ticketId, null, true);
 }

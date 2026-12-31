@@ -1,4 +1,5 @@
 import { and, desc, eq, gte, ilike, isNull, lte, ne, notInArray, or, sql } from "drizzle-orm";
+import { inScope, type BranchScope } from "@/lib/branches/branches";
 import { alias } from "drizzle-orm/pg-core";
 import type { Database } from "@/db/client";
 import { items, panelEntries, settings, taxRates, users } from "@/db/schema";
@@ -207,7 +208,7 @@ export async function nextPanelNumber(tx: Database, on: string): Promise<string>
  */
 export async function recordPanelEntry(
   tx: Database,
-  input: PanelInput & { actorId: string; actorIsOwner?: boolean },
+  input: PanelInput & { actorId: string; actorIsOwner?: boolean; branchId: string },
 ) {
   const [known] = await tx
     .select({ drugClass: items.drugClass })
@@ -257,6 +258,7 @@ export async function recordPanelEntry(
     .insert(panelEntries)
     .values({
       entryNumber,
+      branchId: input.branchId,
       entryDate: input.entryDate,
       recordedBy: input.actorId,
       pharmacistId: input.pharmacistId,
@@ -390,7 +392,8 @@ export async function voidPanelEntry(
   throw new PanelError(existing.status === "rejected" ? "already_rejected" : "already_voided");
 }
 
-export type PanelRange = { from: string; to: string };
+/** `branches` says whose orders: the clinic that is open, on the screen. */
+export type PanelRange = { from: string; to: string; branches: BranchScope };
 
 /** Postgres hands `bigint` sums back as text. */
 const num = (value: unknown) => Number(value ?? 0);
@@ -454,9 +457,9 @@ export async function listPanelRows(
     .leftJoin(voider, eq(voider.id, panelEntries.voidedBy))
     .leftJoin(decider, eq(decider.id, panelEntries.decidedBy))
     .where(
-      only
+      and(inScope(panelEntries.branchId, range.branches), only
         ? and(eq(panelEntries.status, only.status), isNull(panelEntries.voidedAt))
-        : and(gte(panelEntries.entryDate, range.from), lte(panelEntries.entryDate, range.to)),
+        : and(gte(panelEntries.entryDate, range.from), lte(panelEntries.entryDate, range.to))),
     )
     .orderBy(desc(panelEntries.entryDate), desc(panelEntries.createdAt))
     .$dynamic();
@@ -489,6 +492,7 @@ export async function panelTotals(db: Database, range: PanelRange) {
     .from(panelEntries)
     .where(
       and(
+        inScope(panelEntries.branchId, range.branches),
         gte(panelEntries.entryDate, range.from),
         lte(panelEntries.entryDate, range.to),
         panelCounts,
@@ -508,11 +512,11 @@ export async function panelTotals(db: Database, range: PanelRange) {
 }
 
 /** Entries waiting for a decision, on any date. Voided ones are no longer waiting. */
-export async function panelPendingCount(db: Database): Promise<number> {
+export async function panelPendingCount(db: Database, branches: BranchScope): Promise<number> {
   const [row] = await db
     .select({ count: sql<number>`count(*)::int` })
     .from(panelEntries)
-    .where(and(eq(panelEntries.status, "pending"), isNull(panelEntries.voidedAt)));
+    .where(and(inScope(panelEntries.branchId, branches), eq(panelEntries.status, "pending"), isNull(panelEntries.voidedAt)));
   return row?.count ?? 0;
 }
 

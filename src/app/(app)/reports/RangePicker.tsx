@@ -105,6 +105,32 @@ export async function RangePicker({
   );
 }
 
+/** Which clinic the figures are of. Nothing at all while there is only one. */
+export async function ClinicFilter({ basePath, place, keep }: {
+  basePath: string;
+  place: { clinics: Array<{ id: string; name: string }>; clinic: string | null };
+  /** The period and whatever else the view is filtered by. */
+  keep: Record<string, string | undefined>;
+}) {
+  if (place.clinics.length === 0) return null;
+  const t = await getTranslations();
+  const kept = Object.entries(keep).filter((entry): entry is [string, string] => !!entry[1]);
+  const chip = (id: string, name: string) => (
+    <Link
+      key={id} href={`${basePath}?${new URLSearchParams([...kept, ["clinic", id]])}`} aria-current={place.clinic === id ? "true" : undefined}
+      className={`rounded-lg px-3 py-2.5 text-sm transition-colors sm:py-1.5 ${place.clinic === id ? "bg-accent text-accent-contrast shadow-sm" : "text-muted hover:bg-surface-2 hover:text-foreground"}`}
+    >
+      {name}
+    </Link>
+  );
+  return (
+    <div role="group" aria-label={t("clinic.branch.one")} className="-mt-2 mb-6 flex w-fit max-w-full flex-wrap gap-1 rounded-xl border border-rule bg-surface p-1 shadow-[var(--shadow-card)] print:hidden">
+      {place.clinics.map((c) => chip(c.id, c.name))}
+      {chip("all", t("clinic.branch.all"))}
+    </div>
+  );
+}
+
 /**
  * Print and the two downloads.
  *

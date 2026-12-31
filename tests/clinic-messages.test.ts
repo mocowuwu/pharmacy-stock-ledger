@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { and, eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "./helpers/db";
 import { seedClinic } from "./helpers/clinic";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import { campaigns, clientLinks, clients, clinicEmployees, clinicImages, loyaltyEntries, messages, settings, ticketLog, tickets } from "@/db/schema";
 import { instantAt } from "@/lib/attendance/schedule";
 import { loadSettings, saveAppointment } from "@/lib/clinic/book";
@@ -41,7 +42,7 @@ async function person(name: string, over: Partial<typeof clients.$inferInsert> =
 }
 let next = 30;
 async function visit(clientId: string, day = addDays(today(), next++), minute = 600) {
-  const [row] = await inTx((tx) => saveAppointment(tx, { clientId, day, lines: [{ serviceId, employeeId: c.dewi, startMinute: minute, durationMinutes: 60 }] }, { id: c.ownerId, mayPrice: true }));
+  const [row] = await inTx((tx) => saveAppointment(tx, { branchId: MAIN_BRANCH_ID, clientId, day, lines: [{ serviceId, employeeId: c.dewi, startMinute: minute, durationMinutes: 60 }] }, { id: c.ownerId, mayPrice: true }));
   return row.id;
 }
 /** A paid visit, `days` ago. The money is not what these tests are about. */
@@ -219,7 +220,7 @@ describe("sending", () => {
   });
 });
 async function visitIn(tx: Executor, clientId: string) {
-  const [row] = await saveAppointment(tx, { clientId, day: addDays(today(), next++), lines: [{ serviceId, employeeId: c.dewi, startMinute: 600, durationMinutes: 60 }] }, { id: c.ownerId, mayPrice: true });
+  const [row] = await saveAppointment(tx, { branchId: MAIN_BRANCH_ID, clientId, day: addDays(today(), next++), lines: [{ serviceId, employeeId: c.dewi, startMinute: 600, durationMinutes: 60 }] }, { id: c.ownerId, mayPrice: true });
   return row.id;
 }
 

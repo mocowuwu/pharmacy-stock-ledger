@@ -15,6 +15,7 @@ import { bytea, clinic } from "./clinic-base";
 import { clients, clinicEmployees, forms, giftCards, tickets } from "./clinic";
 import { money, ts } from "./columns";
 import { users } from "./users";
+import { branchId } from "./branches";
 
 /** What the clinic sends its clients, and the pages it opens to them. */
 
@@ -199,6 +200,8 @@ export const kiosks = clinic.table(
   "kiosks",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    /** The clinic whose front desk it stands at. */
+    branchId: branchId(),
     name: text("name").notNull(),
     tokenHash: text("token_hash").notNull(),
     createdBy: uuid("created_by")

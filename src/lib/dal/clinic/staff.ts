@@ -2,11 +2,13 @@ import "server-only";
 
 import { and, asc, desc, eq, gte, inArray, isNull, ne, sql } from "drizzle-orm";
 import {
-  accessLevels, accessLevelUsers, clinicEmployees, clinicShiftDays, closedDays, employeePay, items, payExceptions, payProfiles, payrollLines, payrolls,
+  accessLevels, accessLevelUsers, clinicEmployees, clinicShiftDays, clinicShifts, closedDays, employeePay, items, payExceptions, payProfiles, payrollLines, payrolls,
   services, timeEntries, userPermissions, users,
 } from "@/db/schema";
 import { instantAt } from "@/lib/attendance/schedule";
 import { can, PERMISSION_TEMPLATES } from "@/lib/auth/permissions";
+import { branchesOfUsers } from "@/lib/branches/access";
+import { allBranches } from "@/lib/branches/branches";
 import { archiveAccessLevel, assignLevel, saveAccessLevel, type LevelInput } from "@/lib/clinic/access";
 import { endAppointment } from "@/lib/clinic/checkout";
 import { loadShifts } from "@/lib/clinic/book";
@@ -22,7 +24,7 @@ import {
 import { clockIn, clockOut, entryMinutes, openEntry, saveTimeEntry, voidTimeEntry, type EntryInput } from "@/lib/clinic/timeclock";
 import { addDays, pharmacyTimezone, today } from "@/lib/format/date";
 import { createUser, setUserStatus } from "../users";
-import { clinicRead, clinicWrite } from "./write";
+import { assertClinics, clinicRead, clinicWrite } from "./write";
 
 /* ---------------------------------------------------------------- people */
 
@@ -31,6 +33,9 @@ export async function writeEmployeeRecord(input: EmployeeInput & { cancelFuture?
   const saved = await clinicWrite(
     "clinic.manage",
     async (tx, session) => {
+      const [before] = await tx.select({ branchId: clinicEmployees.branchId }).from(clinicEmployees).where(eq(clinicEmployees.userId, input.userId));
+      const week = await tx.select({ branchId: clinicShifts.branchId }).from(clinicShifts).where(eq(clinicShifts.userId, input.userId));
+      assertClinics(session, [input.details?.branchId, ...(input.week ?? []).map((w) => w.branchId)], [before?.branchId ?? null, ...week.map((w) => w.branchId)]);
       const row = await saveEmployee(tx, input, session.user.id);
       let cancelled = 0;
       if (!input.active && input.cancelFuture) {
@@ -71,29 +76,44 @@ export async function writeReportList(userId: string, list: string[] | null) {
 }
 
 export async function writeWeek(userId: string, week: WeekInput) {
-  await clinicWrite("clinic.manage", (tx) => saveWeek(tx, userId, week), () => ({
+  await clinicWrite("clinic.manage", async (tx, session) => {
+    const before = await tx.select({ branchId: clinicShifts.branchId }).from(clinicShifts).where(eq(clinicShifts.userId, userId));
+    assertClinics(session, week.map((w) => w.branchId), before.map((w) => w.branchId));
+    await saveWeek(tx, userId, week);
+  }, () => ({
     action: "week_saved", entityType: "employees", entityId: userId, after: { week },
   }));
 }
 
-/** Everybody's hours over some days, days off and closures included. */
+/**
+ * The hours, over some days, of everybody who works at the clinic that is open
+ * or may, with days off and closures. A day spent at another one says where.
+ */
 export async function teamSchedule(from: string, days: number) {
-  const { db } = await clinicRead("clinic.manage");
+  const { db, session } = await clinicRead("clinic.manage");
   const list = Array.from({ length: days }, (_, i) => addDays(from, i));
-  const [people, shiftOf, exceptions, closed] = await Promise.all([
-    db.select({ id: clinicEmployees.userId, name: clinicEmployees.displayName }).from(clinicEmployees)
+  const [everybody, shiftOf, exceptions, closed, places] = await Promise.all([
+    db.select({ id: clinicEmployees.userId, name: clinicEmployees.displayName, home: clinicEmployees.branchId, isOwner: users.isOwner }).from(clinicEmployees)
+      .innerJoin(users, eq(users.id, clinicEmployees.userId))
       .where(eq(clinicEmployees.active, true)).orderBy(asc(clinicEmployees.sortOrder), asc(clinicEmployees.displayName)),
     loadShifts(db, list),
     db.select().from(clinicShiftDays).where(inArray(clinicShiftDays.day, list)),
     db.select().from(closedDays).where(gte(closedDays.day, from)).orderBy(asc(closedDays.day)),
+    allBranches(db),
   ]);
+  const here = session.branch.id;
+  const opens = await branchesOfUsers(db, everybody.map((p) => p.id));
+  const people = everybody.filter((p) => p.home === here || (!p.isOwner && opens.get(p.id)!.includes(here)) || list.some((day) => shiftOf(p.id, day)?.branchId === here));
+  const shut = closed.filter((c) => c.branchId === here);
   return {
-    days: list, closed: closed.map(({ day, reason }) => ({ day, reason })),
-    people: people.map((p) => ({
-      ...p,
+    days: list, here, clinics: session.branches.length > 1 ? session.branches.map(({ id, name }) => ({ id, name })) : [],
+    closed: shut.map(({ day, reason }) => ({ day, reason, everywhere: places.length > 1 && places.every((b) => closed.some((c) => c.day === day && c.branchId === b.id)) })),
+    people: people.map(({ id, name, home }) => ({
+      id, name, home,
       days: list.map((day) => {
-        const own = exceptions.find((e) => e.userId === p.id && e.day === day);
-        return { day, shift: shiftOf(p.id, day), differs: own != null, reason: own?.reason ?? null };
+        const own = exceptions.find((e) => e.userId === id && e.day === day);
+        const shift = shiftOf(id, day);
+        return { day, shift, elsewhere: shift && shift.branchId !== here ? (places.find((b) => b.id === shift.branchId)?.name ?? "") : null, differs: own != null, reason: own?.reason ?? null };
       }),
     })),
   };
@@ -105,9 +125,14 @@ export async function employeeFuture(userId: string) {
   return { alone: visits.filter((v) => !v.shared).length, shared: visits.filter((v) => v.shared).length };
 }
 
-export async function writeClosedDay(input: Parameters<typeof setClosedDay>[1]) {
-  return clinicWrite("clinic.manage", (tx, session) => setClosedDay(tx, input, session.user.id), () => ({
-    action: input.closed ? "day_closed" : "day_opened", entityType: "settings", after: { day: input.day, reason: input.reason },
+/** Shuts the clinic that is open for a day, or every one this person may open. */
+export async function writeClosedDay({ everywhere, ...input }: Omit<Parameters<typeof setClosedDay>[1], "branchIds"> & { everywhere?: boolean }) {
+  return clinicWrite("clinic.manage", async (tx, session) => {
+    const branchIds = everywhere ? session.branches.map((b) => b.id) : [session.branch.id];
+    await setClosedDay(tx, { ...input, branchIds }, session.user.id);
+    return branchIds;
+  }, (clinics) => ({
+    action: input.closed ? "day_closed" : "day_opened", entityType: "settings", after: { day: input.day, reason: input.reason, clinics },
   }));
 }
 

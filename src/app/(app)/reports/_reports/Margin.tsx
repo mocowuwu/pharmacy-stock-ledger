@@ -20,12 +20,14 @@ import { notInCatalogueTag, productName, tableLabels } from "../_ui/labels";
 export async function MarginReport({
   range,
   locale,
+  clinic,
 }: {
   range: DateRange & { preset: Preset | "custom" };
   locale: Locale;
+  clinic?: string | null;
 }) {
   const t = await getTranslations();
-  const data = await marginReport(range);
+  const data = await marginReport(range, clinic);
   const { summary: s, previousSummary: p } = data;
   const versus = (value: string) => t("reports.compare.versus", { value });
 

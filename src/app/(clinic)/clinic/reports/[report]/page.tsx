@@ -33,22 +33,24 @@ export default async function ReportPage({ params, searchParams }: PageProps<"/c
     .catch((error: unknown) => { if (error instanceof PermissionError) redirect("/clinic/reports"); throw error; });
   if (!opened) notFound();
   const choices = await reportChoices(report);
-  const { entry, params: p, preset, result } = opened;
+  const { entry, params: p, preset, result, clinic, clinicName, card: at } = opened;
   const model = reportModel(t, locale, report, result);
   const title = t(`clinic.report.names.${report}.title`);
   const picks = [
     { name: "employee" as const, options: choices.employees, value: p.employeeId ?? null },
     { name: "category" as const, options: choices.categories, value: p.categoryId ?? null },
-    { name: "branch" as const, options: choices.branches, value: p.branchId ?? null },
+    { name: "clinic" as const, options: choices.clinics, value: clinic },
   ];
   const chosen = picks.flatMap((x) => x.options.filter((o) => o.id === x.value).map((o) => o.name));
+  // Two clinics' paper must not look like one's: which it is about is always written on it.
+  if (choices.clinics.length > 0 && !clinicName) chosen.push(t("clinic.branch.all"));
   const days = entry.period === "now" ? t("clinic.report.asOf", { day: formatDate(p.to, locale) }) : p.from === p.to ? formatDate(p.from, locale) : `${formatDate(p.from, locale)} – ${formatDate(p.to, locale)}`;
   const drawn = result.tables.findIndex((x) => x.key.startsWith("by_"));
   // The lines of the sales totals lead to the report that takes each one apart, over the same days.
   const lead = report === "sales_totals" ? new Set((await reportLibrary()).map((r) => r.key)) : null;
   const detail = (index: number) => (result.tables[index].key === "summary" && lead ? result.tables[index].rows.map(([first]) => {
     const to = first && typeof first === "object" && "t" in first ? DETAILS[first.t.split(".").at(-1)!] : undefined;
-    return to && lead.has(to) ? `/clinic/reports/${to}?${new URLSearchParams({ from: p.from, to: p.to, ...(p.employeeId && { employee: p.employeeId }) })}` : null;
+    return to && lead.has(to) ? `/clinic/reports/${to}?${new URLSearchParams({ from: p.from, to: p.to, ...(p.employeeId && { employee: p.employeeId }), ...(clinic && { clinic }) })}` : null;
   }) : undefined);
   const roomy = (index: number) => model.tables[index].columns.length > 5;
   const card = (i: number) => <ReportTable key={result.tables[i].key} table={model.tables[i]} details={detail(i)} />;
@@ -59,8 +61,8 @@ export default async function ReportPage({ params, searchParams }: PageProps<"/c
       <style>{"@media print { @page { size: A4; margin: 14mm; } }"}</style>
       <RecordBar over={t("clinic.report.run")} title={title} close={`/clinic/reports?show=${entry.category}`} />
       <div className={`${column} print:max-w-none! print:p-0`}>
-        <PrintLetterhead business={settings.businessName || t("app.name")} address={settings.businessAddress} title={title} period={[days, ...chosen].join(" · ")} printedBy={t("reports.printedBy", { name: session.user.fullName, when: formatDateTime(new Date(), locale) })} />
-        <General key={`${p.from}${p.to}${preset}`} report={report} name={title} starred={choices.starred} period={entry.period} days={{ preset, from: p.from, to: p.to }} picks={picks} />
+        <PrintLetterhead business={settings.businessName || t("app.name")} address={at ? at.address : settings.businessAddress} title={title} period={[days, ...chosen].join(" · ")} printedBy={t("reports.printedBy", { name: session.user.fullName, when: formatDateTime(new Date(), locale) })} />
+        <General key={`${p.from}${p.to}${preset}${clinic}`} report={report} name={title} starred={choices.starred} period={entry.period} days={{ preset, from: p.from, to: p.to }} picks={picks} />
         <p className="-my-1 text-sm text-muted print:hidden">{[days, ...chosen].join(" · ")}</p>
         {drawn >= 0 && <Bars table={model.tables[drawn]} title={t("clinic.report.col.net")} at={result.tables[drawn].columns.findIndex((c) => c.key === "net")} />}
         <div className="grid grid-cols-1 items-start gap-5 sm:grid-cols-2 print:block">

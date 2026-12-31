@@ -249,7 +249,9 @@ function Issues({ issues }: { issues: NonNullable<Failure["issues"]> }) {
     <ul className="mt-1.5 list-disc pl-5">
       {issues.slice(0, 12).map((issue) => (
         <li key={`${issue.rule}-${issue.day}-${issue.subject}`}>
-          {t(`clinic.rule.${issue.rule}`, { subject: issue.subject, day: shortDay(issue.day, locale) })}
+          {issue.elsewhere
+            ? t("clinic.rule.elsewhere", { subject: issue.subject, elsewhere: issue.elsewhere, day: shortDay(issue.day, locale) })
+            : t(`clinic.rule.${issue.rule}`, { subject: issue.subject, day: shortDay(issue.day, locale) })}
         </li>
       ))}
     </ul>

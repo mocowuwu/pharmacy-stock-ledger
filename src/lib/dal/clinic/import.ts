@@ -45,7 +45,7 @@ export async function checkImport(input: unknown, bytes: Uint8Array): Promise<Im
   try {
     await db.transaction(async (raw) => {
       const tx = raw as unknown as Database;
-      throw new Undo(await runImport(tx, table, options, { actorId: session.user.id, account: (inner, person) => makeAccount(inner, session, person, "not a hash", "") }));
+      throw new Undo(await runImport(tx, table, options, { actorId: session.user.id, branchId: session.branch.id, account: (inner, person) => makeAccount(inner, session, person, "not a hash", "") }));
     });
   } catch (error) {
     if (error instanceof Undo) return { ...error.outcome, accounts: [] };
@@ -62,6 +62,7 @@ export async function writeImport(input: unknown, bytes: Uint8Array): Promise<Im
     "clinic.manage",
     (tx, session) => runImport(tx, table, options, {
       actorId: session.user.id,
+      branchId: session.branch.id,
       account: async (inner, person) => {
         const password = generateTemporaryPassword();
         return makeAccount(inner, session, person, await hashPassword(password), password);

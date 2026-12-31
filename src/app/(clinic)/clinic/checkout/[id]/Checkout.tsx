@@ -317,7 +317,7 @@ function ItemRow({ row, choices, covers, off, time, supplies, mayPrice, mayBatch
               </select>
             </>
           )}
-          {row.kind === "product" && <BatchPick itemId={row.refId!} batchId={row.batchId ?? null} reason={row.batchReason ?? ""} mayChoose={mayBatch} onChange={onChange} />}
+          {row.kind === "product" && <BatchPick itemId={row.refId!} clinicId={choices.clinicId} batchId={row.batchId ?? null} reason={row.batchReason ?? ""} mayChoose={mayBatch} onChange={onChange} />}
           {covers.length > 0 && (
             <select value={row.cover ?? ""} onChange={(e) => onCover(e.target.value || null)} aria-label={t("clinic.checkout.usePrepaid")} className={`col-span-2 max-w-sm ${inputClass}`}>
               <option value="">{t("clinic.checkout.payNormally")}</option>

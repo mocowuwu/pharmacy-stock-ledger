@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
 import { createTestDb, violatedConstraint, type TestDb } from "./helpers/db";
 import { seedClinic } from "./helpers/clinic";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import {
   batches, clientPackageItems, clientPackages, giftCards, saleLines, sales, settings, stockMovements,
   ticketLines, ticketLog, ticketPayments, tickets, balanceEntries,
@@ -41,7 +42,7 @@ const actor = () => ({ id: c.ownerId, mayPrice: true });
 /** A ticket holding exactly these lines, with no time on the book. */
 async function desk(clientId: string | null, extras: ExtraLine[]) {
   return inTx(async (tx) => {
-    const ticket = await openTransaction(tx, { clientId }, c.ownerId);
+    const ticket = await openTransaction(tx, { branchId: MAIN_BRANCH_ID, clientId }, c.ownerId);
     await saveCheckoutLines(tx, { ticketId: ticket.id, services: [], extras }, actor());
     return ticket.id;
   });
@@ -70,6 +71,7 @@ describe("closing a ticket", () => {
     const client = await c.client("Dina");
     const [visit] = await inTx((tx) =>
       saveAppointment(tx, {
+        branchId: MAIN_BRANCH_ID,
         clientId: client.id, day: addDays(today(), 5),
         lines: [{ serviceId: service.id, employeeId: c.dewi, startMinute: 600, durationMinutes: 60 }],
       }, { id: c.ownerId }));
@@ -99,7 +101,7 @@ describe("closing a ticket", () => {
     const service = await c.service();
     const lines: ExtraLine[] = [{ ...did(service.id), discount: 50_000 } as ExtraLine];
     const refused = await refusal(inTx(async (tx) => {
-      const ticket = await openTransaction(tx, { clientId: null }, c.ownerId);
+      const ticket = await openTransaction(tx, { branchId: MAIN_BRANCH_ID, clientId: null }, c.ownerId);
       return saveCheckoutLines(tx, { ticketId: ticket.id, services: [], extras: lines }, { id: c.dewi });
     }));
     expect(refused.code).toBe("price_not_allowed");

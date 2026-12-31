@@ -1,12 +1,15 @@
 import "server-only";
 
-import { sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
+import type { AnyPgColumn, PgTable } from "drizzle-orm/pg-core";
 import { after } from "next/server";
 import { getDb, type Database } from "@/db";
 import { recordAudit } from "@/lib/audit";
 import type { ActiveSession } from "@/lib/auth/session";
 import { can, type Permission } from "@/lib/auth/permissions";
 import { clinicRound } from "@/lib/clinic/clock";
+import { ClinicError } from "@/lib/clinic/errors";
+import { isMine, mine } from "../branches";
 import { assertPermission, PermissionError } from "../session";
 import { getSettings } from "../settings";
 
@@ -56,6 +59,29 @@ export async function clinicRead(permission: Permission) {
 
 /** Sends what a change has just written, once the answer has gone back to the screen. */
 export const sendSoon = () => after(clinicRound);
+
+type Placed = PgTable & { id: AnyPgColumn; branchId: AnyPgColumn };
+
+/**
+ * Refuses a row of a clinic this person does not work at, as if it did not
+ * exist. Asked by everything that is handed one id and acts on it.
+ */
+export async function assertMine(tx: Database, session: ActiveSession, table: Placed, id: string, code = "not_found") {
+  if ((await tx.$count(table, and(eq(table.id, id), mine(session, table.branchId)))) === 0) throw new ClinicError(code);
+}
+
+/** Nobody puts anybody, or anything, into a clinic they cannot open themselves. What is there already may stay. */
+export function assertClinics(session: ActiveSession, ids: ReadonlyArray<string | null | undefined>, already: ReadonlyArray<string | null> = []) {
+  if (ids.some((id) => id && !isMine(session, id) && !already.includes(id))) throw new ClinicError("branch_not_yours");
+}
+
+/** One of the clinics this person may open, or the one that is open when none is named. */
+export function clinicOf(session: ActiveSession, id?: string | null) {
+  if (!id) return session.branch;
+  const clinic = session.branches.find((branch) => branch.id === id);
+  if (!clinic) throw new ClinicError("branch_not_yours");
+  return clinic;
+}
 
 export function need(session: ActiveSession, permission: Permission) {
   if (!can(session.grant, permission)) throw new PermissionError(permission);

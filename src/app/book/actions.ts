@@ -15,13 +15,14 @@ import type { VisitAccess } from "@/lib/dal/clinic/portal";
  */
 type Choice = { serviceId: string; employeeId: string | null };
 
-export async function slotsAction(input: { firstDay: string; choices: Choice[] }) {
+export async function slotsAction(input: { clinic?: string | null; firstDay: string; choices: Choice[] }) {
   return attempt(() => booking.bookingSlots(input));
 }
-export async function nextDayAction(input: { firstDay: string; choices: Choice[] }) {
+export async function nextDayAction(input: { clinic?: string | null; firstDay: string; choices: Choice[] }) {
   return attempt(() => booking.nextDay(input));
 }
 export async function sendBookingAction(input: {
+  clinic?: string | null;
   day: string; minute: number; choices: Choice[];
   client: { firstName: string; lastName?: string; phone: string; email?: string | null }; notes?: string | null; address?: string | null; acceptPolicy: boolean;
 }) {

@@ -10,6 +10,7 @@ import {
 import { applyMovement, LedgerError } from "./ledger";
 import { lockNumberSeries } from "./numbering";
 import { today } from "@/lib/format/date";
+import { shelfOf } from "@/lib/branches/branches";
 
 /**
  * Stock opname -- the physical count.
@@ -50,6 +51,8 @@ export async function nextCountNumber(tx: Database, on: string): Promise<string>
 }
 
 export type OpenCountRequest = {
+  /** Whose shelf is counted: what another clinic holds is not in front of anybody here. */
+  branchId: string;
   name: string;
   /** Counting one category at a time is far less disruptive than closing. */
   categoryId?: string | null;
@@ -68,12 +71,14 @@ export type OpenCountRequest = {
 export async function openCount(tx: Database, request: OpenCountRequest) {
   if (!request.name.trim()) throw new CountError("name_required");
 
+  const shelfId = await shelfOf(tx, request.branchId);
   const countNumber = await nextCountNumber(tx, today());
 
   const [count] = await tx
     .insert(stockCounts)
     .values({
       countNumber,
+      branchId: shelfId,
       name: request.name.trim(),
       categoryId: request.categoryId ?? null,
       status: "counting",
@@ -92,6 +97,7 @@ export async function openCount(tx: Database, request: OpenCountRequest) {
     .innerJoin(items, eq(items.id, batches.itemId))
     .where(
       and(
+        eq(batches.branchId, shelfId),
         inArray(batches.status, ["active", "quarantined", "expired"]),
         request.categoryId ? eq(items.categoryId, request.categoryId) : undefined,
       ),

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "./helpers/db";
 import { seedClinic } from "./helpers/clinic";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import { batches, clinicShiftDays, purchaseOrders, stockMovements, ticketLines, tickets, timeBlocks, waitlist } from "@/db/schema";
 import { runAlertJob } from "@/lib/alerts/job";
 import { loadSettings, moveAppointment, previousPrices, removeTimeBlocks, saveAppointment, saveTimeBlock, type BookingInput } from "@/lib/clinic/book";
@@ -43,7 +44,7 @@ async function refusal(run: Promise<unknown>): Promise<ClinicError> {
 type Line = Partial<BookingInput["lines"][number]>;
 async function book(day: string, line: Line & { serviceId: string }, over: Partial<BookingInput> = {}, mayPrice = true) {
   const clientId = over.clientId ?? (await c.client("Sari")).id;
-  return inTx((tx) => saveAppointment(tx, { day, lines: [{ employeeId: c.dewi, startMinute: 600, durationMinutes: 60, ...line }], ...over, clientId }, { id: c.ownerId, mayPrice }));
+  return inTx((tx) => saveAppointment(tx, { branchId: MAIN_BRANCH_ID, day, lines: [{ employeeId: c.dewi, startMinute: 600, durationMinutes: 60, ...line }], ...over, clientId }, { id: c.ownerId, mayPrice }));
 }
 const rules = (error: ClinicError) => error.issues?.map((i) => i.rule);
 const lineOf = async (ticketId: string) => (await db.select().from(ticketLines).where(eq(ticketLines.ticketId, ticketId)))[0];
@@ -67,7 +68,7 @@ describe("working hours", () => {
       await saveSettings(tx, { ...now, onlineEnabled: true, onlineMaxDays: 60 }, c.ownerId);
     });
     await saveShiftDay(ex(), { userId: c.dewi, day, hours: { start: 540, end: 840, breakStart: 660, breakEnd: 720 } }, c.ownerId);
-    const starts = (await onlineSlots(ex(), day, [{ serviceId: service.id, employeeId: null }])).map((s) => s.minute);
+    const starts = (await onlineSlots(ex(), MAIN_BRANCH_ID, day, [{ serviceId: service.id, employeeId: null }])).map((s) => s.minute);
     expect(starts).toContain(600);
     expect(starts).not.toContain(630);
     expect(starts).toContain(720);
@@ -76,9 +77,9 @@ describe("working hours", () => {
   it("closes the whole clinic for a day, and opens it again", async () => {
     const service = await c.service();
     const day = freshDay();
-    await setClosedDay(ex(), { day, closed: true, reason: "Nyepi" }, c.ownerId);
+    await setClosedDay(ex(), { branchIds: [MAIN_BRANCH_ID], day, closed: true, reason: "Nyepi" }, c.ownerId);
     expect(rules(await refusal(book(day, { serviceId: service.id })))).toEqual(["notWorking"]);
-    await setClosedDay(ex(), { day, closed: false }, c.ownerId);
+    await setClosedDay(ex(), { branchIds: [MAIN_BRANCH_ID], day, closed: false }, c.ownerId);
     await expect(book(day, { serviceId: service.id })).resolves.toHaveLength(1);
   });
 
@@ -113,7 +114,7 @@ describe("rooms", () => {
   it("does not use a room outside its own hours", async () => {
     const day = freshDay();
     const hours = { [String(isoWeekday(day))]: { start: 540, end: 720 } };
-    const morning = await saveResource(ex(), { name: "Laser pagi", kind: "machine", category: "Laser", hours });
+    const morning = await saveResource(ex(), { branchId: MAIN_BRANCH_ID, name: "Laser pagi", kind: "machine", category: "Laser", hours });
     const service = await c.service({ resourceIds: [morning.id] });
     const [ok] = await book(day, { serviceId: service.id, startMinute: 600 });
     expect((await lineOf(ok.id)).resourceId).toBe(morning.id);
@@ -152,7 +153,7 @@ describe("what a booking costs", () => {
     const service = await c.service();
     const client = await c.client("Lama");
     const paid = await inTx(async (tx) => {
-      const ticket = await openTransaction(tx, { clientId: client.id }, c.ownerId);
+      const ticket = await openTransaction(tx, { branchId: MAIN_BRANCH_ID, clientId: client.id }, c.ownerId);
       const totals = await saveCheckoutLines(tx, { ticketId: ticket.id, clientId: client.id, services: [], extras: [{ kind: "service", serviceId: service.id, employeeId: c.dewi, qty: 1, unitPrice: 250_000 }] }, { id: c.ownerId, mayPrice: true });
       await closeTicket(tx, { ticketId: ticket.id, payments: [{ tender: "tunai", amount: totals.total }] }, { id: c.ownerId, mayPrice: true });
       return totals.total;
@@ -200,10 +201,10 @@ describe("the waiting list", () => {
   it("keeps every day they can come, earliest first, and when they arrived", async () => {
     const client = await c.client("Tunggu");
     const [late, early] = [addDays(today(), 9), addDays(today(), 3)];
-    const row = await saveWaitlist(ex(), { clientId: client.id, times: [{ day: late, from: 600, to: 720 }, { day: early, from: null, to: null }], here: true }, c.ownerId);
+    const row = await saveWaitlist(ex(), { branchId: MAIN_BRANCH_ID, clientId: client.id, times: [{ day: late, from: 600, to: 720 }, { day: early, from: null, to: null }], here: true }, c.ownerId);
     expect(row).toMatchObject({ preferredDay: early, fromMinute: null, alternatives: [{ day: late, from: 600, to: 720 }] });
     expect(row.arrivedAt).toBeInstanceOf(Date);
-    const edited = await saveWaitlist(ex(), { id: row.id, clientId: client.id, times: [], here: true, comment: "Kapan saja" }, c.ownerId);
+    const edited = await saveWaitlist(ex(), { branchId: MAIN_BRANCH_ID, id: row.id, clientId: client.id, times: [], here: true, comment: "Kapan saja" }, c.ownerId);
     expect(edited.arrivedAt?.getTime()).toBe(row.arrivedAt!.getTime());
     expect(edited).toMatchObject({ preferredDay: null, alternatives: [], comment: "Kapan saja" });
     expect(await db.$count(waitlist, eq(waitlist.clientId, client.id))).toBe(1);
@@ -211,7 +212,7 @@ describe("the waiting list", () => {
 
   it("refuses a time that ends before it starts", async () => {
     const client = await c.client("Salah");
-    expect((await refusal(saveWaitlist(ex(), { clientId: client.id, times: [{ day: today(), from: 720, to: 600 }] }, c.ownerId))).code).toBe("invalid_time");
+    expect((await refusal(saveWaitlist(ex(), { branchId: MAIN_BRANCH_ID, clientId: client.id, times: [{ day: today(), from: 720, to: 600 }] }, c.ownerId))).code).toBe("invalid_time");
   });
 });
 
@@ -224,19 +225,19 @@ describe("ordering products", () => {
     await db.update(items).set({ reorderPoint: 10 }).where(eq(items.id, itemId));
     await c.stock(itemId, 4);
     await runAlertJob(ex());
-    const find = async () => (await toOrder(ex())).find((r) => r.id === itemId);
+    const find = async () => (await toOrder(ex(), MAIN_BRANCH_ID)).find((r) => r.id === itemId);
     expect(await find()).toMatchObject({ onHand: 4, qty: 16, held: false, onOrder: 0, supplierName: "PBF", unitCost: 10_000 });
     await saveItemOrdering(ex(), { itemId, auto: true, holdUntil: addDays(today(), 7) }, c.ownerId);
     expect(await find()).toMatchObject({ held: true });
     const supplierId = await supplier();
-    await inTx((tx) => saveOrder(tx, { supplierId, lines: [{ itemId, qty: 16, unitCost: 9_000 }] }, c.ownerId));
+    await inTx((tx) => saveOrder(tx, { supplierId, lines: [{ itemId, qty: 16, unitCost: 9_000 }] }, c.ownerId, MAIN_BRANCH_ID));
     expect(await find()).toMatchObject({ onOrder: 16 });
   });
 
   it("puts what arrives on the shelf through the ledger, and finishes when all of it has", async () => {
     const itemId = await c.item("Masker lembar");
     const supplierId = await supplier();
-    const order = await inTx((tx) => saveOrder(tx, { supplierId, shipping: 20_000, lines: [{ itemId, qty: 10, unitCost: 5_000 }] }, c.ownerId));
+    const order = await inTx((tx) => saveOrder(tx, { supplierId, shipping: 20_000, lines: [{ itemId, qty: 10, unitCost: 5_000 }] }, c.ownerId, MAIN_BRANCH_ID));
     expect(order.orderNumber).toMatch(/^PO\d{6}-\d{3}$/u);
     const lineId = order.lines[0].id;
     const arrive = (qty: number, expiryDate: string) => inTx((tx) => receiveOrder(tx, { orderId: order.id, arrivals: [{ lineId, qty, lotNumber: "A1", expiryDate, unitCost: 5_500 }] }, c.ownerId));

@@ -8,11 +8,12 @@ import { newestRequestAction } from "../clinic/actions";
 import { Icon } from "./icons";
 import { iconButton } from "./styles";
 
-const SEEN = "clinic.requests.seen";
-const seen = () => { try { return localStorage.getItem(SEEN) ?? ""; } catch { return ""; } };
+const KEY = "clinic.requests.seen";
+const seen = (clinic: string) => { try { return localStorage.getItem(`${KEY}.${clinic}`) ?? ""; } catch { return ""; } };
+const see = (clinic: string, newest: string) => { try { localStorage.setItem(`${KEY}.${clinic}`, newest); } catch { /* private browsing: it is said again */ } };
 
-/** Says so when somebody asks for a time online, on whatever clinic screen is open. Once per request, on each computer. */
-export function RequestAlert() {
+/** Says so when somebody asks for a time online, on whatever clinic screen is open. Once per request, on each computer; each clinic has its own requests. */
+export function RequestAlert({ clinic }: { clinic: string }) {
   const t = useTranslations();
   const path = usePathname();
   const router = useRouter();
@@ -25,16 +26,16 @@ export function RequestAlert() {
       const r = await newestRequestAction();
       if (!live || !r.ok) return;
       const { count, newest } = r.data;
-      if (!newest || newest <= seen()) return setNews(null);
-      if (onList) { localStorage.setItem(SEEN, newest); router.refresh(); return; }
+      if (!newest || newest <= seen(clinic)) return setNews(null);
+      if (onList) { see(clinic, newest); router.refresh(); return; }
       setNews({ count, newest });
     };
     void look();
     const timer = setInterval(() => void look(), 60_000);
     return () => { live = false; clearInterval(timer); };
-  }, [onList, router]);
+  }, [onList, router, clinic]);
   if (!news || onList) return null;
-  const done = () => { localStorage.setItem(SEEN, news.newest); setNews(null); };
+  const done = () => { see(clinic, news.newest); setNews(null); };
   return (
     <div role="status" className="fixed top-3 right-3 left-3 z-40 flex items-center gap-3 rounded-lg border border-accent bg-surface py-1 pr-1 pl-4 text-sm shadow-[var(--shadow-pop)] sm:left-auto sm:w-96 print:hidden">
       <Icon name="bell" size={20} className="text-accent" />

@@ -1,12 +1,15 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, ne, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Pool, type PoolClient } from "pg";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import * as schema from "@/db/schema";
 import { batches, items, suppliers, users } from "@/db/schema";
 import { hashPassword } from "@/lib/auth/password";
 import { commitSale, SaleError } from "@/lib/stock/sale";
+import { cancelTransfer, receiveTransfer, sendTransfer } from "@/lib/stock/transfer";
+import { saveBranch } from "@/lib/clinic/catalogue";
 import { applyMovement, findLedgerDrift, receiveStock, type Executor } from "@/lib/stock/ledger";
 import { addDays, today } from "@/lib/format/date";
 import { commitHistoryRows, HistoryImportError, type ValidatedHistoryRow } from "@/lib/history/import";
@@ -100,6 +103,7 @@ describe.skipIf(!URL)("two tills at once", () => {
       .returning({ id: items.id });
 
     const { batchId } = await receiveStock(ex(), {
+      branchId: MAIN_BRANCH_ID,
       itemId: item.id,
       lotNumber: `${code}-1`,
       expiryDate: addDays(today(), 365),
@@ -115,6 +119,7 @@ describe.skipIf(!URL)("two tills at once", () => {
   const sell = (actorId: string, itemId: string, qty: number) =>
     db.transaction(async (tx) =>
       commitSale(tx as unknown as Executor, {
+        branchId: MAIN_BRANCH_ID,
         actorId,
         lines: [{ itemId, qty, unitPrice: 1_000 }],
         paymentMethod: "tunai",
@@ -231,11 +236,11 @@ describe.skipIf(!URL)("two tills at once", () => {
     expect(await findLedgerDrift(ex())).toHaveLength(0);
   });
 
-  /** Holds the history import's number-series lock for today, like a commit in progress. */
-  async function holdHistorySeries() {
+  /** Holds one number series' lock for today, like a commit in progress. */
+  async function holdSeries(series: string) {
     const client: PoolClient = await pool.connect();
     await client.query("begin");
-    await client.query("select pg_advisory_xact_lock(hashtext($1)::bigint)", [`history:${today()}`]);
+    await client.query("select pg_advisory_xact_lock(hashtext($1)::bigint)", [`${series}:${today()}`]);
     return async () => {
       await client.query("commit");
       client.release();
@@ -259,14 +264,14 @@ describe.skipIf(!URL)("two tills at once", () => {
       },
     ];
     return db.transaction((tx) =>
-      commitHistoryRows(tx as unknown as Executor, { actorId: cashierA, rows, fileHash, fileName: null }),
+      commitHistoryRows(tx as unknown as Executor, { branchId: MAIN_BRANCH_ID, actorId: cashierA, rows, fileHash, fileName: null }),
     );
   };
 
   it("refuses the second of two simultaneous imports of one file by name, not by database error", async () => {
     // Both commits pass the duplicate check in the preview before either has
     // written anything; only the number-series lock puts them in a queue.
-    const release = await holdHistorySeries();
+    const release = await holdSeries("history");
     const results = Promise.allSettled([importFile("same-file"), importFile("same-file")]);
     expect(await settled(results)).toBe(false);
     await release();
@@ -279,7 +284,7 @@ describe.skipIf(!URL)("two tills at once", () => {
   });
 
   it("numbers simultaneous imports of different files one after the other", async () => {
-    const release = await holdHistorySeries();
+    const release = await holdSeries("history");
     const results = Promise.allSettled(["file-a", "file-b", "file-c"].map(importFile));
     expect(await settled(results)).toBe(false);
     await release();
@@ -311,6 +316,59 @@ describe.skipIf(!URL)("two tills at once", () => {
     expect(new Set(numbers).size).toBe(numbers.length);
     expect(numbers.length).toBeGreaterThan(0);
     expect(await findLedgerDrift(ex())).toHaveLength(0);
+  });
+
+  /** Stock between two clinics: sent once, received once, and never sold on its way out. */
+  describe("a transfer between clinics", () => {
+    let there: string;
+    const inTx = <T>(run: (tx: Executor) => Promise<T>) => db.transaction((tx) => run(tx as unknown as Executor));
+    const send = (batchId: string, qty: number) =>
+      inTx((tx) => sendTransfer(tx, { fromBranchId: MAIN_BRANCH_ID, toBranchId: there, lines: [{ batchId, qty }], actorId: cashierA }));
+    const codes = (results: PromiseSettledResult<unknown>[]) =>
+      results.map((r) => (r.status === "fulfilled" ? "ok" : (r.reason as { code: string }).code)).sort();
+
+    beforeAll(async () => {
+      await db.execute("truncate table stock_transfer_lines, stock_transfers cascade");
+      await db.delete(schema.branches).where(ne(schema.branches.id, MAIN_BRANCH_ID));
+      ({ id: there } = await saveBranch(ex(), { name: "Utara", online: false }));
+    });
+
+    it("is received by one of two people pressing at once", async () => {
+      const { batchId } = await itemWithStock("KIRIM", 10);
+      const transfer = await send(batchId, 4);
+      const client = await pool.connect();
+      await client.query("begin");
+      await client.query("select id from stock_transfers where id = $1 for update", [transfer.id]);
+      const results = Promise.allSettled([
+        inTx((tx) => receiveTransfer(tx, { transferId: transfer.id, actorId: cashierA })),
+        inTx((tx) => receiveTransfer(tx, { transferId: transfer.id, actorId: cashierB })),
+        inTx((tx) => cancelTransfer(tx, { transferId: transfer.id, reason: "Batal", actorId: cashierA })),
+      ]);
+      expect(await settled(results)).toBe(false);
+      await client.query("commit");
+      client.release();
+      expect(codes(await results)).toEqual(["ok", "transfer_decided", "transfer_decided"]);
+      const [total] = await db.select({ q: sql<number>`sum(${batches.qtyRemaining})::int` }).from(batches).where(eq(batches.lotNumber, "KIRIM-1"));
+      expect(total.q).toBe(10);
+      expect(await findLedgerDrift(ex())).toHaveLength(0);
+    });
+
+    it("and a sale never take the same strips, and two never take one number", async () => {
+      const { itemId, batchId } = await itemWithStock("REBUT", 5);
+      const release = await holdBatchLock(batchId);
+      const results = Promise.allSettled([send(batchId, 3), sell(cashierB, itemId, 3)]);
+      expect(await settled(results)).toBe(false);
+      await release();
+      expect(codes(await results)).toEqual(["insufficient_stock", "ok"]);
+
+      const lots = [await itemWithStock("NOMOR1", 5), await itemWithStock("NOMOR2", 5), await itemWithStock("NOMOR3", 5)];
+      const free = await holdSeries("stock_transfer");
+      const sent = Promise.all(lots.map((lot) => send(lot.batchId, 1)));
+      expect(await settled(sent)).toBe(false);
+      await free();
+      expect(new Set((await sent).map((t) => t.transferNumber)).size).toBe(3);
+      expect(await findLedgerDrift(ex())).toHaveLength(0);
+    });
   });
 
   /**
@@ -355,7 +413,7 @@ describe.skipIf(!URL)("two tills at once", () => {
 
     const ticketWith = (clientId: string | null, extras: ExtraLine[]) =>
       inTx(async (tx) => {
-        const ticket = await openTransaction(tx, { clientId }, clinicSeed.ownerId);
+        const ticket = await openTransaction(tx, { branchId: MAIN_BRANCH_ID, clientId }, clinicSeed.ownerId);
         await saveCheckoutLines(
           tx, { ticketId: ticket.id, services: [], extras }, { id: clinicSeed.ownerId, mayPrice: true },
         );

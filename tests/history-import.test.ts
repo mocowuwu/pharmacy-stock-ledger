@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { createTestDb, violatedConstraint, type TestDb } from "./helpers/db";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import { historyImports, historySaleLines, items, sales, settings, suppliers, users } from "@/db/schema";
 import { hashPassword } from "@/lib/auth/password";
 import { commitSale } from "@/lib/stock/sale";
@@ -37,7 +38,7 @@ const past = (days: number) => addDays(today(), -days);
 async function check(csv: string) {
   const { rows, error } = parseHistoryCsv(csv);
   expect(error).toBeNull();
-  return validateHistoryRows(ex(), rows, { fileHash: historyFileHash(csv) });
+  return validateHistoryRows(ex(), rows, { branchId: MAIN_BRANCH_ID, fileHash: historyFileHash(csv) });
 }
 
 beforeAll(async () => {
@@ -188,6 +189,7 @@ describe("checking a history file", () => {
   it("warns about days the till has already counted", async () => {
     const [{ id: supplierId }] = await db.insert(suppliers).values({ name: "PBF" }).returning({ id: suppliers.id });
     await receiveStock(ex(), {
+      branchId: MAIN_BRANCH_ID,
       itemId: paraId,
       lotNumber: "P1",
       expiryDate: addDays(today(), 300),
@@ -198,6 +200,7 @@ describe("checking a history file", () => {
       performedBy: ownerId,
     });
     const sale = await commitSale(ex(), {
+      branchId: MAIN_BRANCH_ID,
       actorId: ownerId,
       lines: [{ itemId: paraId, qty: 1, unitPrice: 1_000 }],
       paymentMethod: "tunai",
@@ -220,6 +223,7 @@ describe("committing and withdrawing", () => {
     const preview = await check(file);
     const result = await db.transaction((tx) =>
       commitHistoryRows(tx as unknown as Executor, {
+        branchId: MAIN_BRANCH_ID,
         actorId: ownerId,
         rows: preview.validRows,
         fileHash: preview.fileHash,
@@ -240,6 +244,7 @@ describe("committing and withdrawing", () => {
     await expect(
       db.transaction((tx) =>
         commitHistoryRows(tx as unknown as Executor, {
+          branchId: MAIN_BRANCH_ID,
           actorId: ownerId,
           rows: again.validRows,
           fileHash: again.fileHash,

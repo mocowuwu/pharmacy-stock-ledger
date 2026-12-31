@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import { today } from "@/lib/format/date";
 import {
-  add, average, bps, clientName, count, dayOf, facts, money, NET_OF_TICKET, rows, share, SOLD, text, total, unknown, within,
+  add, atClinic, average, bps, byStaff, clientName, count, dayOf, facts, money, NET_OF_TICKET, ofTicket, onShelf, rows, share, SOLD, text, total, unknown, within,
   type Column, type ReportParams, type ReportResult,
 } from "./facts";
 
@@ -90,7 +90,7 @@ export async function productStatistics(tx: Database, p: ReportParams, showCost:
   const list = await rows<{ code: string; name: string; category: string | null; sold: number; returned: number; list: number; discount: number; net: number; cost: number; stock: number }>(tx, sql`
     select i.code, i.generic_name as name, ic.name as category, ${total(sql`f.qty`, SOLD)} as sold, ${total(sql`-f.qty`, sql`f.event = 'refund'`)} as returned,
       ${total(sql`f.list`, SOLD)} as list, ${total(sql`f.discount`)} as discount, ${total(sql`f.net`)} as net, ${total(sql`round(f.qty * k.each)`)} as cost,
-      coalesce((select sum(b.qty_remaining) from public.batches b where b.item_id = i.id and b.status = 'active' and b.expiry_date >= ${today()}::date), 0)::float8 as stock
+      coalesce((select sum(b.qty_remaining) from public.batches b where b.item_id = i.id and ${onShelf(sql`b.branch_id`, p)} and b.status = 'active' and b.expiry_date >= ${today()}::date), 0)::float8 as stock
     from ${facts(p)} f join public.items i on i.id = f.item_id left join public.categories ic on ic.id = i.category_id ${COST}
     where f.kind = 'product' and ${p.categoryId ? sql`i.category_id = ${p.categoryId}::uuid` : sql`true`} group by i.id, ic.name order by 8 desc, 2`);
   const net = add(list, (x) => x.net);
@@ -122,12 +122,12 @@ export async function productsByCategory(tx: Database, p: ReportParams): Promise
   };
 }
 
-export async function shelfBySupplier(tx: Database, showCost: boolean): Promise<ReportResult> {
+export async function shelfBySupplier(tx: Database, p: ReportParams, showCost: boolean): Promise<ReportResult> {
   const list = await rows<{ supplier: string; items: number; units: number; worth: number; cost: number }>(tx, sql`
     select s.name as supplier, count(distinct b.item_id)::int as items, ${total(sql`b.qty_remaining`)} as units, ${total(sql`b.qty_remaining * i.default_price`)} as worth,
       ${total(sql`b.qty_remaining * b.unit_cost`)} as cost
     from public.batches b join public.suppliers s on s.id = b.supplier_id join public.items i on i.id = b.item_id
-    where b.qty_remaining > 0 and b.status = 'active' and b.expiry_date >= ${today()}::date group by s.id order by 4 desc, 1`);
+    where b.qty_remaining > 0 and ${onShelf(sql`b.branch_id`, p)} and b.status = 'active' and b.expiry_date >= ${today()}::date group by s.id order by 4 desc, 1`);
   return {
     figures: [
       { key: "worth", value: add(list, (x) => x.worth), format: "money" }, { key: "units", value: add(list, (x) => x.units), format: "int" },
@@ -142,7 +142,7 @@ export async function shelfBySupplier(tx: Database, showCost: boolean): Promise<
 }
 
 /** Taken off the shelf by treatments. A voided ticket puts it back, on the day it was voided. */
-const USED = (p: ReportParams) => sql`public.stock_movements m join public.batches b on b.id = m.batch_id where m.ref_type = 'clinic_tickets' and ${within(sql`m.created_at`, p)}`;
+const USED = (p: ReportParams) => sql`public.stock_movements m join public.batches b on b.id = m.batch_id where m.ref_type = 'clinic_tickets' and ${within(sql`m.created_at`, p)} and ${ofTicket(sql`m.ref_id`, p)}`;
 
 export async function suppliesCost(tx: Database, p: ReportParams): Promise<number> {
   const [row] = await rows<{ cost: number }>(tx, sql`select ${total(sql`-m.qty_delta * b.unit_cost`)} as cost from ${USED(p)}`);
@@ -152,7 +152,7 @@ export async function suppliesCost(tx: Database, p: ReportParams): Promise<numbe
 export async function suppliesUsed(tx: Database, p: ReportParams, showCost: boolean): Promise<ReportResult> {
   const list = await rows<{ code: string; name: string; unit: string; qty: number; tickets: number; cost: number; stock: number }>(tx, sql`
     select i.code, i.generic_name as name, i.unit, u.qty::float8 as qty, u.tickets::int as tickets, u.cost::float8 as cost,
-      coalesce((select sum(b.qty_remaining) from public.batches b where b.item_id = i.id and b.status = 'active' and b.expiry_date >= ${today()}::date), 0)::float8 as stock
+      coalesce((select sum(b.qty_remaining) from public.batches b where b.item_id = i.id and ${onShelf(sql`b.branch_id`, p)} and b.status = 'active' and b.expiry_date >= ${today()}::date), 0)::float8 as stock
     from (select m.item_id, sum(-m.qty_delta) as qty, count(distinct m.ref_id) as tickets, sum(-m.qty_delta * b.unit_cost) as cost from ${USED(p)} group by 1) u
     join public.items i on i.id = u.item_id where u.qty <> 0 order by 4 desc, 2`);
   return {
@@ -184,7 +184,7 @@ export async function onlineByEmployee(tx: Database, p: ReportParams): Promise<R
     select e.display_name as staff, l.name, ${total(sql`l.qty`)} as booked, ${total(sql`l.qty`, sql`t.status = 'closed'`)} as done, ${total(sql`l.qty * l.unit_price - l.discount`)} as worth
     from clinic.ticket_lines l join clinic.tickets t on t.id = l.ticket_id left join clinic.employees e on e.user_id = l.employee_id
     where t.source = 'online' and l.kind = 'service' and ${within(sql`t.created_at`, p)}
-      and ${p.employeeId ? sql`l.employee_id = ${p.employeeId}::uuid` : sql`true`} and ${p.branchId ? sql`e.branch_id = ${p.branchId}::uuid` : sql`true`}
+      and ${byStaff(sql`l.employee_id`, p)} and ${atClinic(sql`t.branch_id`, p)}
     group by e.user_id, e.display_name, l.name order by 1 nulls last, 3 desc, 2`);
   return {
     figures: [{ key: "booked", value: add(list, (x) => x.booked), format: "int" }, { key: "worth", value: add(list, (x) => x.worth), format: "money" }],
@@ -197,7 +197,7 @@ export async function onlineClients(tx: Database, p: ReportParams): Promise<Repo
   const list = await rows<{ client: string | null; phone: string | null; booked: number; done: number; lost: number; worth: number }>(tx, sql`
     select ${clientName} as client, c.phone, count(*)::int as booked, count(*) filter (where t.status = 'closed')::int as done,
       count(*) filter (where t.status in ('cancelled', 'no_show', 'rejected'))::int as lost, ${total(NET_OF_TICKET, sql`t.status = 'closed'`)} as worth
-    from clinic.tickets t left join clinic.clients c on c.id = t.client_id where t.source = 'online' and ${within(sql`t.created_at`, p)} group by c.id order by 3 desc, 6 desc`);
+    from clinic.tickets t left join clinic.clients c on c.id = t.client_id where t.source = 'online' and ${within(sql`t.created_at`, p)} and ${atClinic(sql`t.branch_id`, p)} group by c.id order by 3 desc, 6 desc`);
   return {
     figures: [{ key: "booked", value: add(list, (x) => x.booked), format: "int" }, { key: "clients", value: list.length, format: "int" }],
     tables: [{ key: "main", columns: [text("client", 26), text("phone", 18), count("booked"), count("done"), count("lost"), money("spent")], rows: list.map((x) => [x.client ?? unknown, x.phone, x.booked, x.done, x.lost, x.worth]) }],

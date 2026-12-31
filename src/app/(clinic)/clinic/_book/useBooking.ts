@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useTransition } from "react";
 import type { Recurrence } from "@/lib/clinic/scheduling";
-import { bookAction, lastPricesAction, loadClient, saveContactAction } from "../actions";
+import { bookAction, lastPricesAction, loadClient, saveContactAction, choicesAtAction } from "../actions";
 import type { Failure } from "../result";
 import type { PickedClient } from "../../_ui/ClientPicker";
 import { termsFor, type BookingChoices, type BookRights, type Slot, type TicketDetail } from "./shared";
@@ -40,7 +40,9 @@ const LATEST = 1435;
  * A booking being written. The small window and the full one are two views of
  * this, so nothing typed is lost going from one to the other.
  */
-export function useBooking(seed: BookingSeed, choices: BookingChoices, rights: BookRights, onSaved: () => void) {
+export function useBooking(seed: BookingSeed, opened: BookingChoices, rights: BookRights, onSaved: () => void) {
+  // A visit moved to another clinic is booked from what that one has.
+  const [choices, setChoices] = useState(opened);
   const ticket = seed.ticket ?? null;
   const services = ticket?.lines.filter((l) => l.kind === "service" && l.start != null) ?? [];
   const terms = (serviceId: string, employeeId: string) => termsFor(choices.services.find((s) => s.id === serviceId), employeeId);
@@ -124,6 +126,21 @@ export function useBooking(seed: BookingSeed, choices: BookingChoices, rights: B
   };
   const giveTo = (employeeId: string) => { setFailure(null); setWho(employeeId); setLines((all) => all.map((l) => withPerson(l, employeeId))); };
 
+  const moveClinic = (clinicId: string) =>
+    begin(async () => {
+      const found = await choicesAtAction(clinicId);
+      if (!found.ok) return setFailure(found);
+      const there = found.data;
+      setFailure(null);
+      setChoices(there);
+      // Whoever works there too stays; the room does not come along.
+      setLines((all) => all.map((l) => {
+        const able = there.services.find((s) => s.id === l.serviceId)?.employeeIds;
+        const team = there.employees.filter((e) => !able || able.includes(e.id));
+        return { ...l, resourceId: null, employeeId: team.some((e) => e.id === l.employeeId) ? l.employeeId : (team[0]?.id ?? "") };
+      }));
+    });
+
   const phone = contact?.phone ?? summary?.phone ?? "";
   const email = contact?.email ?? summary?.email ?? "";
   const ready = client != null && lines.length > 0 && lines.every((l) => l.employeeId && l.minutes > 0);
@@ -138,6 +155,7 @@ export function useBooking(seed: BookingSeed, choices: BookingChoices, rights: B
       const promotionsChanged = promotionIds.length !== had.length || promotionIds.some((id) => !had.includes(id));
       const result = await bookAction({
         ticketId: ticket?.id ?? null,
+        branchId: choices.clinicId,
         clientId: client?.id ?? null,
         day,
         lines: lines.map((l) => ({
@@ -165,7 +183,7 @@ export function useBooking(seed: BookingSeed, choices: BookingChoices, rights: B
     });
 
   return {
-    ticket, client, day, start, who, lines, extras, promotionIds, type, notes, before, after, deposit, repeat, referrer, address, meetingUrl,
+    choices, moveClinic, ticket, client, day, start, who, lines, extras, promotionIds, type, notes, before, after, deposit, repeat, referrer, address, meetingUrl,
     summary: summary?.id === clientId ? summary : null, phone, email, last, failure, busy, ready, total, priceOf,
     setClient: (c: PickedClient | null) => { setClient(c); setContact(null); setFailure(null); },
     setContact: (change: Partial<{ phone: string; email: string }>) => setContact({ phone, email, ...change }),

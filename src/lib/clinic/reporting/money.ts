@@ -2,7 +2,7 @@ import { sql, type SQL } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import { today } from "@/lib/format/date";
 import {
-  add, bps, clientName, count, dayOf, facts, money, NET_OF_TICKET, rows, say, share, text, total, tz, unknown, within,
+  add, atClinic, bps, clientName, count, dayOf, facts, money, NET_OF_TICKET, ofHome, ofTicket, rows, say, share, text, total, tz, unknown, within,
   type Cell, type ReportParams, type ReportResult,
 } from "./facts";
 import { productCost, suppliesCost } from "./goods";
@@ -19,7 +19,7 @@ const giftEntries = (tx: Database, p: ReportParams, issued: boolean) =>
   rows<{ day: string; code: string; ticket: string | null; client: string | null; expires: string | null; amount: number }>(tx, sql`
     select ${dayOf(sql`e.created_at`)}::text as day, ${CODE} as code, t.ticket_number as ticket, ${clientName} as client, g.expires_on::text as expires, (e.delta * ${issued ? sql`1` : sql`-1`})::float8 as amount
     from clinic.gift_card_entries e join clinic.gift_cards g on g.id = e.gift_card_id left join clinic.tickets t on t.id = e.ticket_id left join clinic.clients c on c.id = t.client_id
-    where ${issued ? ISSUED : sql`not (${ISSUED})`} and ${within(sql`e.created_at`, p)} order by e.created_at`);
+    where ${issued ? ISSUED : sql`not (${ISSUED})`} and ${within(sql`e.created_at`, p)} and ${ofTicket(sql`e.ticket_id`, p)} order by e.created_at`);
 
 export async function giftCardMoves(tx: Database, p: ReportParams, issued: boolean): Promise<ReportResult> {
   const list = await giftEntries(tx, p, issued);
@@ -75,7 +75,7 @@ export async function giftCardsOutstanding(tx: Database): Promise<ReportResult> 
 export async function expenseDetails(tx: Database, p: ReportParams): Promise<ReportResult> {
   const list = await rows<{ day: string; category: string; vendor: string | null; description: string | null; paid: string | null; by: string; amount: number }>(tx, sql`
     select e.day::text as day, e.category, e.vendor, e.description, case when e.drawer_entry_id is not null then '@drawer' else e.paid_by end as paid, u.full_name as by, e.amount::float8 as amount
-    from clinic.expenses e join public.users u on u.id = e.created_by where e.voided_at is null and e.day between ${p.from}::date and ${p.to}::date order by e.category, e.day, e.created_at`);
+    from clinic.expenses e join public.users u on u.id = e.created_by where e.voided_at is null and ${atClinic(sql`e.branch_id`, p)} and e.day between ${p.from}::date and ${p.to}::date order by e.category, e.day, e.created_at`);
   const all = add(list, (x) => x.amount);
   const groups = [...Map.groupBy(list, (x) => x.category)].map(([name, g]) => ({ name, n: g.length, amount: add(g, (x) => x.amount) })).sort((a, b) => b.amount - a.amount);
   return {
@@ -93,12 +93,12 @@ export async function expenseDetails(tx: Database, p: ReportParams): Promise<Rep
 const payrolls = (tx: Database, p: ReportParams) =>
   rows<{ day: string; pay: number; tips: number }>(tx, sql`
     select q.pay_day::text as day, sum(l.total - l.tips)::float8 as pay, sum(l.tips)::float8 as tips from clinic.payroll_lines l join clinic.payrolls q on q.id = l.payroll_id
-    where q.voided_at is null and q.pay_day between ${p.from}::date and ${p.to}::date group by 1 order by 1`);
+    where q.voided_at is null and q.pay_day between ${p.from}::date and ${p.to}::date and ${ofHome(sql`l.user_id`, p)} group by 1 order by 1`);
 
 export async function profitAndLoss(tx: Database, p: ReportParams): Promise<ReportResult> {
   const [t, goods, supplies, spent, paid] = await Promise.all([
     salesTotals(tx, p), productCost(tx, p), suppliesCost(tx, p),
-    rows<{ category: string; amount: number }>(tx, sql`select e.category, sum(e.amount)::float8 as amount from clinic.expenses e where e.voided_at is null and e.day between ${p.from}::date and ${p.to}::date group by 1 order by 2 desc, 1`),
+    rows<{ category: string; amount: number }>(tx, sql`select e.category, sum(e.amount)::float8 as amount from clinic.expenses e where e.voided_at is null and ${atClinic(sql`e.branch_id`, p)} and e.day between ${p.from}::date and ${p.to}::date group by 1 order by 2 desc, 1`),
     payrolls(tx, p),
   ]);
   const income = t.net + t.depositsKept;
@@ -121,7 +121,7 @@ export async function profitAndLoss(tx: Database, p: ReportParams): Promise<Repo
         ...spent.map((x): Cell[] => [x.category, -x.amount]), line("profit", net),
       ],
     }],
-    notes: ["profit", "clinicProducts"],
+    notes: ["profit", "clinicProducts", ...(p.scope?.branches ? ["wagesHome"] : [])],
   };
 }
 
@@ -139,18 +139,18 @@ export async function postings(tx: Database, p: ReportParams): Promise<Posting[]
   type Row = { day: string; key: string; name: string | null; amount: number };
   const on = (query: SQL) => rows<Row>(tx, query);
   const [paid, sold, extra, tips, kept, handed, spent, wages] = await Promise.all([
-    on(sql`select ${dayOf(sql`y.created_at`)}::text as day, y.tender::text as key, y.tender_name as name, sum(y.amount)::float8 as amount from clinic.ticket_payments y where ${within(sql`y.created_at`, p)} group by 1, 2, 3`),
+    on(sql`select ${dayOf(sql`y.created_at`)}::text as day, y.tender::text as key, y.tender_name as name, sum(y.amount)::float8 as amount from clinic.ticket_payments y where ${within(sql`y.created_at`, p)} and ${ofTicket(sql`y.ticket_id`, p)} group by 1, 2, 3`),
     rows<Row & { event: string; ppn: number }>(tx, sql`select f.day::text as day, f.kind as key, f.event, null as name, ${total(sql`f.net`)} as amount, ${total(sql`f.ppn`)} as ppn from ${facts(p, { held: true })} f group by 1, 2, 3`),
-    on(sql`select ${dayOf(sql`t.closed_at`)}::text as day, 'extra' as key, null as name, sum(t.extra_tax)::float8 as amount from clinic.tickets t where t.status = 'closed' and ${within(sql`t.closed_at`, p)} group by 1
-      union all select ${dayOf(sql`r.created_at`)}::text, 'extra', null, -sum(r.extra_tax)::float8 from clinic.refunds r join clinic.tickets t on t.id = r.ticket_id where t.status = 'closed' and ${within(sql`r.created_at`, p)} group by 1`),
+    on(sql`select ${dayOf(sql`t.closed_at`)}::text as day, 'extra' as key, null as name, sum(t.extra_tax)::float8 as amount from clinic.tickets t where t.status = 'closed' and ${within(sql`t.closed_at`, p)} and ${atClinic(sql`t.branch_id`, p)} group by 1
+      union all select ${dayOf(sql`r.created_at`)}::text, 'extra', null, -sum(r.extra_tax)::float8 from clinic.refunds r join clinic.tickets t on t.id = r.ticket_id where t.status = 'closed' and ${within(sql`r.created_at`, p)} and ${atClinic(sql`t.branch_id`, p)} group by 1`),
     on(sql`select ${dayOf(sql`t.closed_at`)}::text as day, 'tips' as key, null as name, sum(x.amount)::float8 as amount from clinic.ticket_tips x join clinic.tickets t on t.id = x.ticket_id
-      where t.status = 'closed' and x.kind = 'withheld' and x.removed_at is null and ${within(sql`t.closed_at`, p)} group by 1`),
+      where t.status = 'closed' and x.kind = 'withheld' and x.removed_at is null and ${within(sql`t.closed_at`, p)} and ${atClinic(sql`t.branch_id`, p)} group by 1`),
     on(sql`select ${dayOf(sql`t.ended_at`)}::text as day, 'kept' as key, null as name, sum(y.amount)::float8 as amount from clinic.ticket_payments y join clinic.tickets t on t.id = y.ticket_id
-      where t.status in ('cancelled', 'no_show', 'rejected') and ${within(sql`t.ended_at`, p)} group by 1`),
+      where t.status in ('cancelled', 'no_show', 'rejected') and ${within(sql`t.ended_at`, p)} and ${atClinic(sql`t.branch_id`, p)} group by 1`),
     on(sql`select ${dayOf(sql`x.settled_at`)}::text as day, 'tips' as key, null as name, sum(x.amount)::float8 as amount from clinic.ticket_tips x
-      where x.kind = 'withheld' and x.removed_at is null and x.payroll_id is null and x.settled_at is not null and ${within(sql`x.settled_at`, p)} group by 1`),
+      where x.kind = 'withheld' and x.removed_at is null and x.payroll_id is null and x.settled_at is not null and ${within(sql`x.settled_at`, p)} and ${ofTicket(sql`x.ticket_id`, p)} group by 1`),
     on(sql`select e.day::text as day, e.category as key, case when e.drawer_entry_id is not null then 'tunai' else e.paid_by end as name, sum(e.amount)::float8 as amount
-      from clinic.expenses e where e.voided_at is null and e.day between ${p.from}::date and ${p.to}::date group by 1, 2, 3`),
+      from clinic.expenses e where e.voided_at is null and ${atClinic(sql`e.branch_id`, p)} and e.day between ${p.from}::date and ${p.to}::date group by 1, 2, 3`),
     payrolls(tx, p),
   ]);
   const book = new Map<string, Posting>();
@@ -211,7 +211,7 @@ export async function generalLedger(tx: Database, p: ReportParams): Promise<Repo
       { key: "each", columns: [text("day", 12), text("account", 34), money("debit"), money("credit")], rows: list.map((x) => [x.day, x.account, x.debit || null, x.credit || null]) },
       { key: "accounts", columns: [text("account", 34), money("debit"), money("credit"), money("difference")], rows: accounts.map((x) => [x.account, x.debit, x.credit, x.debit - x.credit]) },
     ],
-    notes: ["ledger", "clinicProducts"],
+    notes: ["ledger", "clinicProducts", ...(p.scope?.branches ? ["wagesHome"] : [])],
   };
 }
 

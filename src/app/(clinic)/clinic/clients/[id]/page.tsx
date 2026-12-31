@@ -74,8 +74,9 @@ export default async function ClientPage({ params, searchParams }: PageProps<"/c
       columns={[{ label: t("clinic.profile.when") }, { label: t("clinic.line.service") }, { label: t("clinic.book.with") }, { label: t("common.status") }, ...(full ? [{ label: t("clinic.profile.ticketId") }, { label: t("common.total"), end: true }] : [])]}
       empty={empty}
       rows={rows.map((v) => ({
-        key: v.id, href: `/clinic/tickets/${v.id}`,
-        cells: [when(v.startsAt ?? v.createdAt), v.services, v.employees, <StatusTag key="s" status={v.status} />, ...(full ? [<span key="n" className="tabular">{v.number}</span>, v.total == null ? null : <span key="t" className="tabular">{formatMoney(v.total)}</span>] : [])],
+        // A visit at a clinic this account does not open is told, not linked.
+        key: v.id, href: v.opens ? `/clinic/tickets/${v.id}` : undefined,
+        cells: [when(v.startsAt ?? v.createdAt), <span key="v">{v.services}{v.clinic && <span className="block text-xs text-muted">{v.clinic}</span>}</span>, v.employees, <StatusTag key="s" status={v.status} />, ...(full ? [<span key="n" className="tabular">{v.number}</span>, v.total == null ? null : <span key="t" className="tabular">{formatMoney(v.total)}</span>] : [])],
       }))}
     />
   );
@@ -85,7 +86,7 @@ export default async function ClientPage({ params, searchParams }: PageProps<"/c
     return entries.map((e) => { const after = left; left -= e.delta; return { ...e, after }; });
   };
   const ledger = [{ label: t("clinic.profile.ticketId") }, { label: t("clinic.profile.when") }, { label: t("clinic.profile.adjustment"), end: true }, { label: t("clinic.profile.balanceShort"), end: true }, { label: t("clinic.book.with") }, { label: t("clinic.profile.comment") }];
-  const ticketLink = (e: { ticketId: string | null; ticket: string | null }) => (e.ticketId ? <Link key="ticket" className="tabular text-accent hover:underline" href={`/clinic/tickets/${e.ticketId}`}>{e.ticket}</Link> : "–");
+  const ticketLink = (e: { ticketId: string | null; ticket: string | null; opens?: boolean }) => (e.opens === false ? e.ticket : e.ticketId ? <Link key="ticket" className="tabular text-accent hover:underline" href={`/clinic/tickets/${e.ticketId}`}>{e.ticket}</Link> : "–");
   const link = "inline-flex min-h-11 items-center gap-1.5 text-accent hover:underline pointer-fine:min-h-8";
   const section = (title: string, body: ReactNode, more?: ReactNode) => (
     <section className="mt-5">
@@ -150,7 +151,7 @@ export default async function ClientPage({ params, searchParams }: PageProps<"/c
                 columns={[{ label: t("clinic.profile.item") }, { label: t("common.quantity"), end: true }, { label: t("common.date") }, { label: t("clinic.profile.ticketId") }, { label: t("common.total"), end: true }]}
                 empty={t("clinic.profile.noProducts")}
                 rows={profile.bought.map((b) => ({
-                  key: b.id, href: `/clinic/tickets/${b.ticketId}`,
+                  key: b.id, href: b.opens ? `/clinic/tickets/${b.ticketId}` : undefined,
                   cells: [lineName(t, b), <span key="q" className="tabular">{b.qty}</span>, <span key="d" className="tabular">{formatDate(b.closedAt!, locale)}</span>, <span key="n" className="tabular">{b.ticket}</span>, <span key="m" className="tabular">{formatMoney(b.qty * b.unitPrice - b.discount)}</span>],
                 }))}
               />

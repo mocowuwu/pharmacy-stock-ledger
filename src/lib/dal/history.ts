@@ -1,9 +1,10 @@
 import "server-only";
 
-import { desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb } from "@/db";
 import { historyImports, users } from "@/db/schema";
+import { mine } from "./branches";
 import { assertPermission } from "./session";
 import { getSettings } from "./settings";
 import { recordAudit } from "@/lib/audit";
@@ -37,13 +38,14 @@ function parse(csvText: string) {
 
 /** Parses and checks a file without writing anything. */
 export async function previewHistoryImport(csvText: string): Promise<HistoryPreview> {
-  await assertPermission("sales.import_history");
+  const { branch } = await assertPermission("sales.import_history");
   const db = await getDb();
   const settings = await getSettings();
 
   return validateHistoryRows(db, parse(csvText), {
     timezone: settings.timezone,
     fileHash: historyFileHash(csvText),
+    branchId: branch.id,
   });
 }
 
@@ -63,10 +65,12 @@ export async function commitHistoryImport(csvText: string, fileName: string | nu
     const preview = await validateHistoryRows(tx as unknown as typeof db, rows, {
       timezone: settings.timezone,
       fileHash,
+      branchId: session.branch.id,
     });
     if (preview.duplicateOf) throw new HistoryImportError("already_imported");
     return commitHistoryRows(tx as unknown as typeof db, {
       actorId: session.user.id,
+      branchId: session.branch.id,
       rows: preview.validRows,
       fileHash,
       fileName,
@@ -93,7 +97,7 @@ export async function commitHistoryImport(csvText: string, fileName: string | nu
 }
 
 export async function listHistoryImports() {
-  await assertPermission("sales.import_history");
+  const { branch } = await assertPermission("sales.import_history");
   const db = await getDb();
   const withdrawer = alias(users, "withdrawer");
 
@@ -116,12 +120,20 @@ export async function listHistoryImports() {
     .from(historyImports)
     .innerJoin(users, eq(users.id, historyImports.importedBy))
     .leftJoin(withdrawer, eq(withdrawer.id, historyImports.withdrawnBy))
+    .where(eq(historyImports.branchId, branch.id))
     .orderBy(desc(historyImports.importedAt));
 }
 
 export async function withdrawImport(importId: string, reason: string) {
   const session = await assertPermission("sales.import_history");
   const db = await getDb();
+
+  const [here] = await db
+    .select({ id: historyImports.id })
+    .from(historyImports)
+    .where(and(eq(historyImports.id, importId), mine(session, historyImports.branchId)))
+    .limit(1);
+  if (!here) throw new HistoryImportError("import_not_found");
 
   const { before, after } = await db.transaction((tx) =>
     withdrawHistoryImport(tx as unknown as typeof db, {

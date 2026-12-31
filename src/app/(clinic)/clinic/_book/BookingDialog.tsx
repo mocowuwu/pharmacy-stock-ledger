@@ -22,11 +22,12 @@ export type { BookingSeed };
  * Booking, in the two sizes the clinic works in: a small window beside the slot
  * asks when, who and what; "Appt Details" opens the rest.
  */
-export function BookingDialog({ seed, choices, rights, at, onClose, onSaved }: {
+export function BookingDialog({ seed, choices: opened, rights, at, onClose, onSaved }: {
   seed: BookingSeed; choices: BookingChoices; rights: BookRights; at: Spot; onClose: () => void; onSaved: () => void;
 }) {
   const t = useTranslations();
-  const form = useBooking(seed, choices, rights, onSaved);
+  const form = useBooking(seed, opened, rights, onSaved);
+  const { choices } = form;
   const [side, setSide] = useState<"appointment" | "block">(seed.open === "block" ? "block" : "appointment");
   const [full, setFull] = useState(form.ticket != null || seed.open === "details");
   const title = form.ticket ? t("clinic.book.editTitle", { number: form.ticket.number }) : t("clinic.book.createTitle");

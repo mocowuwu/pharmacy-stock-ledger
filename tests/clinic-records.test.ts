@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import { clients, tickets, treatmentRecords } from "@/db/schema";
 import { saveAppointment } from "@/lib/clinic/book";
 import { assertClientOwns, createClient } from "@/lib/clinic/clients";
@@ -28,7 +29,7 @@ describe("what a treatment record may point at", () => {
     const [visit] = await db.transaction((tx) =>
       saveAppointment(
         tx as unknown as Executor,
-        { clientId: mine.id, day: addDays(today(), 1), lines: [{ serviceId: service.id, employeeId: c.dewi, startMinute: 600, durationMinutes: 60 }] },
+        { branchId: MAIN_BRANCH_ID, clientId: mine.id, day: addDays(today(), 1), lines: [{ serviceId: service.id, employeeId: c.dewi, startMinute: 600, durationMinutes: 60 }] },
         { id: c.ownerId, mayPrice: true },
       ),
     );

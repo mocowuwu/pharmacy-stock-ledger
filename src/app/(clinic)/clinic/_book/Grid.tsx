@@ -13,7 +13,7 @@ const HOUR = 84;
 const HEAD = 64;
 
 type Shift = { start: number; end: number; breakStart?: number | null; breakEnd?: number | null };
-type Column = { key: string; day: string; employeeId: string | null; resourceId?: string; label: string; tiles: BookTile[]; blocks: BookBlock[]; shift: Shift | null; closed: string | null };
+type Column = { key: string; day: string; employeeId: string | null; resourceId?: string; label: string; tiles: BookTile[]; blocks: BookBlock[]; shift: Shift | null; closed: string | null; /** The clinic this person is at that day instead of this one. */ elsewhere?: string };
 
 export function Grid({
   book, view, dayStart, dayEnd, slot, today, nowMinute, moving, onSlot, onTile, onBlock, onDrop, onDrag,
@@ -49,13 +49,13 @@ export function Grid({
       }))
     : view === "day"
       ? book.employees.map((e) => ({
-          key: e.id, day: first.day, employeeId: e.id, label: e.name, closed: first.closed,
+          key: e.id, day: first.day, employeeId: e.id, label: e.name, closed: first.closed, elsewhere: first.elsewhere[e.id],
           tiles: book.tiles.filter((x) => x.employeeId === e.id),
           blocks: book.blocks.filter((x) => x.employeeId === e.id),
           shift: first.shifts[e.id],
         }))
       : book.days.map((d) => ({
-          key: d.day, day: d.day, employeeId: only?.id ?? null, label: shortDay(d.day, locale), closed: d.closed,
+          key: d.day, day: d.day, employeeId: only?.id ?? null, label: shortDay(d.day, locale), closed: d.closed, elsewhere: only ? d.elsewhere[only.id] : undefined,
           tiles: book.tiles.filter((x) => x.day === d.day),
           blocks: book.blocks.filter((x) => x.day === d.day && x.employeeId != null),
           shift: span(book.employees.map((e) => d.shifts[e.id])),
@@ -135,6 +135,9 @@ export function Grid({
                 <p className="pointer-events-none sticky top-20 z-[1] mx-1 rounded-sm bg-surface px-2 py-1 text-center text-xs font-semibold text-muted shadow-[var(--shadow-card)]">
                   {column.closed ? t("clinic.book.closedFor", { reason: column.closed }) : t("clinic.employee.closed")}
                 </p>
+              )}
+              {column.closed == null && column.elsewhere && (
+                <p className="pointer-events-none sticky top-20 z-[1] mx-1 rounded-sm bg-surface px-2 py-1 text-center text-xs font-semibold text-muted shadow-[var(--shadow-card)]">{t("clinic.branch.at", { name: column.elsewhere })}</p>
               )}
               {hours.map((h) => <div key={h} className="pointer-events-none absolute inset-x-0 h-px bg-line" style={{ top: y(h) }} />)}
               {hover?.key === column.key && (

@@ -10,6 +10,8 @@ import {
   stockCounts,
   users,
 } from "@/db/schema";
+import type { ActiveSession } from "@/lib/auth/session";
+import { onMyShelves } from "./branches";
 import { assertPermission } from "./session";
 import { recordAudit } from "@/lib/audit";
 import {
@@ -23,14 +25,25 @@ import {
 
 export { CountError };
 
-export type CreateCountRequest = Omit<OpenCountRequest, "actorId">;
+/** A count is of one shelf. Somebody else's clinic's is answered as if it did not exist. */
+async function assertCount(session: ActiveSession, countId: string) {
+  const db = await getDb();
+  const [count] = await db
+    .select({ id: stockCounts.id })
+    .from(stockCounts)
+    .where(and(eq(stockCounts.id, countId), onMyShelves(session, stockCounts.branchId)))
+    .limit(1);
+  if (!count) throw new CountError("count_not_found");
+}
+
+export type CreateCountRequest = Omit<OpenCountRequest, "actorId" | "branchId">;
 
 export async function startCount(request: CreateCountRequest) {
   const session = await assertPermission("stock.count");
   const db = await getDb();
 
   const result = await db.transaction(async (tx) =>
-    openCount(tx as unknown as typeof db, { ...request, actorId: session.user.id }),
+    openCount(tx as unknown as typeof db, { ...request, branchId: session.branch.id, actorId: session.user.id }),
   );
 
   await recordAudit({
@@ -46,7 +59,7 @@ export async function startCount(request: CreateCountRequest) {
 }
 
 export async function listCounts(limit = 50) {
-  await assertPermission("stock.count");
+  const { branch } = await assertPermission("stock.count");
   const db = await getDb();
 
   return db
@@ -66,6 +79,7 @@ export async function listCounts(limit = 50) {
     .from(stockCounts)
     .innerJoin(users, eq(users.id, stockCounts.startedBy))
     .leftJoin(categories, eq(categories.id, stockCounts.categoryId))
+    .where(eq(stockCounts.branchId, branch.shelfId))
     .orderBy(desc(stockCounts.startedAt))
     .limit(limit);
 }
@@ -75,7 +89,7 @@ export async function listCounts(limit = 50) {
  * shelves would meet them -- by item, then by expiry.
  */
 export async function getCount(countId: string) {
-  await assertPermission("stock.count");
+  const session = await assertPermission("stock.count");
   const db = await getDb();
 
   const [count] = await db
@@ -93,7 +107,7 @@ export async function getCount(countId: string) {
     .from(stockCounts)
     .innerJoin(users, eq(users.id, stockCounts.startedBy))
     .leftJoin(categories, eq(categories.id, stockCounts.categoryId))
-    .where(eq(stockCounts.id, countId))
+    .where(and(eq(stockCounts.id, countId), onMyShelves(session, stockCounts.branchId)))
     .limit(1);
 
   if (!count) return null;
@@ -131,6 +145,13 @@ export async function saveCountLine(input: {
 }) {
   const session = await assertPermission("stock.count");
   const db = await getDb();
+  const [line] = await db
+    .select({ countId: stockCountLines.countId })
+    .from(stockCountLines)
+    .where(eq(stockCountLines.id, input.lineId))
+    .limit(1);
+  if (!line) throw new CountError("line_not_found");
+  await assertCount(session, line.countId);
 
   return db.transaction(async (tx) =>
     recordCount(tx as unknown as typeof db, { ...input, actorId: session.user.id }),
@@ -145,6 +166,7 @@ export async function postStockCount(countId: string) {
   const session = await assertPermission("stock.count");
   await assertPermission("stock.adjust");
   const db = await getDb();
+  await assertCount(session, countId);
 
   const result = await db.transaction(async (tx) =>
     postCount(tx as unknown as typeof db, { countId, actorId: session.user.id }),
@@ -165,6 +187,7 @@ export async function postStockCount(countId: string) {
 export async function cancelStockCount(countId: string) {
   const session = await assertPermission("stock.count");
   const db = await getDb();
+  await assertCount(session, countId);
 
   const result = await db.transaction(async (tx) =>
     cancelCount(tx as unknown as typeof db, { countId, actorId: session.user.id }),
@@ -183,7 +206,7 @@ export async function cancelStockCount(countId: string) {
 
 /** Categories with something countable in them, for the new-count form. */
 export async function countableCategories() {
-  await assertPermission("stock.count");
+  const { branch } = await assertPermission("stock.count");
   const db = await getDb();
 
   return db
@@ -196,7 +219,7 @@ export async function countableCategories() {
     .leftJoin(items, eq(items.categoryId, categories.id))
     .leftJoin(
       batches,
-      and(eq(batches.itemId, items.id), sql`${batches.status} in ('active','quarantined','expired')`),
+      and(eq(batches.itemId, items.id), eq(batches.branchId, branch.shelfId), sql`${batches.status} in ('active','quarantined','expired')`),
     )
     .groupBy(categories.id, categories.name)
     .orderBy(asc(categories.name));

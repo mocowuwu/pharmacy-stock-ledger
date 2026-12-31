@@ -21,7 +21,9 @@ type Step = "services" | "time" | "details" | "done";
 /** Four short screens for someone who has never seen the app and never will again. */
 export function BookingFlow({ catalogue, brand, look, service }: { catalogue: BookingCatalogue; brand: string; look: BookingLook; service: string | null }) {
   const t = useTranslations();
-  const { phone, me } = look;
+  const { me, at } = look;
+  const phone = at?.phone ?? look.phone;
+  const place = <PlaceCard name={at?.name ?? brand} address={at ? at.address : look.place} />;
   const [step, setStep] = useState<Step>("services");
   const [employee, setEmployee] = useState("");
   const [category, setCategory] = useState("");
@@ -58,7 +60,7 @@ export function BookingFlow({ catalogue, brand, look, service }: { catalogue: Bo
 
   const send = () =>
     start(async () => {
-      const result = await sendBookingAction({ day: slot!.day, minute: slot!.minute, choices, client, notes, address: catalogue.askAddress ? address : null, acceptPolicy: agreed });
+      const result = await sendBookingAction({ clinic: at?.id, day: slot!.day, minute: slot!.minute, choices, client, notes, address: catalogue.askAddress ? address : null, acceptPolicy: agreed });
       if (result.ok) { setSent(result.data); setFailure(null); setStep("done"); return; }
       setFailure(result);
       if (result.code === "slot_taken") { setSlot(null); setStep("time"); }
@@ -101,7 +103,7 @@ export function BookingFlow({ catalogue, brand, look, service }: { catalogue: Bo
           <p className="tabular mt-1 text-sm text-muted">{t("clinic.public.number", { number: sent.number })}</p>
         </div>
         {visit(sent.employees)}
-        <PlaceCard name={brand} address={look.place} />
+        {place}
         {sent.meetingUrl && <a href={sent.meetingUrl} target="_blank" rel="noreferrer" className={outline}><Icon name="video" size={20} />{t("clinic.public.videoLink")}</a>}
         {deposit > 0 && <Deposit amount={deposit} words={catalogue.payWords} number={sent.number} />}
         {look.accounts && !me && <MakeAccount email={client.email} />}
@@ -118,7 +120,7 @@ export function BookingFlow({ catalogue, brand, look, service }: { catalogue: Bo
         {heading(t("clinic.public.selectTime"), "services")}
         <Refusal failure={failure} />
         <Times
-          firstDay={catalogue.firstDay} lastDay={catalogue.lastDay} asked={asked} value={slot} who={who} onPick={(s) => { setSlot(s); setFailure(null); }}
+          firstDay={catalogue.firstDay} lastDay={catalogue.lastDay} asked={asked} clinic={at?.id ?? null} value={slot} who={who} onPick={(s) => { setSlot(s); setFailure(null); }}
           staff={able.length > 1 || employee ? { options: able, value: employee, onChange: (id) => { setEmployee(id); setSlot(null); } } : undefined}
         />
         {foot(t("clinic.public.toReview"), slot != null, () => setStep("details"))}
@@ -140,7 +142,7 @@ export function BookingFlow({ catalogue, brand, look, service }: { catalogue: Bo
             </p>
           )}
           {visit(slot.employees)}
-          <PlaceCard name={brand} address={look.place} />
+          {place}
           {asks && (
             <InfoCard icon="clients" title={t("clinic.public.yourDetails")}>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -174,6 +176,12 @@ export function BookingFlow({ catalogue, brand, look, service }: { catalogue: Bo
   return (
     <>
       <h1 ref={top} tabIndex={-1} className="text-xl leading-snug outline-none">{t("clinic.public.bookingWith")}{" "}<span className="block font-semibold">{brand}</span></h1>
+      {at && (
+        <p className="mt-3 flex items-center gap-2 text-sm">
+          <Icon name="pin" size={20} className="shrink-0 text-accent" /><span className="min-w-0 flex-1 font-semibold">{at.name}</span>
+          <Link href={picked.length ? `/book?service=${picked[0]}` : "/book"} className={plain}>{t("clinic.public.otherClinic")}</Link>
+        </p>
+      )}
       {look.accounts && (
         <div className="mt-4 flex items-center justify-between gap-3 bg-accent-soft px-4 py-3">
           <p className="min-w-0 text-sm"><span className="block font-semibold">{t(me ? "clinic.public.welcomeTitle" : "clinic.public.haveAccount")}</span>{t(me ? "clinic.public.welcomeHint" : "clinic.public.haveAccountHint")}</p>
@@ -274,8 +282,8 @@ function MakeAccount({ email: known }: { email: string }) {
 }
 
 /** The free times for what is being booked, asked for again only when that changes. */
-function Times({ asked, ...rest }: { asked: string } & Omit<ComponentProps<typeof TimePicker>, "load" | "next">) {
-  const load = useCallback((firstDay: string) => slotsAction({ firstDay, choices: JSON.parse(asked) }), [asked]);
-  const next = useCallback((firstDay: string) => nextDayAction({ firstDay, choices: JSON.parse(asked) }), [asked]);
+function Times({ asked, clinic, ...rest }: { asked: string; clinic: string | null } & Omit<ComponentProps<typeof TimePicker>, "load" | "next">) {
+  const load = useCallback((firstDay: string) => slotsAction({ clinic, firstDay, choices: JSON.parse(asked) }), [asked, clinic]);
+  const next = useCallback((firstDay: string) => nextDayAction({ clinic, firstDay, choices: JSON.parse(asked) }), [asked, clinic]);
   return <TimePicker {...rest} load={load} next={next} />;
 }

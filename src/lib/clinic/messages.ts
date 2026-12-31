@@ -84,7 +84,7 @@ export function dayWords(at: Date, locale: "id" | "en"): string {
 
 function visitBlanks(visit: Visit, setup: MailSetup, link: string): Partial<Record<Blank, string>> {
   return {
-    client: visit.client?.firstName ?? "", clinic: setup.brand, phone: setup.phone ?? "", points: "",
+    client: visit.client?.firstName ?? "", clinic: setup.clinic, place: visit.ticket.address ? "" : setup.place, phone: setup.phone ?? "", points: "",
     employee: visit.people.map((p) => p.name).join(", "), services: visit.lines.map((l) => l.name).join(", "),
     date: visit.ticket.startsAt ? dayWords(visit.ticket.startsAt, setup.locale) : "",
     time: visit.ticket.startsAt ? clockIn(visit.ticket.startsAt, pharmacyTimezone()) : "",
@@ -96,8 +96,8 @@ function visitBlanks(visit: Visit, setup: MailSetup, link: string): Partial<Reco
 export async function visitShape(tx: Database, ticketId: string): Promise<string | null> {
   const visit = await readVisit(tx, ticketId);
   if (!visit) return null;
-  const { startsAt, meetingUrl, address } = visit.ticket;
-  return JSON.stringify([startsAt?.toISOString(), meetingUrl, address, visit.lines.map((l) => [l.name, l.employeeId])]);
+  const { startsAt, meetingUrl, address, branchId } = visit.ticket;
+  return JSON.stringify([startsAt?.toISOString(), meetingUrl, address, branchId, visit.lines.map((l) => [l.name, l.employeeId])]);
 }
 
 /** A visit that moved or went: what was about to be said of it no longer holds. */
@@ -113,7 +113,7 @@ export async function queueVisit(tx: Database, kind: Exclude<VisitMessage, "remi
   const rule = options.messages[kind];
   const visit = await readVisit(tx, ticketId);
   if (!visit?.ticket.startsAt || visit.ticket.startsAt <= new Date()) return;
-  const setup = await mailSetup(tx);
+  const setup = await mailSetup(tx, visit.ticket.branchId);
   const t = translator(setup.locale);
   const blanks = visitBlanks(visit, setup, "{link:visit}");
   const way = visit.client && wayTo(visit.client, rule, setup.configured);
@@ -165,9 +165,10 @@ async function queueForms(tx: Database, visit: Visit, options: ClinicOptions, se
 /** A booking that waits for approval, told to whoever should look at it. */
 export async function queueRequest(tx: Database, ticketId: string) {
   const { site } = await loadOptions(tx);
-  const setup = await mailSetup(tx);
   const visit = await readVisit(tx, ticketId);
-  if (!visit || !setup.configured) return;
+  if (!visit) return;
+  const setup = await mailSetup(tx, visit.ticket.branchId);
+  if (!setup.configured) return;
   const to = new Map<string, string | null>(site.notifyTo.map((address) => [address, null]));
   if (site.notifyEmployee) for (const p of visit.people) if (looksLikeEmail(p.email)) to.set(p.email.trim().toLowerCase(), p.id);
   if (to.size === 0) return;
@@ -192,16 +193,17 @@ export async function queueReminders(tx: Database, now = new Date()) {
   const zone = pharmacyTimezone();
   const furthest = Math.max(...rules.reminderDays);
   const rows = await tx
-    .select({ id: tickets.id, startsAt: tickets.startsAt, createdAt: tickets.createdAt, client: { remindBy: clients.remindBy, phone: clients.phone, email: clients.email } })
+    .select({ id: tickets.id, branchId: tickets.branchId, startsAt: tickets.startsAt, createdAt: tickets.createdAt, client: { remindBy: clients.remindBy, phone: clients.phone, email: clients.email } })
     .from(tickets)
     .innerJoin(clients, eq(clients.id, tickets.clientId))
     .where(and(eq(tickets.status, "scheduled"), gt(tickets.startsAt, now), lt(tickets.startsAt, instantAt(addDay(localDay(now, zone), furthest + 1), 0, zone))));
   if (rows.length === 0) return 0;
-  const setup = await mailSetup(tx);
-  const t = translator(setup.locale);
-  const words = wordsFor(t, "reminder", rules.reminder);
+  const setups = new Map<string, MailSetup>();
   let made = 0;
   for (const row of rows) {
+    if (!setups.has(row.branchId)) setups.set(row.branchId, await mailSetup(tx, row.branchId));
+    const setup = setups.get(row.branchId)!;
+    const words = wordsFor(translator(setup.locale), "reminder", rules.reminder);
     const day = localDay(row.startsAt!, zone);
     const due = [...rules.reminderDays].sort((a, b) => a - b).find((d) => now >= instantAt(addDay(day, -d), rules.from, zone));
     // Booked after its reminder would have gone: they have only just been told.
@@ -220,9 +222,8 @@ export async function queueReminders(tx: Database, now = new Date()) {
 /** Asks for a review some days after a visit, never the same person too often. */
 export async function queueReviews(tx: Database, now = new Date()) {
   const { reviews: rule, messages: window } = await loadOptions(tx);
-  const setup = rule.enabled ? await mailSetup(tx) : null;
   // Without a page to open there is nowhere to write one.
-  if (!setup?.site) return 0;
+  if (!rule.enabled || !(await mailSetup(tx)).site) return 0;
   const at = sql<Date>`coalesce(${tickets.startsAt}, ${tickets.closedAt})`;
   const until = new Date(now.getTime() - rule.afterDays * 86_400_000);
   const rows = await tx
@@ -243,16 +244,17 @@ export async function queueReviews(tx: Database, now = new Date()) {
   const asked = new Set<string>();
   for (const row of rows) {
     if (asked.has(row.client.id)) continue;
-    if (await queueReview(tx, row.id, null, { setup, dueAt: nextDue(window, now) })) asked.add(row.client.id);
+    if (await queueReview(tx, row.id, null, { dueAt: nextDue(window, now) })) asked.add(row.client.id);
   }
   return asked.size;
 }
 
 /** The request for one visit; staff can send it again by hand. */
-export async function queueReview(tx: Database, ticketId: string, actorId: string | null, over: { setup?: MailSetup; dueAt?: Date; channel?: MessageChannel } = {}) {
+export async function queueReview(tx: Database, ticketId: string, actorId: string | null, over: { dueAt?: Date; channel?: MessageChannel } = {}) {
   const [visit, { reviews: rule }] = [await readVisit(tx, ticketId), await loadOptions(tx)];
-  const setup = over.setup ?? (await mailSetup(tx));
-  if (!visit?.client || !setup.site) return null;
+  if (!visit?.client) return null;
+  const setup = await mailSetup(tx, visit.ticket.branchId);
+  if (!setup.site) return null;
   const way = wayTo(visit.client, over.channel ? { email: over.channel === "email", whatsapp: over.channel === "whatsapp" } : rule, setup.configured);
   if (!way) return null;
   const words = wordsFor(translator(setup.locale), "review", rule);

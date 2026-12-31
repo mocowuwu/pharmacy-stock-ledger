@@ -18,6 +18,8 @@ import {
   tickets,
 } from "@/db/schema";
 import { can } from "@/lib/auth/permissions";
+import type { Database } from "@/db/client";
+import type { ActiveSession } from "@/lib/auth/session";
 import { today } from "@/lib/format/date";
 import {
   adjustBalance,
@@ -45,15 +47,20 @@ import { saveTax } from "@/lib/clinic/taxes";
 import { fefoOrder, isSellable } from "@/lib/stock/fefo";
 import { matchesItem } from "@/lib/stock/item-search";
 import { activeTax } from "@/lib/stock/sale";
-import { clinicRead, clinicWrite, lineNames, need } from "./write";
+import { assertMine, clinicOf, clinicRead, clinicWrite, lineNames, need } from "./write";
+
+/** Every one of these tickets is at a clinic this person may open, or there is nothing to be done with them. */
+async function assertTickets(tx: Database, session: ActiveSession, ...ids: string[]) {
+  for (const id of ids) await assertMine(tx, session, tickets, id, "ticket_not_found");
+}
 
 /**
- * Tickets waiting to be paid on one day; today also brings along whatever an
+ * The open clinic's tickets waiting to be paid on one day; today also brings along whatever an
  * earlier day left open, or nobody would ever see it again. A search looks at
  * every day. `also` is one that is wanted whatever its day is.
  */
 export async function openTickets({ day, query = "", also = null }: { day: string; query?: string; also?: string | null }) {
-  const { db } = await clinicRead("clinic.checkout");
+  const { db, session } = await clinicRead("clinic.checkout");
   const at = sql`coalesce(${tickets.startsAt}, ${tickets.createdAt})`;
   const { from, to } = dayRange(day);
   const text = query.trim();
@@ -77,6 +84,7 @@ export async function openTickets({ day, query = "", also = null }: { day: strin
     .where(
       and(
         sql`${tickets.status} in ('scheduled', 'checked_in')`,
+        eq(tickets.branchId, session.branch.id),
         or(
           also ? eq(tickets.id, also) : undefined,
           text
@@ -89,9 +97,9 @@ export async function openTickets({ day, query = "", also = null }: { day: strin
     .limit(200);
 }
 
-/** Closed tickets, newest first, found by number, client name or phone. */
+/** The open clinic's closed tickets, newest first, found by number, client name or phone. One client's are shown from every clinic this person may open. */
 export async function closedTickets(input: { query?: string; clientId?: string; status?: "closed" | "voided"; limit?: number } = {}) {
-  const { db } = await clinicRead("clinic.checkout");
+  const { db, session } = await clinicRead("clinic.checkout");
   const text = input.query?.trim() ?? "";
   const like = `%${text.replace(/[\\%_]/gu, "\\$&")}%`;
   return db
@@ -104,6 +112,7 @@ export async function closedTickets(input: { query?: string; clientId?: string; 
     .where(
       and(
         sql`${tickets.closedAt} is not null`,
+        input.clientId ? inArray(tickets.branchId, session.branches.map((b) => b.id)) : eq(tickets.branchId, session.branch.id),
         input.clientId ? eq(tickets.clientId, input.clientId) : undefined,
         input.status ? eq(tickets.status, input.status) : undefined,
         text
@@ -161,14 +170,15 @@ export type CheckoutOffers = Awaited<ReturnType<typeof checkoutOffers>>;
 export async function startTransaction(clientId: string | null) {
   return clinicWrite(
     "clinic.checkout",
-    (tx, session) => openTransaction(tx, { clientId }, session.user.id),
+    (tx, session) => openTransaction(tx, { branchId: session.branch.id, clientId }, session.user.id),
     (ticket) => ({ action: "ticket_opened", entityType: "tickets", entityId: ticket.id, after: { number: ticket.ticketNumber } }),
   );
 }
 
-/** Pharmacy items and packages for the checkout's search box, with what is sellable. */
-export async function searchSellable(query: string) {
+/** Pharmacy items and packages for the checkout's search box, with what is sellable at the ticket's clinic. */
+export async function searchSellable(query: string, clinicId?: string) {
   const { session, db } = await clinicRead("clinic.checkout");
+  const { shelfId } = clinicOf(session, clinicId);
   const text = query.trim();
   if (text.length < 2) return { products: [], packages: [] };
   const like = `%${text.replace(/[\\%_]/gu, "\\$&")}%`;
@@ -182,7 +192,7 @@ export async function searchSellable(query: string) {
             code: items.code,
             price: items.defaultPrice,
             taxable: sql<boolean>`not ${items.isTaxExempt}`,
-            stock: sql<number>`coalesce((select sum(b.qty_remaining) from ${batches} b where b.item_id = ${items}.id and b.status = 'active' and b.expiry_date >= ${today()}), 0)::int`,
+            stock: sql<number>`coalesce((select sum(b.qty_remaining) from ${batches} b where b.item_id = ${items}.id and b.branch_id = ${shelfId} and b.status = 'active' and b.expiry_date >= ${today()}), 0)::int`,
           })
           .from(items)
           .where(
@@ -222,10 +232,11 @@ export async function searchSellable(query: string) {
 }
 
 /** What is on the shelf of one product and may be sold, first to expire first: which box is about to leave. */
-export async function batchesToSell(itemId: string) {
+export async function batchesToSell(itemId: string, clinicId?: string) {
   const { session, db } = await clinicRead("clinic.checkout");
   need(session, "sales.create");
-  const rows = await db.select().from(batches).where(and(eq(batches.itemId, itemId), eq(batches.status, "active")));
+  const { shelfId } = clinicOf(session, clinicId);
+  const rows = await db.select().from(batches).where(and(eq(batches.itemId, itemId), eq(batches.branchId, shelfId), eq(batches.status, "active")));
   return fefoOrder(rows).filter((b) => isSellable(b)).map((b) => ({ id: b.id, lot: b.lotNumber, expiresOn: b.expiryDate, qty: b.qtyRemaining }));
 }
 
@@ -234,7 +245,8 @@ export async function saveLines(input: {
 }) {
   return clinicWrite(
     "clinic.checkout",
-    (tx, session) => {
+    async (tx, session) => {
+      await assertTickets(tx, session, input.ticketId);
       // A pharmacy item sold here is a pharmacy sale, and takes the same right.
       if (input.extras.some((e) => e.kind === "product")) need(session, "sales.create");
       return saveCheckoutLines(tx, input, {
@@ -249,7 +261,10 @@ export async function saveLines(input: {
 export async function promoteGroup(input: { ticketIds: string[]; promotionId: string; on: boolean }) {
   return clinicWrite(
     "clinic.checkout",
-    (tx, session) => promoteTickets(tx, input, { id: session.user.id }),
+    async (tx, session) => {
+      await assertTickets(tx, session, ...input.ticketIds);
+      return promoteTickets(tx, input, { id: session.user.id });
+    },
     () => ({ action: "ticket_lines_saved", entityType: "tickets", entityId: input.ticketIds[0], after: { tickets: input.ticketIds, promotionId: input.promotionId, on: input.on } }),
   );
 }
@@ -257,7 +272,10 @@ export async function promoteGroup(input: { ticketIds: string[]; promotionId: st
 export async function takeDeposit(input: { ticketId: string; payment: PaymentInput }) {
   return clinicWrite(
     "clinic.checkout",
-    (tx, session) => collectDeposit(tx, input, session.user.id),
+    async (tx, session) => {
+      await assertTickets(tx, session, input.ticketId);
+      return collectDeposit(tx, input, session.user.id);
+    },
     () => ({
       action: "deposit_taken", entityType: "tickets", entityId: input.ticketId,
       after: { amount: input.payment.amount, tender: input.payment.tender },
@@ -269,7 +287,10 @@ export async function takeDeposit(input: { ticketId: string; payment: PaymentInp
 export async function closeAndPay(input: Parameters<typeof closeTickets>[1]) {
   return clinicWrite(
     "clinic.checkout",
-    (tx, session) => closeTickets(tx, input, { id: session.user.id, isPharmacist: session.user.isPharmacist }),
+    async (tx, session) => {
+      await assertTickets(tx, session, ...input.ticketIds);
+      return closeTickets(tx, input, { id: session.user.id, isPharmacist: session.user.isPharmacist });
+    },
     (done) => ({
       action: done.length > 1 ? "tickets_closed_together" : "ticket_closed", entityType: "tickets", entityId: done[0].ticketId,
       after: { tickets: done.map((d) => ({ number: d.ticketNumber, total: d.total, saleId: d.saleId })) },
@@ -280,6 +301,7 @@ export async function closeAndPay(input: Parameters<typeof closeTickets>[1]) {
 /** What on a closed ticket can still be given back, and what has been. */
 export async function readRefunds(ticketId: string) {
   const { session, db } = await clinicRead("clinic.checkout");
+  await assertTickets(db, session, ticketId);
   const [lines, done] = await Promise.all([
     can(session.grant, "clinic.refund") ? refundable(db, ticketId) : Promise.resolve([]),
     refundsOf(db, ticketId),
@@ -291,6 +313,7 @@ export async function giveRefund(input: RefundInput) {
   return clinicWrite(
     "clinic.refund",
     async (tx, session) => {
+      await assertTickets(tx, session, input.ticketId);
       const [line] = await tx.select({ kind: ticketLines.kind }).from(ticketLines).where(eq(ticketLines.id, input.lineId));
       if (line?.kind === "product") need(session, "sales.return");
       return refundLine(tx, input, { id: session.user.id, isPharmacist: session.user.isPharmacist });
@@ -305,7 +328,10 @@ export async function giveRefund(input: RefundInput) {
 export async function correctClosedTicket(input: ClosedEdit) {
   return clinicWrite(
     "clinic.edit_closed",
-    (tx, session) => editClosedTicket(tx, input, session.user.id),
+    async (tx, session) => {
+      await assertTickets(tx, session, input.ticketId);
+      return editClosedTicket(tx, input, session.user.id);
+    },
     (done) => ({ action: "closed_ticket_corrected", entityType: "tickets", entityId: done.ticketId, after: { number: done.ticketNumber, changed: done.changed } }),
   );
 }
@@ -350,6 +376,7 @@ export async function voidClosedTicket(input: {
   return clinicWrite(
     "clinic.void",
     async (tx, session) => {
+      await assertTickets(tx, session, input.ticketId);
       const [ticket] = await tx.select({ saleId: tickets.saleId }).from(tickets).where(eq(tickets.id, input.ticketId));
       if (ticket?.saleId) need(session, "sales.void");
       return voidTicket(tx, input, session.user.id);

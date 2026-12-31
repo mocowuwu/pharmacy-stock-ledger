@@ -28,7 +28,7 @@ type Open =
   | { kind: "move"; tile: MovingTile; slot: Slot; failure: Failure }
   | null;
 
-export function BookScreen({ book, choices, waitlist, rights, day, view, people: asked, branchId, today, nowMinute, brand, bookFor, openTicket }: {
+export function BookScreen({ book, choices, waitlist, rights, day, view, people: asked, today, nowMinute, brand, bookFor, openTicket }: {
   book: Book;
   choices: BookingChoices;
   waitlist: WaitlistRow[];
@@ -37,8 +37,6 @@ export function BookScreen({ book, choices, waitlist, rights, day, view, people:
   view: BookView;
   /** Whose columns to show; nobody named means everybody. */
   people: string[];
-  /** One of the clinic's addresses, when there is more than one. */
-  branchId: string | null;
   today: string;
   nowMinute: number;
   brand: string;
@@ -69,35 +67,26 @@ export function BookScreen({ book, choices, waitlist, rights, day, view, people:
     return () => clearInterval(timer);
   }, [router]);
 
-  const address = (next: { day?: string; view?: string; people?: string[]; branch?: string | null }) => {
+  const address = (next: { day?: string; view?: string; people?: string[] }) => {
     const query = new URLSearchParams();
     query.set("day", next.day ?? day);
     query.set("view", next.view ?? view);
     const who = next.people ?? people;
-    const place = next.branch === undefined ? branchId : next.branch;
     if (who.length > 0) query.set("employee", who.join(","));
-    if (place) query.set("branch", place);
     return `/clinic?${query}`;
   };
-  const go = (next: { day?: string; view?: string; branch?: string | null }) => {
+  const go = (next: { day?: string; view?: string }) => {
     setSheet(false);
-    if (next.branch !== undefined) setPeople([]);
-    router.push(address(next.branch === undefined ? next : { ...next, people: [] }), { scroll: false });
+    router.push(address(next), { scroll: false });
   };
   /** Everybody's day is here already, so choosing whose to show asks the server nothing. */
   const show = (ids: string[]) => {
     setPeople(ids);
     window.history.replaceState(null, "", address({ people: ids }));
   };
-  // Somebody who works at no one place in particular is at every one of them.
-  const here = <T extends { branchId: string | null }>(list: T[]) => list.filter((x) => !branchId || !x.branchId || x.branchId === branchId);
-  const [team, rooms] = [here(book.employees), here(book.rooms)];
-  const inView = (x: { employeeId: string | null; resourceId: string | null }) =>
-    people.length > 0 ? people.includes(x.employeeId ?? "")
-    : !branchId || team.some((e) => e.id === x.employeeId) || rooms.some((r) => r.id === x.resourceId);
-  const shown: Book = people.length > 0 || branchId
-    ? { ...book, employees: people.length > 0 ? team.filter((e) => people.includes(e.id)) : team, rooms, tiles: book.tiles.filter(inView), blocks: book.blocks.filter(inView) }
-    : book;
+  const { employees: team, rooms } = book;
+  const inView = (x: { employeeId: string | null }) => people.includes(x.employeeId ?? "");
+  const shown: Book = people.length > 0 ? { ...book, employees: team.filter((e) => people.includes(e.id)), tiles: book.tiles.filter(inView), blocks: book.blocks.filter(inView) } : book;
   const step = view === "week" ? 7 : 1;
 
   // One key each for what the desk does all day, unless somebody is typing.
@@ -195,12 +184,6 @@ export function BookScreen({ book, choices, waitlist, rights, day, view, people:
       <Strip
         end={
           <>
-            {book.branches.length > 0 && (
-              <select value={branchId ?? ""} onChange={(e) => go({ branch: e.target.value || null })} aria-label={t("clinic.branch.one")} className={`${filled} max-w-44`}>
-                <option value="">{t("clinic.branch.all")}</option>
-                {book.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-              </select>
-            )}
             {team.length > 1 && <PeopleFilter people={team} chosen={people} onChange={show} />}
             <select value={view} onChange={(e) => go({ view: e.target.value })} aria-label={t("clinic.book.view")} className={`${filled} sm:w-32`}>
               <option value="day">{t("clinic.book.dayView")}</option>

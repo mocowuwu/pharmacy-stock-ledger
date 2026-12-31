@@ -65,6 +65,10 @@ export const MOVEMENT_TYPES = [
   // under either, the sales or the expiry-loss report would be wrong.
   "treatment",
   "treatment_void",
+  // Between two clinics' shelves. Neither a delivery nor a loss: the business
+  // holds exactly what it held before.
+  "transfer_out",
+  "transfer_in",
 ] as const;
 
 export const BATCH_STATUSES = [

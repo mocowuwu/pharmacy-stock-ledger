@@ -60,7 +60,7 @@ export function AddItems({ choices, offers, client, products, scanning, refund, 
   const addProduct = (p: Found["products"][number]) => onAdd([{ kind: "product", name: p.name, refId: p.id, qty: 1, price: p.price, taxable: p.taxable }]);
   /** One box, held up to the camera: exactly one product, or it says so. */
   const scan = async (code: string) => {
-    const result = await searchSellableAction(code);
+    const result = await searchSellableAction(code, choices.clinicId);
     const only = result.ok && result.data.products.length === 1 ? result.data.products[0] : null;
     setUnknown(only ? null : code);
     if (only) addProduct(only);
@@ -90,7 +90,7 @@ export function AddItems({ choices, offers, client, products, scanning, refund, 
             grey label={t("clinic.checkout.search")} placeholder={t(products ? "clinic.book.searchAll" : "clinic.checkout.searchServices")}
             options={choices.employees.length === 0 ? [] : choices.services.map((s) => ({ id: `s:${s.id}`, name: s.name, group: s.category, end: formatMoney(termsFor(s, personFor(s.id)).price) }))}
             find={async (text) => {
-              const result = await searchSellableAction(text);
+              const result = await searchSellableAction(text, choices.clinicId);
               found.current = result.ok ? result.data : NOTHING;
               return [
                 ...found.current.packages.map((p) => ({ id: `k:${p.id}`, name: p.name, group: t("clinic.nav.packages"), end: formatMoney(p.price) })),

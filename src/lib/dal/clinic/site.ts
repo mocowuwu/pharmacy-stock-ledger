@@ -2,7 +2,7 @@ import "server-only";
 
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { getTranslations } from "next-intl/server";
-import { clinicEmployees, clinicImages, giftCardOrders, serviceCategories, services } from "@/db/schema";
+import { clinicEmployees, clinicImages, giftCardOrders, kiosks, serviceCategories, services } from "@/db/schema";
 import { AuthEvents, recordAudit } from "@/lib/audit";
 import { can } from "@/lib/auth/permissions";
 import { clearSessionCookie, revokeSession } from "@/lib/auth/session";
@@ -13,7 +13,7 @@ import { cancelGiftOrder, listGiftOrders, payGiftOrder } from "@/lib/clinic/gift
 import { createKiosk, listKiosks, revokeKiosk } from "@/lib/clinic/kiosk";
 import { keepKioskKey } from "./desk";
 import { publicClinic } from "./public";
-import { clinicRead, clinicWrite, sendSoon } from "./write";
+import { assertMine, clinicRead, clinicWrite, sendSoon } from "./write";
 
 /** The clinic's name and logo as clients see them, and whether links to it can be sent. */
 export async function clinicLook() {
@@ -111,14 +111,14 @@ export async function saveOnlineOffer(input: { categoryIds: string[]; services: 
 /* ----------------------------------------------------------------- kiosks */
 
 export async function readKiosks() {
-  const { db } = await clinicRead("clinic.manage");
-  return listKiosks(db);
+  const { db, session } = await clinicRead("clinic.manage");
+  return listKiosks(db, session.branch.id);
 }
 export async function addKiosk(name: string) {
-  return clinicWrite("clinic.manage", (tx, session) => createKiosk(tx, name, session.user.id), (row) => ({ action: "kiosk_added", entityType: "kiosks", entityId: row.id, after: { name } }));
+  return clinicWrite("clinic.manage", (tx, session) => createKiosk(tx, name, session.branch.id, session.user.id), (row) => ({ action: "kiosk_added", entityType: "kiosks", entityId: row.id, after: { name } }));
 }
 export async function endKiosk(id: string) {
-  return clinicWrite("clinic.manage", (tx) => revokeKiosk(tx, id), () => ({ action: "kiosk_revoked", entityType: "kiosks", entityId: id }));
+  return clinicWrite("clinic.manage", async (tx, session) => { await assertMine(tx, session, kiosks, id); return revokeKiosk(tx, id); }, () => ({ action: "kiosk_revoked", entityType: "kiosks", entityId: id }));
 }
 
 /**
@@ -150,7 +150,7 @@ export async function waitingGiftOrders() {
 export async function takeGiftPayment(input: { orderId: string; tender: Tender; tenderName?: string | null }) {
   const paid = await clinicWrite(
     "clinic.checkout",
-    (tx, session) => payGiftOrder(tx, input, { id: session.user.id, isPharmacist: session.user.isPharmacist, mayPrice: can(session.grant, "clinic.price") }),
+    (tx, session) => payGiftOrder(tx, { ...input, branchId: session.branch.id }, { id: session.user.id, isPharmacist: session.user.isPharmacist, mayPrice: can(session.grant, "clinic.price") }),
     (order) => ({ action: "gift_order_paid", entityType: "gift_card_orders", entityId: order.id, after: { number: order.orderNumber, amount: order.amount } }),
   );
   sendSoon();

@@ -38,10 +38,12 @@ export async function buildExportModel(
   report: ReportSlug,
   range: { from: string; to: string; preset: Preset | "custom" },
   itemId?: string,
+  /** One clinic, or "all": what it may mean is decided in the DAL. */
+  clinic?: string | null,
 ): Promise<ExportModel> {
   switch (report) {
     case "sales": {
-      const data = await salesReport(range);
+      const data = await salesReport(range, clinic);
       const s = data.summary;
       const p = data.previousSummary;
       const totalNet = data.byItem.reduce((sum, row) => sum + row.revenueNet, 0);
@@ -230,7 +232,9 @@ export async function buildExportModel(
      * -- so a column of them sums to the net change.
      */
     case "movements": {
-      const data = await movementsReport(range, itemId, null);
+      const data = await movementsReport(range, itemId, null, clinic);
+      // Whose shelf, only where the file holds more than one.
+      const places = new Set(data.movements.map((m) => m.clinic)).size > 1;
       const names = new Map(
         data.byItem.map((row) => [row.itemId, { code: row.code, label: product(row) }]),
       );
@@ -257,6 +261,7 @@ export async function buildExportModel(
               { label: t("reports.movements.document"), width: 16 },
               { label: t("reports.movements.by"), width: 20 },
               { label: t("reports.movements.reason"), width: 30 },
+              ...(places ? [{ label: t("clinic.branch.one"), width: 20 }] : []),
             ],
             rows: data.movements.map((movement) => [
               // ISO, not a formatted date: a spreadsheet sorts this correctly and a
@@ -271,6 +276,7 @@ export async function buildExportModel(
               movement.document ?? "",
               movement.performedBy,
               movement.reason ?? "",
+              ...(places ? [movement.clinic] : []),
             ]),
           },
           {
@@ -298,7 +304,7 @@ export async function buildExportModel(
     }
 
     case "margin": {
-      const data = await marginReport(range);
+      const data = await marginReport(range, clinic);
       const s = data.summary;
       const p = data.previousSummary;
       return {
@@ -376,7 +382,7 @@ export async function buildExportModel(
     }
 
     case "valuation": {
-      const data = await valuationReport();
+      const data = await valuationReport(clinic);
       const horizons = ["expired", "within30", "within90", "within180", "beyond"] as const;
       return {
         name: t("reports.nav.valuation").toLowerCase(),
@@ -431,7 +437,7 @@ export async function buildExportModel(
     }
 
     case "expiry": {
-      const data = await expiryLossReport(range);
+      const data = await expiryLossReport(range, clinic);
       return {
         name: t("reports.nav.expiry").toLowerCase(),
         compares: false,
@@ -491,7 +497,7 @@ export async function buildExportModel(
     }
 
     case "suppliers": {
-      const data = await supplierReport(range);
+      const data = await supplierReport(range, clinic);
       return {
         name: t("reports.nav.suppliers").toLowerCase(),
         compares: false,

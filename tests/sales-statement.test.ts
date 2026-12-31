@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "./helpers/db";
+import { EVERYWHERE } from "@/lib/branches/branches";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import {
   historyImports,
   historySaleLines,
@@ -61,7 +63,7 @@ let bId: string;
 let cId: string;
 
 const ex = () => db as unknown as Executor;
-const range = () => ({ from: addDays(today(), -7), to: today() });
+const range = () => ({ scope: EVERYWHERE, from: addDays(today(), -7), to: today() });
 
 beforeAll(async () => {
   ({ db, close } = await createTestDb());
@@ -101,6 +103,7 @@ beforeAll(async () => {
 
   const stock = (itemId: string, cost: number) =>
     receiveStock(ex(), {
+      branchId: MAIN_BRANCH_ID,
       itemId,
       lotNumber: `L-${itemId.slice(0, 4)}`,
       expiryDate: addDays(today(), 400),
@@ -115,6 +118,7 @@ beforeAll(async () => {
   await stock(cId, 500);
 
   await commitSale(ex(), {
+    branchId: MAIN_BRANCH_ID,
     actorId: cashierId,
     lines: [
       { itemId: aId, qty: 2, unitPrice: 10_000 },
@@ -127,6 +131,7 @@ beforeAll(async () => {
   await db.insert(taxRates).values({ name: "PPN", rateBps: 1100, effectiveFrom: addDays(today(), -30) });
   await db.update(settings).set({ taxEnabled: true, taxMode: "exclusive" }).where(eq(settings.id, 1));
   const second = await commitSale(ex(), {
+    branchId: MAIN_BRANCH_ID,
     actorId: cashierId,
     lines: [
       { itemId: aId, qty: 1, unitPrice: 10_000 },
@@ -140,6 +145,7 @@ beforeAll(async () => {
 
   await db.update(settings).set({ taxMode: "inclusive" }).where(eq(settings.id, 1));
   const third = await commitSale(ex(), {
+    branchId: MAIN_BRANCH_ID,
     actorId: cashierId,
     lines: [{ itemId: aId, qty: 1, unitPrice: 10_000 }],
     paymentMethod: "transfer",

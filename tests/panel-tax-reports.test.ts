@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "./helpers/db";
+import { EVERYWHERE } from "@/lib/branches/branches";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import { items, settings, suppliers, taxRates, users } from "@/db/schema";
 import type { Database } from "@/db/client";
 import { commitSale } from "@/lib/stock/sale";
@@ -49,10 +51,11 @@ let alphaId: string;
 
 const ex = () => db as unknown as Executor;
 const pdb = () => db as unknown as Database;
-const range = () => ({ from: addDays(today(), -7), to: today() });
+const range = () => ({ scope: EVERYWHERE, from: addDays(today(), -7), to: today() });
 const yesterday = () => addDays(today(), -1);
 
-const entry = (over: Partial<PanelInput>): PanelInput & { actorId: string } => ({
+const entry = (over: Partial<PanelInput>): PanelInput & { actorId: string; branchId: string } => ({
+  branchId: MAIN_BRANCH_ID,
   entryDate: yesterday(),
   orderRef: "SP/1",
   itemCode: "xxx",
@@ -92,6 +95,7 @@ beforeAll(async () => {
     .values({ code: "AAA", genericName: "Alpha", form: "tablet", unit: "tablet", drugClass: "bebas", defaultPrice: 10_000 })
     .returning({ id: items.id });
   await receiveStock(ex(), {
+    branchId: MAIN_BRANCH_ID,
     itemId: alphaId,
     lotNumber: "L-A",
     expiryDate: addDays(today(), 400),
@@ -103,6 +107,7 @@ beforeAll(async () => {
   });
 
   const sale = await commitSale(ex(), {
+    branchId: MAIN_BRANCH_ID,
     actorId: clerk,
     lines: [{ itemId: alphaId, qty: 2, unitPrice: 10_000 }],
     paymentMethod: "tunai",
@@ -199,7 +204,7 @@ describe("PPN and approval in the sales statement", () => {
 
 describe("what counts, in the dashboard and the digest", () => {
   it("gives the dashboard what the Panel took in that day, approved only, PPN on top included", async () => {
-    const byDay = await panelTakingsByDay(pdb(), addDays(today(), -3), today());
+    const byDay = await panelTakingsByDay(pdb(), addDays(today(), -3), today(), null);
     expect(byDay.get(yesterday())).toEqual({ paid: 113_300, entries: 3 });
     expect(byDay.size).toBe(1);
   });
@@ -224,11 +229,11 @@ describe("what counts, in the dashboard and the digest", () => {
     const held = await recordPanelEntry(pdb(), entry({
       entryDate: addDays(today(), -2), qty: 4, unitPrice: 2_500, unitCost: 1_000, orderRef: "SP/later",
     }));
-    const before = await panelTakingsByDay(pdb(), addDays(today(), -3), today());
+    const before = await panelTakingsByDay(pdb(), addDays(today(), -3), today(), null);
     expect(before.get(addDays(today(), -2))).toBeUndefined();
 
     await decidePanelEntry(pdb(), { entryId: held.id, decision: "approve", note: "", actorId: boss, actorIsOwner: true });
-    const after = await panelTakingsByDay(pdb(), addDays(today(), -3), today());
+    const after = await panelTakingsByDay(pdb(), addDays(today(), -3), today(), null);
     expect(after.get(addDays(today(), -2))).toEqual({ paid: 10_000, entries: 1 });
     await db.update(settings).set({ panelApprovalRequired: false }).where(eq(settings.id, 1));
   });

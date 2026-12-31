@@ -132,6 +132,10 @@ export const TOUR: Record<string, TourStop[]> = {
     },
     { id: "lines", selectors: ["main table"], path: COUNT_PAGE },
   ],
+  transfers: [
+    { id: "new", selectors: ['[data-tour="page-actions"]'] },
+    { id: "list", selectors: ['[data-tour="transfer-list"]', "main .border-dashed"] },
+  ],
   alerts: [
     { id: "filter", selectors: ['main form[method="get"]'] },
     { id: "list", selectors: ['main form[method="get"] + *'] },

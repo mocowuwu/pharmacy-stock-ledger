@@ -3,7 +3,10 @@ import "server-only";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb } from "@/db";
-import { devices, offlineSaleReviews, sales, users } from "@/db/schema";
+import { branches, devices, offlineSaleReviews, sales, users } from "@/db/schema";
+import type { ActiveSession } from "@/lib/auth/session";
+import { branchNameSql } from "@/lib/branches/branches";
+import { BranchError, isMine, mine } from "./branches";
 import { assertPermission } from "./session";
 import { recordAudit } from "@/lib/audit";
 import { closeOfflineReview, retryOfflineReview } from "@/lib/offline/replay";
@@ -25,17 +28,17 @@ export class OfflineReviewError extends Error {
 }
 
 export async function openOfflineReviewCount(): Promise<number> {
-  await assertPermission("sales.view_all");
+  const { branch } = await assertPermission("sales.view_all");
   const db = await getDb();
   const [row] = await db
     .select({ n: sql<number>`count(*)::int` })
     .from(offlineSaleReviews)
-    .where(isNull(offlineSaleReviews.resolvedAt));
+    .where(and(eq(offlineSaleReviews.branchId, branch.id), isNull(offlineSaleReviews.resolvedAt)));
   return row?.n ?? 0;
 }
 
 export async function listOfflineReviews(opts: { open: boolean }) {
-  await assertPermission("sales.view_all");
+  const { branch } = await assertPermission("sales.view_all");
   const db = await getDb();
   const resolver = alias(users, "resolver");
 
@@ -62,9 +65,12 @@ export async function listOfflineReviews(opts: { open: boolean }) {
     .leftJoin(sales, eq(sales.id, offlineSaleReviews.saleId))
     .leftJoin(resolver, eq(resolver.id, offlineSaleReviews.resolvedBy))
     .where(
-      opts.open
-        ? isNull(offlineSaleReviews.resolvedAt)
-        : sql`${offlineSaleReviews.resolvedAt} is not null`,
+      and(
+        eq(offlineSaleReviews.branchId, branch.id),
+        opts.open
+          ? isNull(offlineSaleReviews.resolvedAt)
+          : sql`${offlineSaleReviews.resolvedAt} is not null`,
+      ),
     )
     .orderBy(desc(offlineSaleReviews.soldAt))
     .limit(200);
@@ -75,10 +81,22 @@ export async function listOfflineReviews(opts: { open: boolean }) {
   });
 }
 
+/** A phone's sales are reviewed at the clinic they were made at. */
+async function assertReview(session: ActiveSession, reviewId: string) {
+  const db = await getDb();
+  const [review] = await db
+    .select({ id: offlineSaleReviews.id })
+    .from(offlineSaleReviews)
+    .where(and(eq(offlineSaleReviews.id, reviewId), mine(session, offlineSaleReviews.branchId)))
+    .limit(1);
+  if (!review) throw new OfflineReviewError("review_not_open");
+}
+
 export async function retryOfflineReviewAs(reviewId: string, note: string) {
   const session = await assertPermission("sales.view_all");
   if (!note.trim()) throw new OfflineReviewError("reason_required");
   const db = await getDb();
+  await assertReview(session, reviewId);
 
   const result = await retryOfflineReview(db, {
     reviewId,
@@ -102,6 +120,7 @@ export async function closeOfflineReviewAs(reviewId: string, note: string) {
   const session = await assertPermission("sales.view_all");
   if (!note.trim()) throw new OfflineReviewError("reason_required");
   const db = await getDb();
+  await assertReview(session, reviewId);
 
   const closed = await closeOfflineReview(db, {
     reviewId,
@@ -139,10 +158,13 @@ export async function listDevices() {
       lastSyncAt: devices.lastSyncAt,
       revokedAt: devices.revokedAt,
       registeredBy: registrar.fullName,
+      branchId: devices.branchId,
+      clinic: branchNameSql,
       offlineSales: sql<number>`(select count(*)::int from ${sales} where ${sales.deviceId} = ${devices.id} and ${sales.offlineNumber} is not null)`,
     })
     .from(devices)
     .innerJoin(registrar, eq(registrar.id, devices.registeredBy))
+    .innerJoin(branches, eq(branches.id, devices.branchId))
     .orderBy(desc(devices.lastSeenAt));
 }
 
@@ -168,5 +190,29 @@ export async function revokeDevice(deviceId: string) {
     entityType: "devices",
     entityId: deviceId,
     after: { name: revoked.name, code: revoked.code },
+  });
+}
+
+/**
+ * Puts a phone at another clinic: from its next sync it sells off that shelf and
+ * prints that address. What it sold offline before then stays with the clinic
+ * whose stock it was carrying: its pass says which.
+ */
+export async function moveDevice(deviceId: string, branchId: string) {
+  const session = await assertPermission("users.manage");
+  const db = await getDb();
+  if (!isMine(session, branchId)) throw new BranchError("branch_not_found");
+  const [before] = await db.select().from(devices).where(and(eq(devices.id, deviceId), isNull(devices.revokedAt))).limit(1);
+  if (!before || before.branchId === branchId) return;
+  await db.update(devices).set({ branchId }).where(eq(devices.id, deviceId));
+
+  await recordAudit({
+    userId: session.user.id,
+    actorLabel: session.user.username,
+    action: "device.moved",
+    entityType: "devices",
+    entityId: deviceId,
+    before: { branchId: before.branchId },
+    after: { branchId, name: before.name, code: before.code },
   });
 }

@@ -33,7 +33,7 @@ export type Candidate = {
  * which is the point of showing it at all.
  */
 export async function findForSale(query: string): Promise<Candidate[]> {
-  await assertPermission("sales.create");
+  const { branch } = await assertPermission("sales.create");
   const db = await getDb();
 
   const raw = query.trim();
@@ -92,7 +92,7 @@ export async function findForSale(query: string): Promise<Candidate[]> {
         status: batches.status,
       })
       .from(batches)
-      .where(and(eq(batches.itemId, item.id), eq(batches.status, "active")))
+      .where(and(eq(batches.branchId, branch.shelfId), eq(batches.itemId, item.id), eq(batches.status, "active")))
       .orderBy(batches.expiryDate);
 
     // Asking for everything reveals both what is sellable and what is stuck

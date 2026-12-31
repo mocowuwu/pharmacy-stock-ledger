@@ -1,6 +1,6 @@
 import { and, asc, eq, lte, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
-import { messages, settings } from "@/db/schema";
+import { messages, settings, tickets } from "@/db/schema";
 import { adoptPharmacyTimezone } from "@/lib/format/date";
 import { writeLog } from "./book";
 import { runCampaigns } from "./campaigns";
@@ -51,7 +51,10 @@ export async function sendEmail(db: Database, id: string, setup: MailSetup, acto
   if (!row) return "gone";
   try {
     const text = await withLinks(db, row, setup.site);
-    const footer = [setup.brand, setup.address, setup.phone].filter(Boolean).join(" · ");
+    // Signed by the clinic the message is about, so a reply goes to the right desk.
+    const [visit] = row.ticketId ? await db.select({ at: tickets.branchId }).from(tickets).where(eq(tickets.id, row.ticketId)) : [];
+    const from = visit ? await mailSetup(db, visit.at) : setup;
+    const footer = [from.clinic, from.address, from.phone].filter(Boolean).join(" · ");
     const result = await deliver(setup, await composeMail(db, setup, { to: row.recipient, subject: row.subject || setup.brand, text, footer }));
     if (result === "demo") {
       await db.update(messages).set({ status: "skipped", error: "demo" }).where(eq(messages.id, id));

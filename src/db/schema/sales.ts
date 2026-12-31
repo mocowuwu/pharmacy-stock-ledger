@@ -14,6 +14,7 @@ import { money, qty, ts } from "./columns";
 import { items } from "./catalog";
 import { batches } from "./stock";
 import { users } from "./users";
+import { branchId } from "./branches";
 
 /**
  * A completed transaction at the till.
@@ -31,6 +32,8 @@ export const sales = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     /** Human-readable, sequential, printed on the receipt. Never reused. */
     saleNumber: text("sale_number").notNull(),
+    /** Where it was rung up. The stock came off that clinic's shelf. */
+    branchId: branchId(),
     soldAt: ts("sold_at").notNull().defaultNow(),
 
     cashierId: uuid("cashier_id")

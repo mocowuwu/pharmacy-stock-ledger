@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import {
   batches,
@@ -130,6 +130,7 @@ export async function commitReturn(tx: Database, request: CommitReturnRequest) {
       id: saleLines.id,
       itemId: saleLines.itemId,
       batchId: saleLines.batchId,
+      branchId: batches.branchId,
       qty: saleLines.qty,
       unitPrice: saleLines.unitPrice,
       lineTotal: saleLines.lineTotal,
@@ -278,6 +279,7 @@ async function quarantineBatchFor(
   original: {
     itemId: string;
     batchId: string;
+    branchId: string;
     lotNumber: string | null;
     expiryDate: string;
     supplierId: string;
@@ -295,6 +297,8 @@ async function quarantineBatchFor(
       and(
         eq(batches.parentBatchId, original.batchId),
         eq(batches.status, "quarantined"),
+        // Not what another clinic was sent of this lot and set aside.
+        isNull(batches.transferId),
       ),
     )
     .limit(1);
@@ -314,6 +318,7 @@ async function quarantineBatchFor(
     .insert(batches)
     .values({
       itemId: original.itemId,
+      branchId: original.branchId,
       lotNumber: original.lotNumber,
       expiryDate: original.expiryDate,
       supplierId: original.supplierId,

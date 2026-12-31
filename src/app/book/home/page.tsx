@@ -32,7 +32,7 @@ export default async function HomePage() {
   const brand = page.name ?? t("app.name");
   const whatsapp = page.phone && normalisePhone(page.phone);
   const days = (["1", "2", "3", "4", "5", "6", "7"] as const).filter(() => Object.keys(website.hours).length > 0);
-  const contact = website.contact && (page.phone || page.address || days.length > 0 || website.instagram);
+  const contact = website.contact && (page.phone || page.clinics.length > 0 || page.address || days.length > 0 || website.instagram);
   const nav = [
     page.services.length > 0 && { href: "#services", label: t("clinic.web.services") },
     team.length > 0 && { href: "#team", label: t("clinic.web.team") },
@@ -113,7 +113,18 @@ export default async function HomePage() {
           <section id="contact" className="grid grid-cols-1 scroll-mt-20 gap-8 sm:grid-cols-2">
             <div>
               <h2 className="mb-4 text-2xl font-semibold">{t("clinic.web.contact")}</h2>
-              {page.address && <p className="whitespace-pre-line">{page.address}</p>}
+              {page.clinics.length > 0 ? (
+                <ul className="mb-3 flex flex-col gap-4">
+                  {page.clinics.map((c) => (
+                    <li key={c.id}>
+                      <p className="font-semibold">{c.name}</p>
+                      {c.address && <p className="whitespace-pre-line">{c.address}</p>}
+                      {c.phone && c.phone !== page.phone && <p className="tabular text-sm text-muted">{c.phone}</p>}
+                      {c.online && website.booking && page.booking && <Link href={`/book?clinic=${c.id}`} className="inline-flex min-h-11 items-center font-medium text-accent underline">{t("clinic.web.book")}</Link>}
+                    </li>
+                  ))}
+                </ul>
+              ) : page.address && <p className="whitespace-pre-line">{page.address}</p>}
               {website.mapUrl && <p><a href={website.mapUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center font-medium text-accent underline">{t("clinic.web.map")}</a></p>}
               {page.phone && <p><a href={`tel:${page.phone.replace(/[^\d+]/gu, "")}`} className="tabular inline-flex min-h-11 items-center font-medium text-accent underline">{page.phone}</a></p>}
               {whatsapp && <p><a href={`https://wa.me/${whatsapp.replace("+", "")}`} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center font-medium text-accent underline">{t("clinic.web.whatsapp")}</a></p>}

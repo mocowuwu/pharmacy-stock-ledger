@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTranslator } from "next-intl";
 import { eq, sql } from "drizzle-orm";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import en from "@/i18n/messages/en.json";
 import id from "@/i18n/messages/id.json";
-import { branches, clinicEmployees, clients, settings, taxRates, ticketLines, tickets } from "@/db/schema";
+import { clients, settings, taxRates, ticketLines, tickets } from "@/db/schema";
 import { saveAppointment } from "@/lib/clinic/book";
 import {
   closeTicket, collectDeposit, endAppointment, openTransaction, readTotals, saveCheckoutLines, voidTicket, type ExtraLine, type PaymentInput,
@@ -42,7 +43,7 @@ const range = { from: addDays(now, -6), to: now };
 
 async function sell(clientId: string | null, extras: ExtraLine[], tender: PaymentInput["tender"] = "tunai", tips: NonNullable<Parameters<typeof closeTicket>[1]["tips"]> = [], more: Partial<PaymentInput> = {}) {
   return inTx(async (tx) => {
-    const ticket = await openTransaction(tx, { clientId }, c.ownerId);
+    const ticket = await openTransaction(tx, { branchId: MAIN_BRANCH_ID, clientId }, c.ownerId);
     await saveCheckoutLines(tx, { ticketId: ticket.id, services: [], extras }, actor());
     const { total } = await readTotals(tx, ticket.id);
     const due = total + add(tips.filter((t) => t.kind === "withheld"), (t) => t.amount);
@@ -51,16 +52,13 @@ async function sell(clientId: string | null, extras: ExtraLine[], tender: Paymen
   });
 }
 const visit = async (clientId: string, serviceId: string, day: string, startMinute: number, employeeId = c.dewi) =>
-  (await inTx((tx) => saveAppointment(tx, { clientId, day, lines: [{ serviceId, employeeId, startMinute, durationMinutes: 60 }] }, actor())))[0].id;
+  (await inTx((tx) => saveAppointment(tx, { branchId: MAIN_BRANCH_ID, clientId, day, lines: [{ serviceId, employeeId, startMinute, durationMinutes: 60 }] }, actor())))[0].id;
 
 beforeAll(async () => {
   ({ db, close } = await createTestDb());
   c = await seedClinic(ex());
   await db.insert(settings).values({ id: 1, taxEnabled: true, taxMode: "inclusive" }).onConflictDoUpdate({ target: settings.id, set: { taxEnabled: true, taxMode: "inclusive" } });
   await db.insert(taxRates).values({ name: "PPN", rateBps: 1_100, effectiveFrom: "2020-01-01" });
-  const [branch] = await db.insert(branches).values({ name: "Seminyak" }).returning({ id: branches.id });
-  await db.update(clinicEmployees).set({ branchId: branch.id }).where(eq(clinicEmployees.userId, c.rani));
-
   const ayu = (await c.client("Ayu", "0812 1111 2222")).id;
   const budi = (await c.client("Budi")).id;
   await db.update(clients).set({ city: "Denpasar", postalCode: "80227", birthday: "1990-05-05", gender: "female", heardFrom: "Instagram" }).where(eq(clients.id, ayu));
@@ -104,10 +102,10 @@ beforeAll(async () => {
   await inTx((tx) => endAppointment(tx, { ticketId: off, as: "cancelled", reason: "Sakit", refund: "original" }, c.ownerId));
   await db.update(tickets).set({ source: "online" }).where(eq(tickets.id, first));
 
-  await inTx((tx) => addExpense(tx, { day: now, category: "Sewa", vendor: "Pemilik", amount: 200_000, paidBy: "Transfer" }, c.ownerId));
-  await inTx((tx) => addExpense(tx, { day: now, category: "Laundry", amount: 30_000, fromDrawer: true }, c.ownerId));
+  await inTx((tx) => addExpense(tx, { day: now, category: "Sewa", vendor: "Pemilik", amount: 200_000, paidBy: "Transfer" }, c.ownerId, MAIN_BRANCH_ID));
+  await inTx((tx) => addExpense(tx, { day: now, category: "Laundry", amount: 30_000, fromDrawer: true }, c.ownerId, MAIN_BRANCH_ID));
   const tips = await rows<{ id: string }>(ex(), sql`select id from clinic.ticket_tips where kind = 'withheld' and amount = 5000`);
-  await inTx((tx) => settleTips(tx, { ids: tips.map((t) => t.id) }, c.ownerId));
+  await inTx((tx) => settleTips(tx, { ids: tips.map((t) => t.id) }, c.ownerId, MAIN_BRANCH_ID));
   const rule = { mode: "fixed" as const, bps: 1000, tiers: [] };
   await inTx((tx) => saveEmployeePay(tx, { userId: c.dewi, hourly: 20_000, fixed: 100_000, higherOf: false, profileId: null, exceptions: [], service: rule, product: rule, packageSale: rule }, c.ownerId));
   await inTx((tx) => saveTimeEntry(tx, { userId: c.dewi, inAt: new Date(Date.now() - 9 * 3_600_000), outAt: new Date(Date.now() - 3_600_000) }, c.ownerId));
@@ -133,10 +131,9 @@ describe("the report library", () => {
       expect(t(`clinic.report.names.${key}.hint`)).toBeTruthy();
     }
     // Every filter it claims to take is one it can run with.
-    const [{ id: branchId }] = await db.select({ id: branches.id }).from(branches);
     const [{ id: categoryId }] = await rows<{ id: string }>(ex(), sql`select id from clinic.service_categories`);
     const narrowed = await RUN[key](ex(), {
-      from, to, employeeId: filters.includes("employee") ? c.dewi : null, branchId: filters.includes("branch") ? branchId : null, categoryId: filters.includes("category") ? categoryId : null,
+      from, to, employeeId: filters.includes("employee") ? c.dewi : null, scope: { branches: [MAIN_BRANCH_ID], shelves: [MAIN_BRANCH_ID] }, categoryId: filters.includes("category") ? categoryId : null,
     }, { cost: false });
     expect(JSON.stringify(narrowed.tables.map((x) => x.columns.map((y) => y.key)))).not.toMatch(/"(cost|profit|margin)"/u);
   });

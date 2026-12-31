@@ -19,7 +19,7 @@ export default async function GuidePage({ params }: PageProps<"/tutorials/[guide
   const t = await getTranslations();
   const { guide: key } = await params;
 
-  const guides = guidesFor({ grant: session.grant, flags: moduleFlags(await getSettings()) });
+  const guides = guidesFor({ grant: session.grant, flags: moduleFlags(await getSettings()), several: session.branches.length > 1 });
   const index = guides.findIndex((g) => g.key === key);
   if (index === -1) notFound();
   const guide = guides[index];

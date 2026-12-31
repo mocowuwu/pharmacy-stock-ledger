@@ -4,6 +4,7 @@ import { and, asc, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import { clients, clinicEmployees, clinicImages, reviews, serviceCategories, services } from "@/db/schema";
 import { can } from "@/lib/auth/permissions";
+import { clinicCards } from "@/lib/branches/branches";
 import { getCurrentSession } from "@/lib/dal/session";
 import { publicClinic } from "./public";
 
@@ -44,7 +45,7 @@ export async function websitePage() {
     if (!clinic.on || !session || !can(session.grant, "clinic.manage")) return null;
   }
   const { db } = clinic;
-  const [said, offered, team, pictures] = await Promise.all([
+  const [said, offered, team, pictures, clinics] = await Promise.all([
     website.reviews ? shownReviews(db, 6) : null,
     db
       .select({ id: services.id, name: services.name, description: services.clientDescription, minutes: services.durationMinutes, price: services.price })
@@ -63,10 +64,14 @@ export async function websitePage() {
       .from(clinicImages)
       .where(isNull(clinicImages.removedAt))
       .orderBy(asc(clinicImages.sortOrder), asc(clinicImages.createdAt)),
+    clinicCards(db),
   ]);
   const picked = website.serviceIds.map((id) => offered.find((s) => s.id === id)).filter((s) => s != null);
   return {
-    name: clinic.name, phone: clinic.phone, address: clinic.address, logo: clinic.logo, color: site.color, analyticsId: shown ? site.analyticsId : null,
+    name: clinic.name, phone: clinic.phone, address: clinic.address,
+    /** Each clinic with its address, once there is more than one to find. */
+    clinics: clinics.length > 1 ? clinics : [],
+    logo: clinic.logo, color: site.color, analyticsId: shown ? site.analyticsId : null,
     preview: !shown, website, booking: clinic.bookingOn, gifts: clinic.options.onlineGifts.enabled, accounts: site.accounts,
     services: website.services ? (picked.length ? picked : offered.slice(0, 4)).map((s) => ({ ...s, price: clinic.showPrices ? s.price : null })) : [],
     team: website.team ? team.map((e) => ({ ...e, photo: pictures.find((p) => p.kind === "employee" && p.ownerId === e.id)?.id ?? null })) : [],

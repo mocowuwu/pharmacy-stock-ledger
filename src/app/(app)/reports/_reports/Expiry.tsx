@@ -16,9 +16,9 @@ const MONTHS: Record<Locale, string[]> = {
  * What was thrown away, what it cost, and why. The report that tells the owner
  * they are over-ordering -- which is why a disposal is never an adjustment.
  */
-export async function ExpiryReport({ range, locale }: { range: DateRange; locale: Locale }) {
+export async function ExpiryReport({ range, locale, clinic }: { range: DateRange; locale: Locale; clinic?: string | null }) {
   const t = await getTranslations();
-  const data = await expiryLossReport(range);
+  const data = await expiryLossReport(range, clinic);
   const events = data.byItem.reduce((sum, row) => sum + row.events, 0);
   const month = (key: string) => {
     const [year, m] = key.split("-").map(Number);

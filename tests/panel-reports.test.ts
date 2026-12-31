@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestDb, type TestDb } from "./helpers/db";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
+import { EVERYWHERE } from "@/lib/branches/branches";
 import { items, settings, suppliers, users } from "@/db/schema";
 import type { Database } from "@/db/client";
 import { commitSale } from "@/lib/stock/sale";
@@ -39,9 +41,10 @@ let cashierId: string;
 let alphaId: string;
 
 const ex = () => db as unknown as Executor;
-const range = () => ({ from: addDays(today(), -7), to: today() });
+const range = () => ({ scope: EVERYWHERE, from: addDays(today(), -7), to: today() });
 
-const entry = (over: Partial<PanelInput>): PanelInput & { actorId: string } => ({
+const entry = (over: Partial<PanelInput>): PanelInput & { actorId: string; branchId: string } => ({
+  branchId: MAIN_BRANCH_ID,
   entryDate: today(),
   orderRef: "SP/1",
   itemCode: "xxx",
@@ -82,6 +85,7 @@ beforeAll(async () => {
     })
     .returning({ id: items.id });
   await receiveStock(ex(), {
+    branchId: MAIN_BRANCH_ID,
     itemId: alphaId,
     lotNumber: "L-A",
     expiryDate: addDays(today(), 400),
@@ -93,6 +97,7 @@ beforeAll(async () => {
   });
 
   await commitSale(ex(), {
+    branchId: MAIN_BRANCH_ID,
     actorId: cashierId,
     lines: [{ itemId: alphaId, qty: 2, unitPrice: 10_000 }],
     paymentMethod: "tunai",
@@ -144,13 +149,13 @@ describe("the sales statement with Panel entries", () => {
     // 99 x 9.999 (voided) and 50 x 1.000 (30 days ago) would add 1.038.901 and 50.000.
     const s = await salesSummary(ex(), range());
     expect(s.panel.revenue).toBe(87_500);
-    const wide = await salesSummary(ex(), { from: addDays(today(), -40), to: today() });
+    const wide = await salesSummary(ex(), { scope: EVERYWHERE, from: addDays(today(), -40), to: today() });
     expect(wide.panel.revenue).toBe(87_500 + 50_000);
   });
 
   it("copes with a window that holds only Panel entries", async () => {
     const day = addDays(today(), -1);
-    const s = await salesSummary(ex(), { from: day, to: day });
+    const s = await salesSummary(ex(), { scope: EVERYWHERE, from: day, to: day });
     expect(s.revenue).toBe(80_000);
     expect(s.transactions).toBe(0);
     expect(s.averageSale).toBe(0);
@@ -239,6 +244,7 @@ describe("margin with Panel entries", () => {
     const before = await marginSummary(ex(), range());
     const [{ id: supplierId }] = await db.select({ id: suppliers.id }).from(suppliers).limit(1);
     await receiveStock(ex(), {
+      branchId: MAIN_BRANCH_ID,
       itemId: alphaId,
       lotNumber: "L-B",
       expiryDate: addDays(today(), 400),

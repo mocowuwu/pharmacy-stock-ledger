@@ -3,7 +3,6 @@ import "server-only";
 import { and, asc, desc, eq, exists, gte, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import type { Database } from "@/db";
 import {
-  branches,
   clientNotes,
   clients,
   clinicEmployees,
@@ -41,6 +40,9 @@ import {
   loadLimits,
   loadSettings,
   loadShifts,
+  servicesAt,
+  shiftsAt,
+  staffAt,
   moveAppointment,
   previousPrices,
   removeTimeBlock,
@@ -51,6 +53,7 @@ import {
   type BlockInput,
   type BookingInput,
 } from "@/lib/clinic/book";
+import { allBranches } from "@/lib/branches/branches";
 import { activeForms } from "@/lib/clinic/catalogue";
 import { standingTips } from "@/lib/clinic/closed";
 import {
@@ -65,7 +68,8 @@ import { loadOptions, readOptions } from "@/lib/clinic/options";
 import { standingDiscounts } from "@/lib/clinic/pricing";
 import { minutesBetween } from "@/lib/clinic/scheduling";
 import { saveWaitlist, waitlistRequest, type WaitlistInput } from "@/lib/clinic/waitlist";
-import { clinicRead, clinicWrite, lineNames, need, sendSoon } from "./write";
+import { mine } from "../branches";
+import { assertClinics, assertMine, clinicOf, clinicRead, clinicWrite, lineNames, need, sendSoon } from "./write";
 
 export { ClinicError };
 
@@ -85,10 +89,11 @@ const minuteOf = (at: Date) => {
   return h * 60 + m;
 };
 
-/** What the booking dialogs need to know about the clinic, whatever the day. */
-export async function bookingChoices() {
-  const { db } = await clinicRead("clinic.view");
-  const [settings, people, serviceRows, rooms] = await Promise.all([
+/** What the booking dialogs need to know about one clinic, whatever the day: the one that is open, or the one a ticket is at. */
+export async function bookingChoices(clinicId?: string) {
+  const { db, session } = await clinicRead("clinic.view");
+  const clinic = clinicOf(session, clinicId);
+  const [settings, everybody, allServices, rooms, worksHere, doneHere] = await Promise.all([
     loadSettings(db),
     db
       .select({ id: clinicEmployees.userId, name: clinicEmployees.displayName, title: clinicEmployees.title })
@@ -114,12 +119,16 @@ export async function bookingChoices() {
     db
       .select({ id: resources.id, name: resources.name, kind: resources.kind })
       .from(resources)
-      .where(isNull(resources.archivedAt))
+      .where(and(isNull(resources.archivedAt), eq(resources.branchId, clinic.id)))
       .orderBy(asc(resources.sortOrder), asc(resources.name)),
+    staffAt(db, clinic.id),
+    servicesAt(db, clinic.id),
   ]);
+  const people = everybody.filter((p) => worksHere.has(p.id));
+  const serviceRows = allServices.filter((s) => doneHere(s.id));
   const ids = serviceRows.map((s) => s.id);
   const [limits, terms, supplies, offers] = await Promise.all([
-    loadLimits(db, ids),
+    loadLimits(db, ids, clinic.id),
     db.select().from(serviceStaffTerms),
     db
       .select({
@@ -132,6 +141,9 @@ export async function bookingChoices() {
     db.select({ id: promotions.id, name: promotions.name }).from(promotions).where(eq(promotions.active, true)).orderBy(asc(promotions.name)),
   ]);
   return {
+    clinicId: clinic.id,
+    /** Where else a visit could be; empty while there is one clinic. */
+    clinics: session.branches.length > 1 ? session.branches.map(({ id, name }) => ({ id, name })) : [],
     settings: {
       dayStart: settings.dayStart,
       dayEnd: settings.dayEnd,
@@ -153,18 +165,19 @@ export async function bookingChoices() {
 }
 export type BookingChoices = Awaited<ReturnType<typeof bookingChoices>>;
 
-/** The book for a run of days: columns, tiles and blocks. */
+/** The open clinic's book for a run of days: columns, tiles and blocks. */
 export async function readBook(input: { from: string; days: number }) {
   const { session, db } = await clinicRead("clinic.view");
   const all = can(session.grant, "clinic.view_all");
   const range = dayRange(input.from, input.days);
   const days = Array.from({ length: input.days }, (_, i) => addDay(input.from, i));
   const zone = pharmacyTimezone();
+  const here = session.branch.id;
 
-  const [settings, closed, rooms, shiftOf, staff, rows, blocks, rules, waiting, requested, places] = await Promise.all([
+  const [settings, closed, rooms, anywhere, staff, rows, allBlocks, rules, waiting, requested, places] = await Promise.all([
     loadSettings(db),
-    db.select({ day: closedDays.day, reason: closedDays.reason }).from(closedDays).where(inArray(closedDays.day, days)),
-    db.select({ id: resources.id, name: resources.name, hours: resources.hours, branchId: resources.branchId }).from(resources).where(isNull(resources.archivedAt)).orderBy(asc(resources.sortOrder), asc(resources.name)),
+    db.select({ day: closedDays.day, reason: closedDays.reason }).from(closedDays).where(and(inArray(closedDays.day, days), eq(closedDays.branchId, here))),
+    db.select({ id: resources.id, name: resources.name, hours: resources.hours }).from(resources).where(and(isNull(resources.archivedAt), eq(resources.branchId, here))).orderBy(asc(resources.sortOrder), asc(resources.name)),
     loadShifts(db, days),
     db
       .select({ id: clinicEmployees.userId, name: clinicEmployees.displayName, color: clinicEmployees.color, onBook: clinicEmployees.onBook, branchId: clinicEmployees.branchId })
@@ -206,6 +219,7 @@ export async function readBook(input: { from: string; days: number }) {
       .leftJoin(resources, eq(resources.id, ticketLines.resourceId))
       .where(
         and(
+          eq(tickets.branchId, here),
           inArray(tickets.status, [...OCCUPYING_STATUSES]),
           gte(ticketLines.startsAt, range.from),
           lt(ticketLines.startsAt, range.to),
@@ -225,13 +239,24 @@ export async function readBook(input: { from: string; days: number }) {
         ),
       ),
     activeForms(db),
-    db.$count(waitlist, eq(waitlist.status, "waiting")),
-    db.$count(tickets, eq(tickets.status, "requested")),
-    db.select({ id: branches.id, name: branches.name }).from(branches).where(isNull(branches.archivedAt)).orderBy(asc(branches.sortOrder), asc(branches.name)),
+    db.$count(waitlist, and(eq(waitlist.status, "waiting"), eq(waitlist.branchId, here))),
+    db.$count(tickets, and(eq(tickets.status, "requested"), eq(tickets.branchId, here))),
+    allBranches(db),
   ]);
 
-  // Somebody taken off the book keeps their column while they still have visits on it.
-  const people = staff.filter((p) => p.onBook || rows.some((r) => r.employeeId === p.id));
+  // A column for whoever is here on one of these days: it is their clinic and
+  // they are not at another one, or their hours that day are here. Somebody
+  // taken off the book keeps theirs while they still have visits on it.
+  const shiftOf = shiftsAt(anywhere, here);
+  const isHere = (p: (typeof staff)[number], day: string) => { const at = anywhere(p.id, day)?.branchId; return at ? at === here : p.branchId === here; };
+  const people = staff.filter((p) => (p.onBook && days.some((day) => isHere(p, day))) || rows.some((r) => r.employeeId === p.id));
+  // A room's held time is its own clinic's. A person's is drawn on the days they are here, or have a visit here all the same.
+  const drawn = (b: (typeof allBlocks)[number]) => {
+    if (b.resourceId) return rooms.some((r) => r.id === b.resourceId);
+    const [day, person] = [localDay(b.startsAt, zone), people.find((p) => p.id === b.employeeId)];
+    return person != null && (isHere(person, day) || rows.some((r) => r.employeeId === person.id && localDay(r.start!, zone) === day));
+  };
+  const blocks = allBlocks.filter(drawn);
   const look = readOptions(settings.options).book;
   const fillOf = (r: (typeof rows)[number]) => {
     const by = {
@@ -258,13 +283,15 @@ export async function readBook(input: { from: string; days: number }) {
     days: days.map((day) => ({
       day,
       shifts: Object.fromEntries(people.map((p) => [p.id, shiftOf(p.id, day)])),
+      /** Which other clinic somebody is at, for a week they divide between two. */
+      elsewhere: Object.fromEntries(
+        people.flatMap((p) => { const at = anywhere(p.id, day)?.branchId; return at && at !== here ? [[p.id, places.find((b) => b.id === at)?.name ?? ""]] : []; }),
+      ) as Record<string, string>,
       /** Set when the whole clinic is shut; empty when no reason was written. */
       closed: closed.some((c) => c.day === day) ? (closed.find((c) => c.day === day)?.reason ?? "") : null,
     })),
-    employees: (all ? people : people.filter((p) => p.id === session.user.id)).map(({ id, name, branchId }) => ({ id, name, branchId })),
-    /** The addresses, when there is more than one to choose between. */
-    branches: places.length > 1 ? places : [],
-    rooms: all ? rooms.map((r) => ({ id: r.id, name: r.name, branchId: r.branchId, hours: Object.fromEntries(days.map((day) => [day, r.hours ? (r.hours[String(isoWeekday(day))] ?? null) : undefined])) })) : [],
+    employees: (all ? people : people.filter((p) => p.id === session.user.id)).map(({ id, name }) => ({ id, name })),
+    rooms: all ? rooms.map((r) => ({ id: r.id, name: r.name, hours: Object.fromEntries(days.map((day) => [day, r.hours ? (r.hours[String(isoWeekday(day))] ?? null) : undefined])) })) : [],
     waiting,
     requested,
     tiles: rows.map((r) => {
@@ -323,7 +350,7 @@ export async function readTicket(ticketId: string) {
   const [ticket] = await db
     .select()
     .from(tickets)
-    .where(and(eq(tickets.id, ticketId), ownOnly(session, db)));
+    .where(and(eq(tickets.id, ticketId), mine(session, tickets.branchId), ownOnly(session, db)));
   if (!ticket) throw new ClinicError("ticket_not_found");
   const zone = pharmacyTimezone();
 
@@ -364,7 +391,7 @@ export async function readTicket(ticketId: string) {
       .where(eq(ticketLog.ticketId, ticketId))
       .orderBy(desc(ticketLog.at)),
     readTotals(db, ticketId),
-    ticket.clientId ? clientSummary(db, ticket.clientId, ticketId) : Promise.resolve(null),
+    ticket.clientId ? clientSummary(db, ticket.clientId, session.branch.id, ticketId) : Promise.resolve(null),
     db.$count(stockMovements, and(eq(stockMovements.refType, TICKET_REF), eq(stockMovements.refId, ticketId))),
     db
       .select({ lineId: ticketDiscounts.lineId, kind: ticketDiscounts.kind, name: ticketDiscounts.name, amount: ticketDiscounts.amount })
@@ -389,6 +416,9 @@ export async function readTicket(ticketId: string) {
 
   return {
     id: ticket.id,
+    branchId: ticket.branchId,
+    /** Named when it is at another clinic than the one that is open. */
+    clinic: ticket.branchId === session.branch.id ? null : (session.branches.find((b) => b.id === ticket.branchId)?.name ?? null),
     number: ticket.ticketNumber,
     status: ticket.status,
     source: ticket.source,
@@ -469,13 +499,13 @@ export async function readTicket(ticketId: string) {
 export type TicketDetail = Awaited<ReturnType<typeof readTicket>>;
 
 /** The card at the top of the booking and checkout screens. */
-async function clientSummary(db: Database, clientId: string, exceptTicket?: string) {
+async function clientSummary(db: Database, clientId: string, here: string, exceptTicket?: string) {
   const [client] = await db.select().from(clients).where(eq(clients.id, clientId));
   if (!client) throw new ClinicError("client_not_found");
   const visits = (upcoming: boolean) =>
     db
       .select({
-        id: tickets.id, startsAt: tickets.startsAt, status: tickets.status,
+        id: tickets.id, startsAt: tickets.startsAt, status: tickets.status, branchId: tickets.branchId,
         services: lineNames,
       })
       .from(tickets)
@@ -490,7 +520,7 @@ async function clientSummary(db: Database, clientId: string, exceptTicket?: stri
       )
       .orderBy(upcoming ? asc(tickets.startsAt) : desc(tickets.startsAt))
       .limit(5);
-  const [options, standing, membership, points, balance, notes, upcoming, recent, sessions, answers] = await Promise.all([
+  const [options, standing, membership, points, balance, notes, upcoming, recent, sessions, answers, places] = await Promise.all([
     loadOptions(db),
     standingDiscounts(db, clientId),
     membershipBenefits(db, clientId),
@@ -508,7 +538,11 @@ async function clientSummary(db: Database, clientId: string, exceptTicket?: stri
       .select({ formId: formResponses.formId, ticketId: formResponses.ticketId, createdAt: formResponses.createdAt })
       .from(formResponses)
       .where(eq(formResponses.clientId, clientId)),
+    allBranches(db),
   ]);
+  // A client belongs to the business: what they had at another clinic is part of the story, and says where it was.
+  const placed = <T extends { branchId: string }>(list: T[]) =>
+    list.map(({ branchId, ...visit }) => ({ ...visit, clinic: branchId === here ? null : (places.find((b) => b.id === branchId)?.name ?? null) }));
   return {
     id: client.id,
     number: client.clientNumber,
@@ -523,20 +557,20 @@ async function clientSummary(db: Database, clientId: string, exceptTicket?: stri
     points: options.loyalty.enabled ? points : null,
     balance,
     notes,
-    upcoming,
-    recent,
+    upcoming: placed(upcoming),
+    recent: placed(recent),
     sessions: sessions.filter((s) => s.left > 0),
     answers,
   };
 }
 
 export async function readClientSummary(clientId: string) {
-  const { db } = await clinicRead("clinic.view");
-  return { ...(await clientSummary(db, clientId)), answers: undefined };
+  const { db, session } = await clinicRead("clinic.view");
+  return { ...(await clientSummary(db, clientId, session.branch.id)), answers: undefined };
 }
 export type ClientSummary = Awaited<ReturnType<typeof readClientSummary>>;
 
-/** The list behind the "Appointment List" and "Online Requests" tabs. */
+/** The list behind the "Appointment List" and "Online Requests" tabs, for the clinic that is open. */
 export async function listAppointments(input: {
   from?: string;
   to?: string;
@@ -577,6 +611,7 @@ export async function listAppointments(input: {
     .leftJoin(clients, eq(clients.id, tickets.clientId))
     .where(
       and(
+        eq(tickets.branchId, session.branch.id),
         from ? gte(tickets.startsAt, from) : undefined,
         to ? lt(tickets.startsAt, to) : undefined,
         input.status?.length ? inArray(tickets.status, input.status) : undefined,
@@ -595,7 +630,7 @@ export async function listAppointments(input: {
 }
 
 export async function listWaitlist() {
-  const { db } = await clinicRead("clinic.book");
+  const { db, session } = await clinicRead("clinic.book");
   return db
     .select({
       id: waitlist.id,
@@ -618,7 +653,7 @@ export async function listWaitlist() {
     .innerJoin(clients, eq(clients.id, waitlist.clientId))
     .leftJoin(services, eq(services.id, waitlist.serviceId))
     .leftJoin(clinicEmployees, eq(clinicEmployees.userId, waitlist.employeeId))
-    .where(eq(waitlist.status, "waiting"))
+    .where(and(eq(waitlist.status, "waiting"), eq(waitlist.branchId, session.branch.id)))
     .orderBy(asc(waitlist.createdAt));
 }
 export type WaitlistRow = Awaited<ReturnType<typeof listWaitlist>>[number];
@@ -629,12 +664,19 @@ export type WaitlistRow = Awaited<ReturnType<typeof listWaitlist>>[number];
  * Books, or changes a booking. `extras` are products and packages sold along
  * with a new one; `promotionIds`, when given, is the whole set it should carry.
  */
-export async function bookAppointment(input: BookingInput & { extras?: ExtraLine[]; promotionIds?: string[] }) {
+export async function bookAppointment({ branchId, ...input }: Omit<BookingInput, "branchId"> & {
+  /** Which clinic. Left out, a new one is at the clinic that is open and an old one stays where it is. */
+  branchId?: string;
+  extras?: ExtraLine[]; promotionIds?: string[];
+}) {
   const saved = await clinicWrite(
     "clinic.book",
     async (tx, session) => {
+      if (input.ticketId) await assertMine(tx, session, tickets, input.ticketId, "ticket_not_found");
+      assertClinics(session, [branchId]);
+      const [now] = input.ticketId ? await tx.select({ at: tickets.branchId }).from(tickets).where(eq(tickets.id, input.ticketId)) : [];
       const before = input.ticketId ? await visitShape(tx, input.ticketId) : null;
-      const rows = await saveAppointment(tx, input, { id: session.user.id, mayPrice: can(session.grant, "clinic.price") });
+      const rows = await saveAppointment(tx, { ...input, branchId: branchId ?? now?.at ?? session.branch.id }, { id: session.user.id, mayPrice: can(session.grant, "clinic.price") });
       if (!input.ticketId && input.extras?.length) {
         need(session, "clinic.checkout");
         // A pharmacy item sold here is a pharmacy sale, and takes the same right.
@@ -668,6 +710,7 @@ export async function dragAppointment(input: Parameters<typeof moveAppointment>[
   const moved = await clinicWrite(
     "clinic.book",
     async (tx, session) => {
+      await assertMine(tx, session, tickets, input.ticketId, "ticket_not_found");
       const before = await visitShape(tx, input.ticketId);
       const rows = await moveAppointment(tx, input, { id: session.user.id });
       if ((await visitShape(tx, rows[0].id)) !== before) await queueVisit(tx, "changed", rows[0].id, session.user.id);
@@ -685,7 +728,10 @@ export async function dragAppointment(input: Parameters<typeof moveAppointment>[
 export async function markArrived(ticketId: string, arrived: boolean) {
   return clinicWrite(
     "clinic.book",
-    (tx, session) => checkIn(tx, ticketId, session.user.id, arrived),
+    async (tx, session) => {
+      await assertMine(tx, session, tickets, ticketId, "ticket_not_found");
+      return checkIn(tx, ticketId, session.user.id, arrived);
+    },
     () => ({ action: arrived ? "checked_in" : "check_in_removed", entityType: "tickets", entityId: ticketId }),
   );
 }
@@ -693,7 +739,10 @@ export async function markArrived(ticketId: string, arrived: boolean) {
 export async function confirmAppointment(ticketId: string, confirmation: Confirmation) {
   return clinicWrite(
     "clinic.book",
-    (tx, session) => setConfirmation(tx, ticketId, confirmation, session.user.id),
+    async (tx, session) => {
+      await assertMine(tx, session, tickets, ticketId, "ticket_not_found");
+      return setConfirmation(tx, ticketId, confirmation, session.user.id);
+    },
     () => ({ action: "confirmation", entityType: "tickets", entityId: ticketId, after: { confirmation } }),
   );
 }
@@ -704,6 +753,7 @@ export async function cancelAppointment(input: {
   const ended = await clinicWrite(
     "clinic.book",
     async (tx, session) => {
+      await assertMine(tx, session, tickets, input.ticketId, "ticket_not_found");
       // Giving a deposit back is handling money, which booking alone is not.
       const totals = await readTotals(tx, input.ticketId);
       if (totals.paid > 0) need(session, "clinic.checkout");
@@ -725,6 +775,7 @@ export async function decideOnlineRequest(input: { ticketId: string; approve: bo
   const decided = await clinicWrite(
     "clinic.requests",
     async (tx, session) => {
+      await assertMine(tx, session, tickets, input.ticketId, "ticket_not_found");
       const ticket = await decideRequest(tx, input, session.user.id);
       await queueVisit(tx, input.approve ? "accepted" : "rejected", ticket.id, session.user.id);
       return ticket;
@@ -741,22 +792,39 @@ export async function decideOnlineRequest(input: { ticketId: string; approve: bo
 export async function waitlistOnlineRequest(ticketId: string) {
   return clinicWrite(
     "clinic.requests",
-    (tx, session) => waitlistRequest(tx, ticketId, session.user.id),
+    async (tx, session) => {
+      await assertMine(tx, session, tickets, ticketId, "ticket_not_found");
+      return waitlistRequest(tx, ticketId, session.user.id);
+    },
     ({ ticket }) => ({ action: "request_waitlisted", entityType: "tickets", entityId: ticketId, after: { number: ticket.ticketNumber } }),
   );
 }
 
 /** How many are waiting, and the newest, for the notice that pops up on every clinic screen. */
 export async function newestRequest() {
-  const { db } = await clinicRead("clinic.requests");
-  const [row] = await db.select({ count: sql<number>`count(*)::int`, newest: sql<string | null>`max(${tickets.createdAt})::text` }).from(tickets).where(eq(tickets.status, "requested"));
+  const { db, session } = await clinicRead("clinic.requests");
+  const [row] = await db.select({ count: sql<number>`count(*)::int`, newest: sql<string | null>`max(${tickets.createdAt})::text` }).from(tickets).where(and(eq(tickets.status, "requested"), eq(tickets.branchId, session.branch.id)));
   return row;
+}
+
+/** Whether somebody, or a room, is at a clinic this person may open. Anything else is not theirs to block or free. */
+async function reach(tx: Database, session: ActiveSession) {
+  if (session.user.isOwner) return () => true;
+  const [people, rooms] = await Promise.all([
+    Promise.all(session.branches.map((b) => staffAt(tx, b.id))),
+    tx.select({ id: resources.id }).from(resources).where(mine(session, resources.branchId)),
+  ]);
+  return (owner: { employeeId?: string | null; resourceId?: string | null }) =>
+    owner.resourceId ? rooms.some((r) => r.id === owner.resourceId) : people.some((set) => set.has(owner.employeeId ?? ""));
 }
 
 export async function blockTime(input: BlockInput) {
   return clinicWrite(
     "clinic.book",
-    (tx, session) => saveTimeBlock(tx, input, session.user.id),
+    async (tx, session) => {
+      if ((input.employeeId || input.resourceId) && !(await reach(tx, session))(input)) throw new ClinicError("not_found");
+      return saveTimeBlock(tx, input, session.user.id);
+    },
     (rows) => ({ action: "time_blocked", entityType: "time_blocks", entityId: rows[0].id, after: { ...input, count: rows.length } }),
   );
 }
@@ -764,7 +832,10 @@ export async function blockTime(input: BlockInput) {
 export async function unblockMany(ids: string[]) {
   return clinicWrite(
     "clinic.book",
-    (tx, session) => removeTimeBlocks(tx, ids, session.user.id),
+    async (tx, session) => {
+      const asked = ids.length ? await tx.select().from(timeBlocks).where(inArray(timeBlocks.id, ids.slice(0, 1000))) : [];
+      return removeTimeBlocks(tx, asked.filter(await reach(tx, session)).map((b) => b.id), session.user.id);
+    },
     (count) => ({ action: "time_unblocked", entityType: "time_blocks", after: { count } }),
   );
 }
@@ -776,6 +847,7 @@ export async function listTimeBlocks(input: { from: string; to: string; owner?: 
   const { from } = dayRange(input.from);
   const { to } = dayRange(input.to);
   const own = can(session.grant, "clinic.view_all") ? undefined : eq(timeBlocks.employeeId, session.user.id);
+  const here = [...(await staffAt(db, session.branch.id))];
   const rows = await db
     .select({
       id: timeBlocks.id, startsAt: timeBlocks.startsAt, endsAt: timeBlocks.endsAt, description: timeBlocks.description,
@@ -788,6 +860,7 @@ export async function listTimeBlocks(input: { from: string; to: string; owner?: 
     .where(
       and(
         blockStands(), gte(timeBlocks.startsAt, from), lt(timeBlocks.startsAt, to), own,
+        or(eq(resources.branchId, session.branch.id), here.length ? inArray(timeBlocks.employeeId, here) : undefined),
         input.owner ? or(eq(timeBlocks.employeeId, input.owner), eq(timeBlocks.resourceId, input.owner)) : undefined,
       ),
     )
@@ -806,15 +879,22 @@ export async function lastPrices(clientId: string, serviceIds: string[]) {
 export async function unblockTime(input: { blockId: string; following?: boolean }) {
   return clinicWrite(
     "clinic.book",
-    (tx, session) => removeTimeBlock(tx, input, session.user.id),
+    async (tx, session) => {
+      const [block] = await tx.select().from(timeBlocks).where(eq(timeBlocks.id, input.blockId));
+      if (!block || !(await reach(tx, session))(block)) throw new ClinicError("block_not_found");
+      return removeTimeBlock(tx, input, session.user.id);
+    },
     (count) => ({ action: "time_unblocked", entityType: "time_blocks", entityId: input.blockId, after: { count } }),
   );
 }
 
-export async function writeWaitlist(input: WaitlistInput) {
+export async function writeWaitlist(input: Omit<WaitlistInput, "branchId">) {
   return clinicWrite(
     "clinic.book",
-    (tx, session) => saveWaitlist(tx, input, session.user.id),
+    async (tx, session) => {
+      if (input.id) await assertMine(tx, session, waitlist, input.id);
+      return saveWaitlist(tx, { ...input, branchId: session.branch.id }, session.user.id);
+    },
     (row) => ({ action: input.id ? "waitlist_edited" : "waitlist_added", entityType: "waitlist", entityId: row.id }),
   );
 }
@@ -826,7 +906,7 @@ export async function removeFromWaitlist(id: string) {
       tx
         .update(waitlist)
         .set({ status: "removed", endedAt: new Date(), endedBy: session.user.id })
-        .where(and(eq(waitlist.id, id), eq(waitlist.status, "waiting"))),
+        .where(and(eq(waitlist.id, id), eq(waitlist.status, "waiting"), mine(session, waitlist.branchId))),
     () => ({ action: "waitlist_removed", entityType: "waitlist", entityId: id }),
   );
 }
@@ -844,7 +924,7 @@ export async function videoVisits() {
     })
     .from(tickets)
     .leftJoin(clients, eq(clients.id, tickets.clientId))
-    .where(and(sql`${tickets.meetingUrl} is not null`, gte(tickets.startsAt, from), inArray(tickets.status, ["requested", "scheduled", "checked_in"]), ownOnly(session, db)))
+    .where(and(eq(tickets.branchId, session.branch.id), sql`${tickets.meetingUrl} is not null`, gte(tickets.startsAt, from), inArray(tickets.status, ["requested", "scheduled", "checked_in"]), ownOnly(session, db)))
     .orderBy(asc(tickets.startsAt))
     .limit(200);
   return rows.map((r) => ({ ...r, day: localDay(r.startsAt!, zone), minute: minuteOf(r.startsAt!) }));

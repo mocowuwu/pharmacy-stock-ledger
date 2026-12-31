@@ -9,6 +9,7 @@ import { readRefunds } from "@/lib/dal/clinic/checkout";
 import { sendingState } from "@/lib/dal/clinic/messages";
 import { readClinicOptions } from "@/lib/dal/clinic/offers";
 import { clinicLook } from "@/lib/dal/clinic/site";
+import { paperOf } from "@/lib/dal/branches";
 import { requirePermission } from "@/lib/dal/session";
 import { getSettings } from "@/lib/dal/settings";
 import { formatDateTime } from "@/lib/format/date";
@@ -36,7 +37,7 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/c
   const { id } = await params;
   if (!isUuid(id)) notFound();
   const query = await searchParams;
-  const settings = await getSettings();
+  await getSettings();
   const ticket = await readTicket(id).catch((error) => {
     if (error instanceof ClinicError) return null;
     throw error;
@@ -53,11 +54,12 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/c
   const mayRefund = !voided && can(session.grant, "clinic.checkout");
   const mayCorrect = !voided && can(session.grant, "clinic.edit_closed");
   const sending = await sendingState();
-  const [refunds, options, choices, look] = await Promise.all([
+  const [refunds, options, choices, look, paper] = await Promise.all([
     mayRefund ? readRefunds(id) : null,
     readClinicOptions(),
-    mayCorrect ? bookingChoices() : null,
+    mayCorrect ? bookingChoices(ticket.branchId) : null,
     clinicLook(),
+    paperOf(ticket.branchId),
   ]);
   const line = "flex justify-between gap-3";
 
@@ -78,8 +80,8 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/c
               // eslint-disable-next-line @next/next/no-img-element -- the clinic's own upload, at the size it was made
               <img src={look.logo} alt="" className="mx-auto mb-2 max-h-20 max-w-[70%] object-contain" />
             )}
-            <p className="font-semibold">{settings.businessName || t("app.name")}</p>
-            {settings.businessAddress && <p className="text-xs whitespace-pre-line text-muted">{settings.businessAddress}</p>}
+            <p className="font-semibold">{paper.business || t("app.name")}</p>
+            {paper.address && <p className="text-xs whitespace-pre-line text-muted">{paper.address}</p>}
             <p className="tabular mt-1 text-xs text-muted">{ticket.number}</p>
             <p className="tabular text-xs text-muted">{formatDateTime(ticket.closedAt, locale)}</p>
             {ticket.client && <p className="mt-1 text-sm">{ticket.client.name}</p>}

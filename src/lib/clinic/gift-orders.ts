@@ -90,13 +90,13 @@ async function waitingOrder(tx: Database, id: string) {
 }
 
 /** The money is here: sells the card and sends it on its way. */
-export async function payGiftOrder(tx: Database, input: { orderId: string; tender: Tender; tenderName?: string | null }, actor: CheckoutActor) {
+export async function payGiftOrder(tx: Database, input: { branchId: string; orderId: string; tender: Tender; tenderName?: string | null }, actor: CheckoutActor) {
   const order = await waitingOrder(tx, input.orderId);
   const { onlineGifts, giftCards: rules, site } = await loadOptions(tx);
   const days = onlineGifts.expiryDays || (rules.requireExpiry ? 365 : 0);
   const expiresOn = days ? addDay(today(), days) : null;
   const code = await freshCardCode(tx);
-  const ticket = await openTransaction(tx, { clientId: null }, actor.id);
+  const ticket = await openTransaction(tx, { branchId: input.branchId, clientId: null }, actor.id);
   await saveCheckoutLines(tx, { ticketId: ticket.id, services: [], extras: [{ kind: "gift_card", code, amount: order.amount, expiresOn }] }, actor);
   await closeTicket(tx, { ticketId: ticket.id, payments: [{ tender: input.tender, tenderName: input.tenderName, amount: order.amount }] }, actor);
   const [card] = await tx.select({ id: giftCards.id }).from(giftCards).where(eq(giftCards.code, code));

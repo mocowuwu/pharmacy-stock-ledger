@@ -11,7 +11,9 @@ import { outline, primary } from "../../../_ui/styles";
 import { Star } from "./Star";
 
 type Option = { id: string; name: string };
-type Pick = { name: "employee" | "category" | "branch"; options: Option[]; value: string | null };
+/** The value that means every one: nothing for people and categories, but for clinics nothing is the one that is open. */
+const every = (name: Pick["name"]) => (name === "clinic" ? "all" : "");
+type Pick = { name: "employee" | "category" | "clinic"; options: Option[]; value: string | null };
 
 /**
  * What a report covers, and what to do with it. Choices wait for "Run Report",
@@ -46,7 +48,7 @@ export function General({ report, name, starred, period, days, picks }: { report
           <div key={p.name} className="w-full sm:w-72">
             <Field label={t(`clinic.report.pick.${p.name}`)}>
               <select value={chosen[p.name]} onChange={(e) => setChosen({ ...chosen, [p.name]: e.target.value })} className={inputClass}>
-                <option value="">{t(`clinic.report.pick.all_${p.name}`)}</option>
+                <option value={every(p.name)}>{t(`clinic.report.pick.all_${p.name}`)}</option>
                 {p.options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
               </select>
             </Field>

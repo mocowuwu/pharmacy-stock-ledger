@@ -3,6 +3,7 @@ import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 import { requireSession } from "@/lib/dal/session";
 import { reportsOverview } from "@/lib/dal/reports";
+import { reportPlace } from "@/lib/dal/branches";
 import { can } from "@/lib/auth/permissions";
 import {
   REPORT_GROUP,
@@ -16,7 +17,7 @@ import { NavIcon } from "@/components/Sidebar";
 import { SalesChart } from "@/components/SalesChart";
 import { formatDate } from "@/lib/format/date";
 import { formatMoney } from "@/lib/format/money";
-import { RangePicker } from "./RangePicker";
+import { ClinicFilter, RangePicker } from "./RangePicker";
 import { KpiTile, Panel, percentFromBps } from "./_ui/Figures";
 
 /**
@@ -42,14 +43,14 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
     from: typeof params.from === "string" ? params.from : undefined,
     to: typeof params.to === "string" ? params.to : undefined,
   });
-  const query =
-    range.preset === "custom" ? `?from=${range.from}&to=${range.to}` : `?preset=${range.preset}`;
+  const place = await reportPlace(typeof params.clinic === "string" ? params.clinic : null);
+  const query = `${range.preset === "custom" ? `?from=${range.from}&to=${range.to}` : `?preset=${range.preset}`}${place.clinic ? `&clinic=${place.clinic}` : ""}`;
 
   const access = {
     sales: can(session.grant, "reports.sales"),
     financial: can(session.grant, "reports.financial"),
   };
-  const overview = await reportsOverview(range, access);
+  const overview = await reportsOverview(range, access, place.clinic);
   // Not behind the Settings "import" switch: that one is the catalogue's
   // Import button, and this entry is how the owner finds the history import at
   // all. The permission is the control either way.
@@ -82,7 +83,9 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
         from={range.from}
         to={range.to}
         comparedWith={previous}
+        extra={{ clinic: place.clinic ?? undefined }}
       />
+      <ClinicFilter basePath="/reports" place={place} keep={range.preset === "custom" ? { from: range.from, to: range.to } : { preset: range.preset }} />
 
       <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {sales && (

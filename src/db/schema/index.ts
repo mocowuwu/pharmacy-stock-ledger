@@ -13,6 +13,7 @@ export * from "./panel";
 export * from "./dashboard";
 export * from "./attendance";
 export * from "./clinic-base";
+export * from "./branches";
 export * from "./clinic";
 export * from "./clinic-money";
 export * from "./clinic-staff";

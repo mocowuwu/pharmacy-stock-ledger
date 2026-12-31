@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useTranslations } from "next-intl";
+import { useClinicSwitch, type ClinicChoice } from "@/components/ClinicSwitch";
 import { punchAction } from "../clinic/actions";
 import { Icon, type IconName } from "./icons";
 import { GOING, visited } from "./trail";
@@ -50,11 +51,13 @@ function useGoing(here: string) {
  * The row of icons across the top, and on a phone along the bottom where a
  * thumb is. What does not fit is behind More, which opens as a grid.
  */
-export function TopBar({ main, more, brand, logo, userName, notices, messages, onClock, signOut }: {
+export function TopBar({ main, more, brand, logo, places, userName, notices, messages, onClock, signOut }: {
   main: ClinicNavItem[];
   more: ClinicNavItem[];
   brand: string;
   logo: string | null;
+  /** The clinic that is open, and those to choose from; none when there is only one. */
+  places: { open: string; clinics: ClinicChoice[] };
   userName: string;
   notices: Notice[];
   /** Messages waiting to be sent, or null for somebody who sends none. */
@@ -69,6 +72,8 @@ export function TopBar({ main, more, brand, logo, userName, notices, messages, o
   const params = useSearchParams().toString();
   const url = params ? `${path}?${params}` : path;
   const next = useGoing(url);
+  const clinic = useClinicSwitch();
+  const placeName = places.clinics.find((c) => c.id === places.open)?.name;
   const [open, setOpen] = useState<{ what: "more" | "user" | "bell"; at: string } | null>(null);
   const [busy, start] = useTransition();
   const root = useRef<HTMLDivElement>(null);
@@ -140,7 +145,7 @@ export function TopBar({ main, more, brand, logo, userName, notices, messages, o
             ) : (
               <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-accent text-base font-bold text-accent-contrast">{brand.trim().charAt(0).toUpperCase()}</span>
             )}
-            <span className="truncate text-sm font-medium md:hidden">{brand}</span>
+            <span className="truncate text-sm font-medium md:hidden">{placeName ?? brand}</span>
           </Link>
           <nav aria-label={t("clinic.nav.menu")} className="hidden h-full items-stretch md:flex">
             {main.map(entry)}
@@ -169,14 +174,27 @@ export function TopBar({ main, more, brand, logo, userName, notices, messages, o
               )}
             </div>
             <div className="relative">
-              <button type="button" aria-expanded={shown === "user"} aria-label={userName} onClick={() => toggle("user")} className="flex min-h-11 items-center gap-1 rounded px-2 text-sm hover:bg-surface-2">
-                <span className="max-w-24 truncate max-sm:hidden sm:max-w-44">{userName}</span>
-                <Icon name="clients" size={20} className="text-clinic-icon sm:hidden" />
+              <button type="button" aria-expanded={shown === "user"} aria-label={[userName, placeName].filter(Boolean).join(", ")} onClick={() => toggle("user")} className="flex min-h-11 items-center gap-1 rounded px-2 text-sm hover:bg-surface-2">
+                <span className="flex max-w-24 flex-col text-left leading-tight max-sm:hidden sm:max-w-44">
+                  <span className="truncate">{userName}</span>
+                  {placeName && <span className="truncate text-xs font-medium text-accent">{placeName}</span>}
+                </span>
+                <Icon name={placeName ? "pin" : "clients"} size={20} className="text-clinic-icon sm:hidden" />
                 <Icon name="down" size={16} />
               </button>
               {shown === "user" && (
-                <div className={`${drop} right-0 w-60 py-1`}>
+                <div className={`${drop} right-0 max-h-[calc(100dvh-5rem)] w-64 overflow-y-auto py-1`}>
                   <p className="border-b border-rule px-4 py-2 text-sm font-medium">{userName}</p>
+                  {places.clinics.length > 0 && (
+                    <div role="group" aria-label={t("clinics.label")} className="border-b border-rule pb-1">
+                      <p className="px-4 pt-2 pb-0.5 text-xs text-muted">{t("clinics.label")}</p>
+                      {places.clinics.map((c) => (
+                        <button key={c.id} type="button" className={`${row} ${c.id === places.open ? "font-medium text-accent" : ""}`} aria-current={c.id === places.open || undefined} disabled={clinic.busy} onClick={() => (c.id === places.open ? setOpen(null) : clinic.to(c.id))}>
+                          <Icon name={c.id === places.open ? "check" : "pin"} size={18} /> <span className="min-w-0 truncate">{c.name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   {onClock != null && (
                     <button type="button" className={row} disabled={busy} onClick={() => start(async () => { await punchAction({ on: !onClock }); setOpen(null); router.refresh(); })}>
                       <Icon name="time" size={18} /> {t(onClock ? "clinic.clock.clockOut" : "clinic.clock.clockIn")}

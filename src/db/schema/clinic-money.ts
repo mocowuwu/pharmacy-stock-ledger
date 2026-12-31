@@ -18,6 +18,7 @@ import { clinic, tender } from "./clinic-base";
 import { clients, clinicEmployees, services, ticketLines, tickets } from "./clinic";
 import { money, qty, ts } from "./columns";
 import { users } from "./users";
+import { branchId } from "./branches";
 
 /**
  * Discounts, promotions, points, memberships, refunds, the cash drawer and
@@ -393,6 +394,7 @@ export const drawerCounts = clinic.table(
   "drawer_counts",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    branchId: branchId(),
     day: date("day", { mode: "string" }).notNull(),
     fromAt: ts("from_at").notNull(),
     toAt: ts("to_at").notNull(),
@@ -423,6 +425,7 @@ export const drawerEntries = clinic.table(
   "drawer_entries",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    branchId: branchId(),
     kind: text("kind").$type<"petty" | "drop">().notNull(),
     /** Negative leaves the drawer. A drop always does. */
     amount: money("amount").notNull(),
@@ -448,6 +451,7 @@ export const expenses = clinic.table(
   "expenses",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    branchId: branchId(),
     day: date("day", { mode: "string" }).notNull(),
     category: text("category").notNull(),
     vendor: text("vendor"),

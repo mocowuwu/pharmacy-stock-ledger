@@ -8,7 +8,7 @@ import { loadOptions, type ClinicOptions } from "./options";
 import { REAL_TENDERS } from "./enums";
 
 /**
- * The cash drawer: one drawer, counted now and then.
+ * The cash drawer: one in each clinic, counted now and then.
  *
  * A count covers everything since the one before it, and says what the drawer
  * should have held. What it said is kept as it was -- a ticket voided tomorrow
@@ -29,7 +29,7 @@ const instant = (d: Date) => sql`${d.toISOString()}::timestamptz`;
 
 /** What moved between two moments: after the first, up to and including the second. */
 export async function drawerMoney(
-  tx: Database, from: Date, to: Date, options: Pick<ClinicOptions["drawer"], "includePharmacy" | "includeContractors">,
+  tx: Database, branchId: string, from: Date, to: Date, options: Pick<ClinicOptions["drawer"], "includePharmacy" | "includeContractors">,
 ): Promise<DrawerMoney> {
   const within = (column: string) => sql`${sql.raw(column)} > ${instant(from)} and ${sql.raw(column)} <= ${instant(to)}`;
   const ticketOf = sql.raw(`"clinic"."ticket_payments"."ticket_id"`);
@@ -47,6 +47,8 @@ export async function drawerMoney(
       .select({ tender: ticketPayments.tender, name: ticketPayments.tenderName, amount: sql<string>`sum(${ticketPayments.amount})` })
       .from(ticketPayments)
       .where(and(
+        // A payment is in the drawer of the clinic its ticket is at.
+        sql`${ticketOf} in (select t.id from clinic.tickets t where t.branch_id = ${branchId})`,
         within(`"clinic"."ticket_payments"."created_at"`), inArray(ticketPayments.tender, REAL_TENDERS),
         options.includeContractors ? undefined : sql`not (${theirs})`,
       ))
@@ -63,13 +65,14 @@ export async function drawerMoney(
       const [row] = await tx
         .select({ amount: sql<string>`coalesce(sum(${sales.total}), 0)` })
         .from(sales)
-        .where(and(eq(sales.paymentMethod, "tunai"), voided ? eq(sales.status, "voided") : undefined, within(column), own));
+        .where(and(eq(sales.branchId, branchId), eq(sales.paymentMethod, "tunai"), voided ? eq(sales.status, "voided") : undefined, within(column), own));
       return Number(row.amount);
     };
     const [back] = await tx
       .select({ amount: sql<string>`coalesce(sum(${returns.refundTotal}), 0)` })
       .from(returns)
       .where(and(
+        sql`${returns.saleId} in (select s.id from sales s where s.branch_id = ${branchId})`,
         eq(returns.refundMethod, "tunai"), within(`"returns"."returned_at"`),
         sql`not exists (select 1 from clinic.refunds c where c.return_id = "returns"."id")`,
       ));
@@ -78,7 +81,7 @@ export async function drawerMoney(
   const moved = await tx
     .select({ kind: drawerEntries.kind, amount: sql<string>`sum(${drawerEntries.amount})` })
     .from(drawerEntries)
-    .where(and(isNull(drawerEntries.voidedAt), within(`"clinic"."drawer_entries"."created_at"`)))
+    .where(and(eq(drawerEntries.branchId, branchId), isNull(drawerEntries.voidedAt), within(`"clinic"."drawer_entries"."created_at"`)))
     .groupBy(drawerEntries.kind);
   const of = (kind: string) => Number(moved.find((m) => m.kind === kind)?.amount ?? 0);
   return {
@@ -90,11 +93,11 @@ export async function drawerMoney(
 
 const total = (m: DrawerMoney) => m.tickets + m.pharmacy + m.petty + m.drops;
 
-async function lastCount(tx: Database, before = new Date()) {
+async function lastCount(tx: Database, branchId: string, before = new Date()) {
   const [row] = await tx
     .select()
     .from(drawerCounts)
-    .where(and(isNull(drawerCounts.voidedAt), lte(drawerCounts.toAt, before)))
+    .where(and(eq(drawerCounts.branchId, branchId), isNull(drawerCounts.voidedAt), lte(drawerCounts.toAt, before)))
     .orderBy(desc(drawerCounts.toAt))
     .limit(1);
   return row ?? null;
@@ -107,7 +110,7 @@ export type CountSpan = { day: string; fromMinute: number; toMinute: number };
  * span it runs from the last count to now; with nothing carried over, from the
  * start of today.
  */
-async function stretch(tx: Database, options: ClinicOptions["drawer"], span: CountSpan | null) {
+async function stretch(tx: Database, branchId: string, options: ClinicOptions["drawer"], span: CountSpan | null) {
   const zone = pharmacyTimezone();
   const now = new Date();
   if (span) {
@@ -116,11 +119,11 @@ async function stretch(tx: Database, options: ClinicOptions["drawer"], span: Cou
     const end = instantAt(span.day, span.toMinute, zone);
     const to = end > now ? now : end;
     if (from >= to) throw new ClinicError("invalid_time");
-    const before = options.carryOver ? await lastCount(tx, from) : null;
+    const before = options.carryOver ? await lastCount(tx, branchId, from) : null;
     return { from, to, starting: before?.counted ?? options.startAmount };
   }
   const start = instantAt(today(), 0, zone);
-  const before = await lastCount(tx, now);
+  const before = await lastCount(tx, branchId, now);
   if (options.carryOver && before) return { from: before.toAt, to: now, starting: before.counted };
   // A fixed start each morning: a second count the same day goes on from the first.
   if (before && before.toAt > start) return { from: before.toAt, to: now, starting: before.counted };
@@ -128,10 +131,10 @@ async function stretch(tx: Database, options: ClinicOptions["drawer"], span: Cou
 }
 
 /** What the drawer should hold, for the person about to count it. */
-export async function drawerNow(tx: Database, span: CountSpan | null = null) {
+export async function drawerNow(tx: Database, branchId: string, span: CountSpan | null = null) {
   const { drawer } = await loadOptions(tx);
-  const { from, to, starting } = await stretch(tx, drawer, span);
-  const money = await drawerMoney(tx, from, to, drawer);
+  const { from, to, starting } = await stretch(tx, branchId, drawer, span);
+  const money = await drawerMoney(tx, branchId, from, to, drawer);
   return { from, to, starting, money, expected: starting + total(money) };
 }
 
@@ -139,6 +142,7 @@ export async function saveDrawerCount(
   tx: Database,
   input: { pieces: Record<string, number>; starting?: number | null; span?: CountSpan | null; comment?: string | null },
   actorId: string,
+  branchId: string,
 ) {
   // One count at a time, or two people counting would both close the same stretch.
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext('clinic_drawer'))`);
@@ -147,13 +151,13 @@ export async function saveDrawerCount(
     throw new ClinicError("invalid_quantity");
   }
   const counted = pieces.reduce((sum, [value, n]) => sum + Number(value) * n, 0);
-  const now = await drawerNow(tx, input.span ?? null);
+  const now = await drawerNow(tx, branchId, input.span ?? null);
   const starting = input.starting ?? now.starting;
   if (!Number.isInteger(starting) || starting < 0) throw new ClinicError("invalid_amount");
   const [row] = await tx
     .insert(drawerCounts)
     .values({
-      day: dayOf(now.to), fromAt: now.from, toAt: now.to, starting, expected: starting + total(now.money), counted,
+      branchId, day: dayOf(now.to), fromAt: now.from, toAt: now.to, starting, expected: starting + total(now.money), counted,
       pieces: Object.fromEntries(pieces), nonCash: now.money.nonCash, comment: input.comment?.trim() || null, createdBy: actorId,
     })
     .returning();
@@ -168,7 +172,7 @@ export async function voidDrawerCount(tx: Database, id: string, actorId: string)
   const [later] = await tx
     .select({ id: drawerCounts.id })
     .from(drawerCounts)
-    .where(and(isNull(drawerCounts.voidedAt), ne(drawerCounts.id, id), sql`${drawerCounts.toAt} > ${instant(row.toAt)}`))
+    .where(and(eq(drawerCounts.branchId, row.branchId), isNull(drawerCounts.voidedAt), ne(drawerCounts.id, id), sql`${drawerCounts.toAt} > ${instant(row.toAt)}`))
     .limit(1);
   if (later) throw new ClinicError("drawer_not_last");
   await tx.update(drawerCounts).set({ voidedAt: new Date(), voidedBy: actorId }).where(eq(drawerCounts.id, id));
@@ -177,25 +181,25 @@ export async function voidDrawerCount(tx: Database, id: string, actorId: string)
 
 export type DrawerEntryInput = { kind: "petty" | "drop"; out: boolean; amount: number; category?: string | null; comment?: string | null };
 
-export async function addDrawerEntry(tx: Database, input: DrawerEntryInput, actorId: string) {
+export async function addDrawerEntry(tx: Database, input: DrawerEntryInput, actorId: string, branchId: string) {
   if (!Number.isInteger(input.amount) || input.amount <= 0) throw new ClinicError("invalid_amount");
   const category = input.category?.trim().slice(0, 80) || null;
   if (input.kind === "petty" && !category) throw new ClinicError("category_required");
   const [row] = await tx
     .insert(drawerEntries)
     .values({
-      kind: input.kind, amount: input.kind === "drop" || input.out ? -input.amount : input.amount,
+      branchId, kind: input.kind, amount: input.kind === "drop" || input.out ? -input.amount : input.amount,
       category, comment: input.comment?.trim().slice(0, 300) || null, createdBy: actorId,
     })
     .returning();
   return row;
 }
 
-async function alreadyCounted(tx: Database, at: Date) {
+async function alreadyCounted(tx: Database, branchId: string, at: Date) {
   const [row] = await tx
     .select({ id: drawerCounts.id })
     .from(drawerCounts)
-    .where(and(isNull(drawerCounts.voidedAt), sql`${drawerCounts.fromAt} < ${instant(at)} and ${drawerCounts.toAt} >= ${instant(at)}`))
+    .where(and(eq(drawerCounts.branchId, branchId), isNull(drawerCounts.voidedAt), sql`${drawerCounts.fromAt} < ${instant(at)} and ${drawerCounts.toAt} >= ${instant(at)}`))
     .limit(1);
   return row != null;
 }
@@ -210,7 +214,7 @@ export async function voidDrawerEntry(tx: Database, id: string, actorId: string)
   if (!row) throw new ClinicError("not_found");
   const [owner] = await tx.select({ id: expenses.id }).from(expenses).where(and(eq(expenses.drawerEntryId, id), isNull(expenses.voidedAt)));
   if (owner) throw new ClinicError("drawer_entry_expense");
-  if (await alreadyCounted(tx, row.createdAt)) throw new ClinicError("drawer_entry_counted");
+  if (await alreadyCounted(tx, row.branchId, row.createdAt)) throw new ClinicError("drawer_entry_counted");
   await tx.update(drawerEntries).set({ voidedAt: new Date(), voidedBy: actorId }).where(eq(drawerEntries.id, id));
   return row;
 }
@@ -228,19 +232,19 @@ export type ExpenseInput = {
   fromDrawer?: boolean;
 };
 
-export async function addExpense(tx: Database, input: ExpenseInput, actorId: string) {
+export async function addExpense(tx: Database, input: ExpenseInput, actorId: string, branchId: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/u.test(input.day) || input.day > today()) throw new ClinicError("invalid_date");
   const category = input.category.trim().slice(0, 80);
   if (!category) throw new ClinicError("category_required");
   if (!Number.isInteger(input.amount) || input.amount <= 0) throw new ClinicError("invalid_amount");
   const clean = (text: string | null | undefined, max: number) => text?.trim().slice(0, max) || null;
   const entry = input.fromDrawer
-    ? await addDrawerEntry(tx, { kind: "petty", out: true, amount: input.amount, category, comment: clean(input.vendor, 120) ?? clean(input.description, 300) }, actorId)
+    ? await addDrawerEntry(tx, { kind: "petty", out: true, amount: input.amount, category, comment: clean(input.vendor, 120) ?? clean(input.description, 300) }, actorId, branchId)
     : null;
   const [row] = await tx
     .insert(expenses)
     .values({
-      day: input.day, category, vendor: clean(input.vendor, 120), description: clean(input.description, 500),
+      branchId, day: input.day, category, vendor: clean(input.vendor, 120), description: clean(input.description, 500),
       amount: input.amount, paidBy: input.fromDrawer ? "tunai" : clean(input.paidBy, 40), drawerEntryId: entry?.id ?? null, createdBy: actorId,
     })
     .returning();
@@ -259,8 +263,8 @@ export async function voidExpense(tx: Database, input: { id: string; reason: str
   if (row.drawerEntryId) {
     const [entry] = await tx.select().from(drawerEntries).where(eq(drawerEntries.id, row.drawerEntryId));
     // Counted already: the cash comes back today, not then.
-    if (await alreadyCounted(tx, entry.createdAt)) {
-      await addDrawerEntry(tx, { kind: "petty", out: false, amount: row.amount, category: row.category, comment: reason }, actorId);
+    if (await alreadyCounted(tx, entry.branchId, entry.createdAt)) {
+      await addDrawerEntry(tx, { kind: "petty", out: false, amount: row.amount, category: row.category, comment: reason }, actorId, entry.branchId);
     } else {
       await tx.update(drawerEntries).set({ voidedAt: new Date(), voidedBy: actorId }).where(eq(drawerEntries.id, entry.id));
     }
@@ -271,7 +275,7 @@ export async function voidExpense(tx: Database, input: { id: string; reason: str
 /* -------------------------------------------------------------------- tips */
 
 /** Hands withheld tips over. `drawerCategory` also takes the cash out of the drawer. */
-export async function settleTips(tx: Database, input: { ids: string[]; drawerCategory?: string | null }, actorId: string) {
+export async function settleTips(tx: Database, input: { ids: string[]; drawerCategory?: string | null }, actorId: string, branchId: string) {
   const ids = [...new Set(input.ids)];
   if (ids.length === 0) throw new ClinicError("nothing_changed");
   const rows = await tx
@@ -286,7 +290,7 @@ export async function settleTips(tx: Database, input: { ids: string[]; drawerCat
   await tx.update(ticketTips).set({ settledAt: new Date(), settledBy: actorId }).where(inArray(ticketTips.id, ids));
   const amount = rows.reduce((sum, r) => sum + r.amount, 0);
   if (input.drawerCategory && amount > 0) {
-    await addDrawerEntry(tx, { kind: "petty", out: true, amount, category: input.drawerCategory }, actorId);
+    await addDrawerEntry(tx, { kind: "petty", out: true, amount, category: input.drawerCategory }, actorId, branchId);
   }
   return { count: rows.length, amount };
 }

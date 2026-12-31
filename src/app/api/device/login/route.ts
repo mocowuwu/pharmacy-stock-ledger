@@ -6,6 +6,7 @@ import { AuthEvents, recordAudit } from "@/lib/audit";
 import { bearer, fail, json, preflight } from "@/lib/offline/http";
 import { createHandoff, deviceUser, registerDevice } from "@/lib/offline/devices";
 import { DEVICE_ROLES } from "@/lib/catalogue/enums";
+import { branchesFor } from "@/lib/branches/branches";
 import type { LoginResponse } from "@/lib/offline/contract";
 
 const Body = z.object({
@@ -55,6 +56,7 @@ export async function POST(request: Request) {
     appVersion: input.appVersion,
     presentedToken: bearer(request),
     userId: user.id,
+    branchId: (await branchesFor(db, user)).home,
   });
   if (!registered.ok) return fail(request, 403, registered.error);
   const { device } = registered;
@@ -76,7 +78,7 @@ export async function POST(request: Request) {
     after: { via: "android_app", deviceId: device.id },
   });
 
-  const appUser = await deviceUser(db, user);
+  const appUser = await deviceUser(db, user, device);
   // The till sells in the app itself, so the cashier needs a session the app
   // can sell with. Someone on a temporary password changes it on the website
   // first; someone who may not sell gets the website, not the till.
@@ -86,6 +88,7 @@ export async function POST(request: Request) {
           await createSession(user.id, {
             ip: await clientIp(),
             userAgent: request.headers.get("user-agent"),
+            branchId: device.branchId,
           })
         ).token
       : null;

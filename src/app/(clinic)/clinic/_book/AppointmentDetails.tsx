@@ -65,7 +65,7 @@ export function AppointmentDetails({ form, choices, rights }: { form: BookingFor
               grey label={t("clinic.checkout.search")} placeholder={t(!ticket && rights.checkout ? "clinic.book.searchAll" : "clinic.book.searchService")}
               options={serviceChoices(choices)}
               find={!ticket && rights.checkout ? async (text) => {
-                const r = await searchSellableAction(text);
+                const r = await searchSellableAction(text, choices.clinicId);
                 if (!r.ok) return [];
                 return [
                   ...r.data.packages.map((p) => ({ id: `package:${p.id}:${p.price}`, name: p.name, group: t("clinic.nav.packages"), end: formatMoney(p.price) })),
@@ -181,6 +181,11 @@ export function AppointmentDetails({ form, choices, rights }: { form: BookingFor
         {open === "history" && ticket && <TicketHistory log={ticket.log} />}
         {open === "more" && (
           <div className="grid gap-3 sm:grid-cols-2">
+            {ticket && choices.clinics.length > 0 && (
+              <Field label={t("clinic.branch.one")} hint={t("clinic.book.moveClinic")}>
+                <select value={choices.clinicId} disabled={form.busy} onChange={(e) => form.moveClinic(e.target.value)} className={inputClass}>{choices.clinics.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+              </Field>
+            )}
             <ClientPicker label={t("clinic.book.referredBy")} value={form.referrer} onChange={form.setReferrer} canAdd={false} />
             <Field label={t("clinic.book.address")} hint={t("clinic.book.addressHint")}><input value={form.address} maxLength={500} onChange={(e) => form.setAddress(e.target.value)} className={inputClass} /></Field>
             <Field label={t("clinic.book.meeting")} hint={t("clinic.book.meetingHint")}><input type="url" value={form.meetingUrl} maxLength={500} placeholder="https://" onChange={(e) => form.setMeetingUrl(e.target.value)} className={inputClass} /></Field>

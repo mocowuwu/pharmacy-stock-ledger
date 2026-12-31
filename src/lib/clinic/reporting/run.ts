@@ -53,7 +53,7 @@ export const RUN: Record<ClinicReportKey, Run> = {
   prepaid_balances: goods.prepaidBalances,
   product_statistics: (tx, p, may) => goods.productStatistics(tx, p, may.cost),
   products_by_category: goods.productsByCategory,
-  shelf_by_supplier: (tx, _, may) => goods.shelfBySupplier(tx, may.cost),
+  shelf_by_supplier: (tx, p, may) => goods.shelfBySupplier(tx, p, may.cost),
   supplies_used: (tx, p, may) => goods.suppliesUsed(tx, p, may.cost),
 
   performance: staff.performanceReport,

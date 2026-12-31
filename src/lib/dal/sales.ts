@@ -3,6 +3,8 @@ import "server-only";
 import { and, desc, eq, ilike, or, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { batches, items, returns, returnLines, sales, saleLines, tickets, users } from "@/db/schema";
+import type { ActiveSession } from "@/lib/auth/session";
+import { mine } from "./branches";
 import { assertPermission } from "./session";
 import { addDays, today } from "@/lib/format/date";
 import { panelTakingsByDay } from "@/lib/panel/amounts";
@@ -31,11 +33,11 @@ export type CreateReturnRequest = Omit<
   "actorId" | "actorIsPharmacist"
 >;
 
-export type CreateSaleRequest = Omit<CommitSaleRequest, "actorId" | "actorIsPharmacist">;
+export type CreateSaleRequest = Omit<CommitSaleRequest, "actorId" | "actorIsPharmacist" | "branchId">;
 
 /** Sellable stock for one item, in the order it should leave the shelf. */
 export async function sellableStock(itemId: string): Promise<AvailableBatch[]> {
-  await assertPermission("items.view");
+  const { branch } = await assertPermission("items.view");
   const db = await getDb();
   return db
     .select({
@@ -47,7 +49,7 @@ export async function sellableStock(itemId: string): Promise<AvailableBatch[]> {
       status: batches.status,
     })
     .from(batches)
-    .where(and(eq(batches.itemId, itemId), eq(batches.status, "active")))
+    .where(and(eq(batches.branchId, branch.shelfId), eq(batches.itemId, itemId), eq(batches.status, "active")))
     .orderBy(batches.expiryDate);
 }
 
@@ -62,6 +64,7 @@ export async function createSale(request: CreateSaleRequest) {
   const result = await db.transaction(async (tx) =>
     commitSale(tx as unknown as typeof db, {
       ...request,
+      branchId: session.branch.id,
       actorId: session.user.id,
       actorIsPharmacist: session.user.isPharmacist,
     }),
@@ -85,6 +88,16 @@ export async function createSale(request: CreateSaleRequest) {
  * shelf, and a return would hand money back that the ticket, the drawer and
  * the clinic's reports never hear of. The ticket's own void and refund do both.
  */
+/** A sale of a clinic this person does not work at is one they cannot find. */
+async function refuseElsewhere(session: ActiveSession, db: Awaited<ReturnType<typeof getDb>>, saleId: string) {
+  const [sale] = await db
+    .select({ id: sales.id })
+    .from(sales)
+    .where(and(eq(sales.id, saleId), mine(session, sales.branchId)))
+    .limit(1);
+  if (!sale) throw new SaleError("sale_not_found");
+}
+
 async function refuseOnTicket(db: Awaited<ReturnType<typeof getDb>>, saleId: string) {
   const [ticket] = await db
     .select({ id: tickets.id })
@@ -99,6 +112,7 @@ export async function voidSale(saleId: string, reason: string) {
   const db = await getDb();
 
   const result = await db.transaction(async (tx) => {
+    await refuseElsewhere(session, tx as unknown as typeof db, saleId);
     await refuseOnTicket(tx as unknown as typeof db, saleId);
     return reverseSale(tx as unknown as typeof db, {
       saleId,
@@ -149,6 +163,7 @@ export async function listSales(opts: { limit?: number; from?: string; to?: stri
     .innerJoin(users, eq(users.id, sales.cashierId))
     .where(
       and(
+        eq(sales.branchId, session.branch.id),
         canSeeAll ? undefined : eq(sales.cashierId, session.user.id),
         opts.from ? sql`${day} >= ${opts.from}::date` : undefined,
         opts.to ? sql`${day} <= ${opts.to}::date` : undefined,
@@ -171,21 +186,22 @@ export async function listSales(opts: { limit?: number; from?: string; to?: stri
  * Panel order has a date and no clock, so "by this time" means nothing for it.
  */
 export async function todaysTakings() {
-  await assertPermission("sales.create");
+  const { branch } = await assertPermission("sales.create");
   const db = await getDb();
   const { timezone } = await getSettings();
   const day = today();
 
-  const till = await tillTakingsOn(db, { day, timezone });
+  const till = await tillTakingsOn(db, { day, timezone, branches: [branch.id] });
   const before = await tillTakingsOn(db, {
     day: addDays(day, -1),
     timezone,
+    branches: [branch.id],
     until: new Date(Date.now() - 86_400_000),
   });
 
   // What the Panel took in today, approved only. It is takings but not a basket,
   // so it raises the total and leaves the transaction count alone.
-  const panelPaid = (await panelTakingsByDay(db, day, day)).get(day)?.paid ?? 0;
+  const panelPaid = (await panelTakingsByDay(db, day, day, [branch.id])).get(day)?.paid ?? 0;
 
   return {
     total: till.net + panelPaid,
@@ -207,7 +223,7 @@ export async function todaysTakings() {
  * imply trade that did not happen.
  */
 export async function dailyTakings(days = 30) {
-  await assertPermission("sales.create");
+  const { branch } = await assertPermission("sales.create");
   const db = await getDb();
   // A day is a day in the pharmacy's timezone, as it is in the reports.
   const { timezone } = await getSettings();
@@ -221,6 +237,7 @@ export async function dailyTakings(days = 30) {
     .from(sales)
     .where(
       and(
+        eq(sales.branchId, branch.id),
         eq(sales.status, "completed"),
         sql`${sales.soldAt} >= current_date - make_interval(days => ${days - 1})`,
       ),
@@ -230,7 +247,7 @@ export async function dailyTakings(days = 30) {
     .groupBy(sql`1`);
 
   const byDay = new Map(rows.map((r) => [r.day, { total: Number(r.total), count: r.count }]));
-  const panel = await panelTakingsByDay(db, addDays(today(), -(days - 1)), today());
+  const panel = await panelTakingsByDay(db, addDays(today(), -(days - 1)), today(), [branch.id]);
   const series: Array<{ day: string; total: number; count: number }> = [];
 
   for (let i = days - 1; i >= 0; i--) {
@@ -263,6 +280,7 @@ export async function getSale(saleId: string) {
       status: sales.status,
       voidReason: sales.voidReason,
       notes: sales.notes,
+      branchId: sales.branchId,
       cashierId: sales.cashierId,
       cashier: users.fullName,
       offlineNumber: sales.offlineNumber,
@@ -273,7 +291,7 @@ export async function getSale(saleId: string) {
     .from(sales)
     .innerJoin(users, eq(users.id, sales.cashierId))
     .leftJoin(tickets, eq(tickets.saleId, sales.id))
-    .where(eq(sales.id, saleId))
+    .where(and(eq(sales.id, saleId), mine(session, sales.branchId)))
     .limit(1);
 
   if (!sale) return null;
@@ -333,6 +351,7 @@ export async function createReturn(request: CreateReturnRequest) {
   const db = await getDb();
 
   const result = await db.transaction(async (tx) => {
+    await refuseElsewhere(session, tx as unknown as typeof db, request.saleId);
     await refuseOnTicket(tx as unknown as typeof db, request.saleId);
     return commitReturn(tx as unknown as typeof db, {
       ...request,
@@ -363,8 +382,9 @@ export async function createReturn(request: CreateReturnRequest) {
  * has nothing to offer, so the sale detail should stop advertising it.
  */
 export async function returnableUnits(saleId: string): Promise<number> {
-  await assertPermission("sales.return");
+  const session = await assertPermission("sales.return");
   const db = await getDb();
+  await refuseElsewhere(session, db, saleId);
 
   const [row] = await db
     .select({ sold: sql<number>`coalesce(sum(${saleLines.qty}), 0)::int` })
@@ -379,7 +399,7 @@ export async function returnableUnits(saleId: string): Promise<number> {
 
 /** Returns booked against one sale, for the sale detail screen. */
 export async function returnsForSale(saleId: string) {
-  await assertPermission("sales.create");
+  const session = await assertPermission("sales.create");
   const db = await getDb();
 
   return db
@@ -393,14 +413,15 @@ export async function returnsForSale(saleId: string) {
       processedBy: users.fullName,
     })
     .from(returns)
+    .innerJoin(sales, eq(sales.id, returns.saleId))
     .innerJoin(users, eq(users.id, returns.processedBy))
-    .where(eq(returns.saleId, saleId))
+    .where(and(eq(returns.saleId, saleId), mine(session, sales.branchId)))
     .orderBy(desc(returns.returnedAt));
 }
 
 /** Every return, most recent first. */
 export async function listReturns(limit = 100) {
-  await assertPermission("sales.return");
+  const { branch } = await assertPermission("sales.return");
   const db = await getDb();
 
   return db
@@ -419,6 +440,7 @@ export async function listReturns(limit = 100) {
     .from(returns)
     .innerJoin(sales, eq(sales.id, returns.saleId))
     .innerJoin(users, eq(users.id, returns.processedBy))
+    .where(eq(sales.branchId, branch.id))
     .orderBy(desc(returns.returnedAt))
     .limit(limit);
 }

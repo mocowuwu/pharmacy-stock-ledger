@@ -1,5 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import type { Database } from "@/db/client";
+import type { Scope } from "@/lib/branches/branches";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import { pharmacyTimezone } from "@/lib/format/date";
 import type { ColumnFormat } from "@/lib/reports/export-file";
 
@@ -22,7 +24,8 @@ export type ReportParams = {
   employeeId?: string | null;
   /** A service category, or a product category where the report is about products. */
   categoryId?: string | null;
-  branchId?: string | null;
+  /** Which clinics, and whose shelves. Left out, it is the whole business. */
+  scope?: Scope;
 };
 
 export const tz = () => pharmacyTimezone();
@@ -34,18 +37,26 @@ export const within = (column: SQL, p: { from: string; to: string }) =>
 export const REVENUE = sql`('service', 'package', 'membership', 'product')`;
 const OWN = sql`('service', 'package', 'membership')`;
 
+const among = (column: SQL, ids: readonly string[] | null | undefined): SQL =>
+  !ids ? sql`true` : ids.length === 0 ? sql`false` : sql`${column} in (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})`;
+/** Narrows a query by a column that says which clinic: where a thing happened, not where its people usually work. */
+export const atClinic = (column: SQL, p: ReportParams): SQL => among(column, p.scope?.branches);
+/** The same for stock, which lies on a shelf two clinics may share. */
+export const onShelf = (column: SQL, p: ReportParams): SQL => among(column, p.scope?.shelves);
+/** For a row that names a ticket. One that names none was written by hand and belongs to the business. */
+export const ofTicket = (ticket: SQL, p: ReportParams): SQL =>
+  p.scope?.branches ? sql`(${ticket} is null or exists (select 1 from clinic.tickets at where at.id = ${ticket} and ${atClinic(sql`at.branch_id`, p)}))` : sql`true`;
+/** For pay, which has no clinic of its own: the one the person belongs to. */
+export const ofHome = (person: SQL, p: ReportParams): SQL =>
+  p.scope?.branches ? sql`coalesce((select h.branch_id from clinic.employees h where h.user_id = ${person}), ${MAIN_BRANCH_ID}::uuid) in (select b.id from clinic.branches b where ${atClinic(sql`b.id`, p)})` : sql`true`;
+
 /** Narrows any query with a column naming an employee. */
-export function byStaff(column: SQL, p: ReportParams): SQL {
-  const parts = [sql`true`];
-  if (p.employeeId) parts.push(sql`${column} = ${p.employeeId}::uuid`);
-  if (p.branchId) parts.push(sql`${column} in (select b.user_id from clinic.employees b where b.branch_id = ${p.branchId}::uuid)`);
-  return sql.join(parts, sql` and `);
-}
-/** The same, for a query about tickets: one with a line of theirs on it. */
+export const byStaff = (column: SQL, p: ReportParams): SQL => (p.employeeId ? sql`${column} = ${p.employeeId}::uuid` : sql`true`);
+/** A ticket of these clinics, with a line of that person's on it when one is named. */
 export const ticketOfStaff = (ticket: SQL, p: ReportParams): SQL =>
-  p.employeeId || p.branchId
-    ? sql`exists (select 1 from clinic.ticket_lines sl where sl.ticket_id = ${ticket} and ${byStaff(sql`sl.employee_id`, p)})`
-    : sql`true`;
+  p.employeeId
+    ? sql`(${ofTicket(ticket, p)} and exists (select 1 from clinic.ticket_lines sl where sl.ticket_id = ${ticket} and ${byStaff(sql`sl.employee_id`, p)}))`
+    : ofTicket(ticket, p);
 
 /** Every line of closed tickets and every refund. `held` keeps gift cards and credit, which are not sales. */
 export function facts(p: ReportParams, options: { held?: boolean } = {}): SQL {
@@ -74,7 +85,7 @@ export function facts(p: ReportParams, options: { held?: boolean } = {}): SQL {
               (case when l.kind in ${OWN} then t.services_tax when l.kind = 'product' then t.tax_amount - t.services_tax else 0 end)::numeric as tax,
               case when l.taxable and l.kind not in ('gift_card', 'credit') then (l.qty * l.unit_price - l.discount)::numeric else 0 end as taxed
             from clinic.ticket_lines l join clinic.tickets t on t.id = l.ticket_id
-            where t.status = 'closed' and ${within(sql`t.closed_at`, p)}
+            where t.status = 'closed' and ${within(sql`t.closed_at`, p)} and ${atClinic(sql`t.branch_id`, p)}
           ) a
         ) b
       ) s
@@ -83,7 +94,7 @@ export function facts(p: ReportParams, options: { held?: boolean } = {}): SQL {
         l.service_id, l.package_id, l.item_id, l.membership_plan_id, l.name, -r.qty::numeric, -r.net::numeric, 0, t.sale_id, false, 0,
         -r.net::numeric, -r.tax::numeric, r.reason
       from clinic.refunds r join clinic.tickets t on t.id = r.ticket_id join clinic.ticket_lines l on l.id = r.line_id
-      where t.status = 'closed' and ${within(sql`r.created_at`, p)}
+      where t.status = 'closed' and ${within(sql`r.created_at`, p)} and ${atClinic(sql`t.branch_id`, p)}
     ) x
     where ${kinds} and ${byStaff(sql`x.employee_id`, p)}
   )`;

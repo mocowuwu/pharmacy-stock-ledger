@@ -9,7 +9,7 @@ import { productOrdering } from "@/lib/dal/clinic/orders";
 import { witnessOptions } from "@/lib/dal/disposal";
 import { requirePermission } from "@/lib/dal/session";
 import { getSettings } from "@/lib/dal/settings";
-import { batchesForItem, movementsForItem } from "@/lib/dal/stock";
+import { batchesForItem, movementsForItem, onHandElsewhere } from "@/lib/dal/stock";
 import { daysUntilExpiry, formatDateTime, formatExpiry, today } from "@/lib/format/date";
 import { isUuid } from "@/lib/format/ids";
 import { formatMoney } from "@/lib/format/money";
@@ -34,8 +34,8 @@ export default async function ProductPage({ params }: PageProps<"/clinic/product
   const [t, locale, item] = [await getTranslations(), (await getLocale()) as "id" | "en", await getItem(id)];
   if (!item) notFound();
   const may = (permission: Permission) => can(session.grant, permission);
-  const [batches, stock, categories, movements, witnesses, settings] = await Promise.all([
-    batchesForItem(id), productOrdering(id), listCategories(), movementsForItem(id, 50), may("stock.dispose") ? witnessOptions() : null, getSettings(),
+  const [batches, stock, categories, movements, witnesses, settings, elsewhere] = await Promise.all([
+    batchesForItem(id), productOrdering(id), listCategories(), movementsForItem(id, 50), may("stock.dispose") ? witnessOptions() : null, getSettings(), onHandElsewhere(id),
   ]);
   const flags = moduleFlags(settings);
   const [manage, cost] = [may("clinic.manage"), may("reports.financial")];
@@ -70,6 +70,7 @@ export default async function ProductPage({ params }: PageProps<"/clinic/product
                 supplier: b.supplierName, status: t(`batchStatus.${b.status}`), faint: b.status !== "active", cost: cost ? formatMoney(b.unitCost) : null,
               }))}
             />
+            {elsewhere.length > 0 && <p className="px-3 pt-2 pb-1 text-sm text-muted">{t("transfers.elsewhere", { list: elsewhere.map((e) => `${e.clinic} ${e.qty}`).join(" · ") })}</p>}
           </div>
         </Panel>
         {manage && item.status === "active" && (

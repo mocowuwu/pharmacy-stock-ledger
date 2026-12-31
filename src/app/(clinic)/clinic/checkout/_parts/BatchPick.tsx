@@ -13,8 +13,10 @@ type Batch = { id: string; lot: string | null; expiresOn: string; qty: number };
  * Which box is about to leave: the first to expire, to be checked against the
  * one in hand. Whoever may can take another, and then says why.
  */
-export function BatchPick({ itemId, batchId, reason, mayChoose, onChange }: {
+export function BatchPick({ itemId, clinicId, batchId, reason, mayChoose, onChange }: {
   itemId: string;
+  /** The ticket's clinic: its shelf, whichever one is open. */
+  clinicId: string;
   batchId: string | null;
   reason: string;
   mayChoose: boolean;
@@ -25,9 +27,9 @@ export function BatchPick({ itemId, batchId, reason, mayChoose, onChange }: {
   const [batches, setBatches] = useState<Batch[]>([]);
   useEffect(() => {
     let live = true;
-    void batchesToSellAction(itemId).then((r) => { if (live && r.ok) setBatches(r.data); });
+    void batchesToSellAction(itemId, clinicId).then((r) => { if (live && r.ok) setBatches(r.data); });
     return () => { live = false; };
-  }, [itemId]);
+  }, [itemId, clinicId]);
   if (batches.length === 0) return null;
   const words = (b: Batch) => `${b.lot ?? t("stock.legacyLot")} · ${formatExpiry(b.expiresOn, locale)}`;
   const label = <span className="flex items-center gap-1.5"><Icon name="orders" size={18} /> {t("sell.batch")}</span>;

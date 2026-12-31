@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useTranslations } from "next-intl";
 import { Field, inputClass } from "@/app/(clinic)/_ui/form";
-import { assignLevelAction, saveReportListAction } from "../../../actions";
+import { assignLevelAction, saveReportListAction, saveUserClinicsAction } from "../../../actions";
 import { Check, Radios } from "../../../../_ui/fields";
 import { SaveLine } from "../../../../_ui/OptionForm";
 import { Panel } from "../../../../_ui/parts";
@@ -13,19 +13,27 @@ import { AccessEditor } from "../../access/Editor";
 type Group = { key: string; label: string; reports: Array<{ id: string; name: string }> };
 
 /** A level shared with others, or a list of their own; and which reports, out of those either allows. */
-export function AccessForm({ userId, levelId, permissions, levels, reports, groups }: {
+export function AccessForm({ userId, levelId, permissions, levels, reports, groups, places, opens, yours }: {
   userId: string; levelId: string | null; permissions: string[]; levels: Array<{ id: string; name: string }>; reports: string[] | null; groups: Group[];
+  /** Every clinic, when there are several; those this account opens; and those whoever is looking may hand out. */
+  places: Array<{ id: string; name: string }>; opens: string[]; yours: string[];
 }) {
   const t = useTranslations();
   const [level, setLevel] = useState(levelId ?? "");
   const [own, setOwn] = useState(permissions);
   const [list, setList] = useState(reports);
-  const [dirty, setDirty] = useState({ access: false, reports: false });
+  const [at, setAt] = useState(opens);
+  const [dirty, setDirty] = useState({ access: false, reports: false, places: false });
   const save = async () => {
     if (dirty.access) {
       const r = await assignLevelAction({ userId, levelId: level || null, ...(level ? null : { permissions: own }) });
       if (!r.ok) return r;
-      setDirty({ access: false, reports: dirty.reports });
+      setDirty({ ...dirty, access: false });
+    }
+    if (dirty.places) {
+      const r = await saveUserClinicsAction(userId, at);
+      if (!r.ok) return r;
+      setDirty({ ...dirty, access: false, places: false });
     }
     return dirty.reports ? saveReportListAction(userId, list) : { ok: true as const };
   };
@@ -44,8 +52,18 @@ export function AccessForm({ userId, levelId, permissions, levels, reports, grou
         </div>
       </Panel>
       {level === "" && <AccessEditor value={own} onChange={(next) => { setOwn(next); setDirty({ ...dirty, access: true }); }} />}
+      {places.length > 1 && (
+        <Panel title={t("clinic.branch.opens")}>
+          <div className="px-5 pb-4">
+            <p className="mb-1 text-sm">{t("clinic.branch.opensHint")}</p>
+            <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
+              {places.map((p) => <Check key={p.id} checked={at.includes(p.id)} disabled={!yours.includes(p.id)} onChange={(on) => { setAt(on ? [...at, p.id] : at.filter((id) => id !== p.id)); setDirty({ ...dirty, places: true }); }}>{p.name}</Check>)}
+            </div>
+          </div>
+        </Panel>
+      )}
       <ReportList value={list} groups={groups} onChange={(next) => { setList(next); setDirty({ ...dirty, reports: true }); }} />
-      <SaveLine dirty={dirty.access || dirty.reports} save={save} onSaved={() => setDirty({ access: false, reports: false })} />
+      <SaveLine dirty={dirty.access || dirty.reports || dirty.places} disabled={at.length === 0} save={save} onSaved={() => setDirty({ access: false, reports: false, places: false })} />
     </>
   );
 }

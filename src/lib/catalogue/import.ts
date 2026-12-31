@@ -333,6 +333,8 @@ export type CommitResult = {
 export async function commitImportRows(
   tx: Executor,
   actorId: string,
+  /** Whose shelf the opening stock goes on. The items themselves are everybody's. */
+  branchId: string,
   rows: ValidatedItemRow[],
 ): Promise<CommitResult> {
   const itemIds: string[] = [];
@@ -376,6 +378,7 @@ export async function commitImportRows(
 
     if (row.batch) {
       const { batchId } = await receiveStock(tx, {
+        branchId,
         itemId: created.id,
         lotNumber: row.batch.lotNumber,
         expiryDate: row.batch.expiryDate,

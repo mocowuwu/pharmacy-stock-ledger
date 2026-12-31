@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { createTestDb, violatedConstraint, type TestDb } from "./helpers/db";
 import { seedClinic } from "./helpers/clinic";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import {
   clientAccounts, clientLinks, clients, clinicEmployees, clinicImages, clinicSettings, formFiles, forms, giftCardOrders, giftCards, messages, reviews, sales, settings, ticketLines, ticketLog, ticketPayments, tickets, waitlist,
 } from "@/db/schema";
@@ -35,7 +36,7 @@ const code = (run: Promise<unknown>) => run.then(() => "no refusal", (e: { code?
 const actor = () => ({ id: c.ownerId, mayPrice: true, maySell: true });
 let next = 20;
 async function visit(clientId: string, day = addDays(today(), next++), minute = 600) {
-  const [row] = await inTx((tx) => saveAppointment(tx, { clientId, day, lines: [{ serviceId, employeeId: c.dewi, startMinute: minute, durationMinutes: 60 }] }, { id: c.ownerId, mayPrice: true }));
+  const [row] = await inTx((tx) => saveAppointment(tx, { branchId: MAIN_BRANCH_ID, clientId, day, lines: [{ serviceId, employeeId: c.dewi, startMinute: minute, durationMinutes: 60 }] }, { id: c.ownerId, mayPrice: true }));
   return row.id;
 }
 const status = async (id: string) => (await db.select().from(tickets).where(eq(tickets.id, id)))[0];
@@ -166,7 +167,7 @@ describe("online requests", () => {
 
 describe("the reception tablet", () => {
   it("works only while its key does", async () => {
-    const { id, token } = await createKiosk(ex(), "Reception", c.ownerId);
+    const { id, token } = await createKiosk(ex(), "Reception", MAIN_BRANCH_ID, c.ownerId);
     expect(await kioskOf(ex(), token)).toMatchObject({ id });
     expect(await kioskOf(ex(), `${token}x`)).toBeNull();
     await revokeKiosk(ex(), id);
@@ -178,25 +179,25 @@ describe("the reception tablet", () => {
     // Any hour of today, so the test does not depend on when it runs.
     const at = instantAt(today(), 720, pharmacyTimezone());
     for (const id of [mine, theirs]) await db.update(tickets).set({ startsAt: at, endsAt: new Date(at.getTime() + 3_600_000) }).where(eq(tickets.id, id));
-    const seen = await kioskVisits(ex(), "0812 0000 1111");
+    const seen = await kioskVisits(ex(), MAIN_BRANCH_ID, "0812 0000 1111");
     expect(seen.map((v) => v.id)).toContain(mine);
     expect(seen.map((v) => v.id)).not.toContain(theirs);
     expect(seen.every((v) => v.firstName === "Sari")).toBe(true);
     expect(Object.keys(seen[0]).sort()).toEqual(["firstName", "id", "services", "startsAt", "status"]);
-    expect(await code(inTx((tx) => kioskArrive(tx, theirs, "081200001111")))).toBe("ticket_not_found");
-    await inTx((tx) => kioskArrive(tx, mine, "081200001111"));
+    expect(await code(inTx((tx) => kioskArrive(tx, MAIN_BRANCH_ID, theirs, "081200001111")))).toBe("ticket_not_found");
+    await inTx((tx) => kioskArrive(tx, MAIN_BRANCH_ID, mine, "081200001111"));
     expect((await status(mine)).status).toBe("checked_in");
   });
 
   it("follows the setting on people without an appointment", async () => {
     await saveOptions(ex(), "kiosk", { walkIns: "waitlist", prices: false } as never, c.ownerId);
     const person = { firstName: "Joko", phone: "081200005555", serviceId, employeeId: null };
-    expect(await code(inTx((tx) => kioskWalkIn(tx, { ...person, as: "book" })))).toBe("kiosk_off");
-    const waiting = await inTx((tx) => kioskWalkIn(tx, { ...person, as: "waitlist" }));
+    expect(await code(inTx((tx) => kioskWalkIn(tx, MAIN_BRANCH_ID, { ...person, as: "book" })))).toBe("kiosk_off");
+    const waiting = await inTx((tx) => kioskWalkIn(tx, MAIN_BRANCH_ID, { ...person, as: "waitlist" }));
     expect((await db.select().from(waitlist).where(eq(waitlist.id, waiting.id)))[0]).toMatchObject({ serviceId, createdBy: null });
-    expect((await kioskCatalogue(ex())).services.every((s) => s.price === null)).toBe(true);
+    expect((await kioskCatalogue(ex(), MAIN_BRANCH_ID)).services.every((s) => s.price === null)).toBe(true);
     await saveOptions(ex(), "kiosk", { walkIns: "off" } as never, c.ownerId);
-    expect(await code(inTx((tx) => kioskWalkIn(tx, { ...person, as: "waitlist" })))).toBe("kiosk_off");
+    expect(await code(inTx((tx) => kioskWalkIn(tx, MAIN_BRANCH_ID, { ...person, as: "waitlist" })))).toBe("kiosk_off");
   });
 });
 
@@ -215,8 +216,8 @@ describe("gift cards ordered online", () => {
     const placed = await order({ recipientName: "Rina", recipientEmail: "rina@example.com", message: "Happy birthday" });
     expect(placed.orderNumber).toMatch(/^GO-\d{6}-001$/u);
     expect(await db.$count(giftCards)).toBe(0);
-    const paid = await inTx((tx) => payGiftOrder(tx, { orderId: placed.id, tender: "transfer" }, actor()));
-    expect(await code(inTx((tx) => payGiftOrder(tx, { orderId: placed.id, tender: "transfer" }, actor())))).toBe("order_decided");
+    const paid = await inTx((tx) => payGiftOrder(tx, { branchId: MAIN_BRANCH_ID, orderId: placed.id, tender: "transfer" }, actor()));
+    expect(await code(inTx((tx) => payGiftOrder(tx, { branchId: MAIN_BRANCH_ID, orderId: placed.id, tender: "transfer" }, actor())))).toBe("order_decided");
     expect(await code(inTx((tx) => cancelGiftOrder(tx, placed.id, c.ownerId)))).toBe("order_decided");
     const [card] = await db.select().from(giftCards);
     expect(card).toMatchObject({ code: paid.code, expiresOn: addDays(today(), 30) });

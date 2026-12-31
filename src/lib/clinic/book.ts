@@ -9,6 +9,7 @@ import {
   clinicShiftDays,
   clinicShifts,
   resources,
+  serviceBranches,
   serviceEmployees,
   serviceResources,
   services,
@@ -21,6 +22,7 @@ import {
   waitlist,
 } from "@/db/schema";
 import { addDay, instantAt, isoWeekday, localDay } from "@/lib/attendance/schedule";
+import { allBranches } from "@/lib/branches/branches";
 import { pharmacyTimezone, today } from "@/lib/format/date";
 import { lockNumberSeries } from "@/lib/stock/numbering";
 import { ClinicError } from "./errors";
@@ -76,6 +78,8 @@ export type BookingLine = {
 
 export type BookingInput = {
   ticketId?: string | null;
+  /** Where it takes place. Another one than the ticket's own moves it there. */
+  branchId: string;
   clientId: string | null;
   day: string;
   lines: BookingLine[];
@@ -235,17 +239,23 @@ export async function loadBusy(
   ];
 }
 
-export type DayShift = Shift | null;
+/** Somebody's hours on a day, and the clinic they work them at. */
+export type DayShift = (Shift & { branchId: string }) | null;
 
-/** Each person's working hours on each day asked for: the date's own row, or the week's. */
+/**
+ * Each person's working hours on each day asked for: the date's own row, or the
+ * week's. A row says which clinic it is at, or it is the one they belong to;
+ * nobody is at two on one day.
+ */
 export async function loadShifts(
   tx: Database,
   days: readonly string[],
 ): Promise<(userId: string, day: string) => DayShift> {
-  const [week, closed, exceptions] = await Promise.all([
+  const [people, week, closed, exceptions] = await Promise.all([
+    tx.select({ id: clinicEmployees.userId, branchId: clinicEmployees.branchId }).from(clinicEmployees),
     tx.select().from(clinicShifts),
     days.length
-      ? tx.select({ day: closedDays.day }).from(closedDays).where(inArray(closedDays.day, [...days]))
+      ? tx.select({ day: closedDays.day, branchId: closedDays.branchId }).from(closedDays).where(inArray(closedDays.day, [...days]))
       : Promise.resolve([]),
     days.length
       ? tx.select().from(clinicShiftDays).where(inArray(clinicShiftDays.day, [...days]))
@@ -253,24 +263,63 @@ export async function loadShifts(
   ]);
   const byWeekday = new Map(week.map((r) => [`${r.userId}|${r.weekday}`, r]));
   const byDay = new Map(exceptions.map((r) => [`${r.userId}|${r.day}`, r]));
-  const shut = new Set(closed.map((c) => c.day));
-  const hours = (r: { startMinute: number | null; endMinute: number | null; breakStart: number | null; breakEnd: number | null }): DayShift =>
-    r.startMinute == null ? null : { start: r.startMinute, end: r.endMinute!, breakStart: r.breakStart, breakEnd: r.breakEnd };
+  const home = new Map(people.map((p) => [p.id, p.branchId]));
+  const shut = new Set(closed.map((c) => `${c.branchId}|${c.day}`));
   return (userId, day) => {
-    if (shut.has(day)) return null;
     const row = byDay.get(`${userId}|${day}`) ?? byWeekday.get(`${userId}|${isoWeekday(day)}`);
-    return row ? hours(row) : null;
+    const branchId = row?.branchId ?? home.get(userId);
+    if (!row || row.startMinute == null || !branchId || shut.has(`${branchId}|${day}`)) return null;
+    return { start: row.startMinute, end: row.endMinute!, breakStart: row.breakStart, breakEnd: row.breakEnd, branchId };
   };
 }
 
-/** Who may do which services, and which rooms each needs. No rows means no limit. */
-export async function loadLimits(tx: Database, serviceIds: readonly string[]) {
+/** The same, for one clinic: a day spent at another one is a day off here. */
+export function shiftsAt(shiftOf: (userId: string, day: string) => DayShift, branchId: string) {
+  return (userId: string, day: string): DayShift => {
+    const shift = shiftOf(userId, day);
+    return shift?.branchId === branchId ? shift : null;
+  };
+}
+
+/**
+ * Everybody who works at a clinic: it is the one they belong to, or their week
+ * or a day still to come puts them there.
+ */
+export async function staffAt(tx: Database, branchId: string): Promise<Set<string>> {
+  const rows = await tx
+    .select({ id: clinicEmployees.userId })
+    .from(clinicEmployees)
+    .where(
+      or(
+        eq(clinicEmployees.branchId, branchId),
+        sql`exists (select 1 from ${clinicShifts} w where w.user_id = "clinic"."employees"."user_id" and w.branch_id = ${branchId})`,
+        sql`exists (select 1 from ${clinicShiftDays} d where d.user_id = "clinic"."employees"."user_id" and d.branch_id = ${branchId} and d.day >= ${today()})`,
+      ),
+    );
+  return new Set(rows.map((row) => row.id));
+}
+
+/** The services one clinic does. One that names no clinic is done at every one. */
+export async function servicesAt(tx: Database, branchId: string): Promise<(serviceId: string) => boolean> {
+  const rows = await tx.select().from(serviceBranches);
+  const named = new Set(rows.map((row) => row.serviceId));
+  const here = new Set(rows.filter((row) => row.branchId === branchId).map((row) => row.serviceId));
+  return (id) => !named.has(id) || here.has(id);
+}
+
+/**
+ * Who may do which services, and which rooms each needs. No rows means no limit.
+ * With a clinic, only its own rooms can be used; a service that needs a room
+ * still needs one where there is none, so nobody books the laser at the clinic
+ * without one.
+ */
+export async function loadLimits(tx: Database, serviceIds: readonly string[], branchId?: string) {
   if (serviceIds.length === 0) return { people: new Map<string, string[]>(), rooms: new Map<string, string[]>() };
-  const [people, staff, rooms] = await Promise.all([
+  const [people, staff, allRooms] = await Promise.all([
     tx.select().from(serviceEmployees).where(inArray(serviceEmployees.serviceId, [...serviceIds])),
     tx.select({ id: clinicEmployees.userId, services: clinicEmployees.services }).from(clinicEmployees),
     tx
-      .select({ serviceId: serviceResources.serviceId, resourceId: resources.id })
+      .select({ serviceId: serviceResources.serviceId, resourceId: resources.id, branchId: resources.branchId })
       .from(serviceResources)
       .innerJoin(resources, eq(resources.id, serviceResources.resourceId))
       .where(and(inArray(serviceResources.serviceId, [...serviceIds]), isNull(resources.archivedAt)))
@@ -290,10 +339,11 @@ export async function loadLimits(tx: Database, serviceIds: readonly string[]) {
       if (named.has(id) || able.length < staff.length) named.set(id, able);
     }
   }
-  return {
-    people: named,
-    rooms: group(rooms, (r) => r.serviceId, (r) => r.resourceId),
-  };
+  const rooms = group(allRooms, (r) => r.serviceId, (r) => r.resourceId);
+  if (branchId) {
+    for (const [service, ids] of rooms) rooms.set(service, ids.filter((id) => allRooms.some((r) => r.resourceId === id && r.branchId === branchId)));
+  }
+  return { people: named, rooms };
 }
 
 /** Whether a room can be used for the whole of a stretch. No hours means always. */
@@ -356,6 +406,7 @@ async function planDay(
     resources: Map<string, { name: string; hours: WeekHours | null }>;
     limits: Awaited<ReturnType<typeof loadLimits>>;
     shiftOf: (userId: string, day: string) => DayShift;
+    clinics: Map<string, string>;
     rules: RuleSet;
     now: { instant: Date; day: string };
   },
@@ -374,8 +425,10 @@ async function planDay(
   const taken: Busy[] = [];
   const lines = input.lines.map((line, i): PlannedLine => {
     const service = context.serviceRows.get(line.serviceId)!;
-    const rooms = context.limits.rooms.get(line.serviceId) ?? [];
+    const rooms = context.limits.rooms.get(line.serviceId);
     const people = context.limits.people.get(line.serviceId);
+    const shift = context.shiftOf(line.employeeId, day);
+    const here = shift?.branchId === input.branchId;
     // The first and last services carry the preparation and cleaning time, and
     // the room is kept for it.
     const held = {
@@ -384,7 +437,9 @@ async function planDay(
     };
     const endMinute = line.startMinute + line.durationMinutes;
     const open = (id: string) => roomOpen(context.resources.get(id)?.hours, day, line.startMinute, endMinute);
-    const resourceId = line.resourceId || pickResource(rooms.filter(open), [...busy, ...taken], held);
+    // A room of the clinic it is moving away from is no room here.
+    const asked = line.resourceId && context.resources.has(line.resourceId) ? line.resourceId : null;
+    const resourceId = asked || pickResource((rooms ?? []).filter(open), [...busy, ...taken], held);
     if (resourceId) {
       taken.push({ ...held, kind: "ticket", employeeId: null, resourceId });
     }
@@ -399,9 +454,10 @@ async function planDay(
       resourceId,
       resourceName: resourceId ? (context.resources.get(resourceId)?.name ?? null) : null,
       resourceClosed: resourceId != null && !open(resourceId),
-      needsResource: rooms.length > 0,
+      needsResource: rooms != null,
       allowed: !people || people.includes(line.employeeId),
-      shift: context.shiftOf(line.employeeId, day),
+      shift: here ? shift : null,
+      elsewhere: shift && !here ? context.clinics.get(shift.branchId) : null,
       input: line,
       service,
     };
@@ -434,19 +490,29 @@ export async function saveAppointment(tx: Database, input: BookingInput, actor: 
   }
   // The ticket before the day, here and in `moveAppointment`: two people
   // changing one appointment must queue in the same order or deadlock.
-  if (input.ticketId) await lockOpenTicket(tx, input.ticketId);
+  const before = input.ticketId ? await lockOpenTicket(tx, input.ticketId) : null;
+  if (before && before.branchId !== input.branchId) await moveClinic(tx, before);
   const settings = await loadSettings(tx);
 
   const serviceIds = [...new Set(input.lines.map((l) => l.serviceId))];
-  const [serviceRows, employees, resourceRows, limits] = await Promise.all([
+  const [serviceRows, employees, resourceRows, limits, clinics, doneHere, kept] = await Promise.all([
     tx.select().from(services).where(inArray(services.id, serviceIds)),
     tx.select().from(clinicEmployees),
-    tx.select().from(resources),
-    loadLimits(tx, serviceIds),
+    tx.select().from(resources).where(eq(resources.branchId, input.branchId)),
+    loadLimits(tx, serviceIds, input.branchId),
+    allBranches(tx),
+    servicesAt(tx, input.branchId),
+    // What a visit is already for stays bookable where it already is.
+    before?.branchId === input.branchId
+      ? tx.select({ id: ticketLines.serviceId }).from(ticketLines).where(eq(ticketLines.ticketId, before.id))
+      : Promise.resolve([]),
   ]);
   const byId = new Map(serviceRows.map((s) => [s.id, s]));
   const active = new Map(employees.filter((e) => e.active).map((e) => [e.userId, e.displayName]));
   if (serviceIds.some((id) => !byId.has(id))) throw new ClinicError("service_not_found");
+  if (!clinics.some((c) => c.id === input.branchId)) throw new ClinicError("branch_not_found");
+  const absent = serviceIds.find((id) => !doneHere(id) && !kept.some((line) => line.id === id));
+  if (absent) throw new ClinicError("service_not_here", { service: byId.get(absent)!.name });
   if (input.lines.some((l) => !active.has(l.employeeId))) throw new ClinicError("employee_not_found");
   if (input.clientId) {
     const [client] = await tx
@@ -481,6 +547,7 @@ export async function saveAppointment(tx: Database, input: BookingInput, actor: 
     resources: new Map(resourceRows.map((r) => [r.id, { name: r.name, hours: r.hours }])),
     limits,
     shiftOf: await loadShifts(tx, every),
+    clinics: new Map(clinics.map((c) => [c.id, c.name])),
     rules: ruleSet(settings),
     now,
   };
@@ -514,6 +581,16 @@ export async function saveAppointment(tx: Database, input: BookingInput, actor: 
       .where(and(eq(waitlist.id, input.waitlistId), eq(waitlist.status, "waiting")));
   }
   return saved;
+}
+
+/**
+ * Lets an open visit go to another clinic. Money already taken for it is in
+ * this one's drawer and its figures, so that has to be settled here first; a
+ * batch picked off this shelf is not on the other.
+ */
+async function moveClinic(tx: Database, ticket: { id: string }) {
+  if ((await tx.$count(ticketPayments, eq(ticketPayments.ticketId, ticket.id))) > 0) throw new ClinicError("move_has_payment");
+  await tx.update(ticketLines).set({ batchId: null, batchReason: null }).where(eq(ticketLines.ticketId, ticket.id));
 }
 
 /** Puts the later days of an appointment on the book, in place of the ones it held before. */
@@ -607,6 +684,7 @@ export async function writeAppointment(
       0,
     );
   const fields: Partial<typeof tickets.$inferInsert> = {
+    branchId: input.branchId,
     clientId: input.clientId,
     startsAt,
     endsAt,
@@ -720,6 +798,7 @@ export async function moveAppointment(
     tx,
     {
       ticketId: ticket.id,
+      branchId: ticket.branchId,
       clientId: ticket.clientId,
       day: input.day,
       lines: lines.map((l) => ({

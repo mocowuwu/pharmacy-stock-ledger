@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "./helpers/db";
 import { seedClinic } from "./helpers/clinic";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import {
   clinicSettings, giftCards, loyaltyEntries, membershipPeriods, memberships, sales, settings, taxRates, ticketDiscounts,
   ticketLines, tickets,
@@ -203,7 +204,7 @@ async function refusal(run: Promise<unknown>): Promise<string> {
 const did = (serviceId: string, more: object = {}): ExtraLine => ({ kind: "service", serviceId, employeeId: c.dewi, qty: 1, ...more });
 async function desk(clientId: string | null, extras: ExtraLine[], discounts?: Partial<TicketDiscountInput>, who = actor()) {
   return inTx(async (tx) => {
-    const ticket = await openTransaction(tx, { clientId }, c.ownerId);
+    const ticket = await openTransaction(tx, { branchId: MAIN_BRANCH_ID, clientId }, c.ownerId);
     const totals = await saveCheckoutLines(tx, {
       ticketId: ticket.id, services: [], extras, discounts: discounts ? { ...none, ...discounts } : undefined,
     }, who);
@@ -241,6 +242,7 @@ describe("a client's own discount", () => {
     const client = await withDiscount("Bela", 2_000);
     const day = addDays(today(), 9);
     const [visit] = await inTx((tx) => saveAppointment(tx, {
+      branchId: MAIN_BRANCH_ID,
       clientId: client.id, day, lines: [{ serviceId: service.id, employeeId: c.dewi, startMinute: 600, durationMinutes: 60 }],
     }, { id: c.ownerId }));
     expect((await readTotals(ex(), visit.id)).total).toBe(80_000);

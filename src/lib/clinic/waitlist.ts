@@ -11,6 +11,8 @@ export type WaitTime = { day: string; from: number | null; to: number | null };
 
 export type WaitlistInput = {
   id?: string | null;
+  /** Which clinic's list. An entry already there stays on its own. */
+  branchId: string;
   clientId: string;
   serviceId?: string | null;
   /** Null is whoever is free first. */
@@ -39,7 +41,7 @@ export async function saveWaitlist(tx: Database, input: WaitlistInput, actorId: 
     comment: input.comment?.trim().slice(0, 500) || null,
   };
   if (!input.id) {
-    const [row] = await tx.insert(waitlist).values({ ...values, arrivedAt: input.here ? new Date() : null, createdBy: actorId }).returning();
+    const [row] = await tx.insert(waitlist).values({ ...values, branchId: input.branchId, arrivedAt: input.here ? new Date() : null, createdBy: actorId }).returning();
     return row;
   }
   const [before] = await tx.select().from(waitlist).where(and(eq(waitlist.id, input.id), eq(waitlist.status, "waiting"))).for("update");
@@ -66,7 +68,7 @@ export async function waitlistRequest(tx: Database, ticketId: string, actorId: s
   const row = await saveWaitlist(
     tx,
     {
-      clientId: ticket.clientId!, serviceId: line?.serviceId, employeeId: line?.employeeId, comment: ticket.notes,
+      branchId: ticket.branchId, clientId: ticket.clientId!, serviceId: line?.serviceId, employeeId: line?.employeeId, comment: ticket.notes,
       times: ticket.startsAt ? [{ day: localDay(ticket.startsAt, zone), from, to: Math.min(1440, from! + (ticket.endsAt ? Math.round((ticket.endsAt.getTime() - ticket.startsAt.getTime()) / 60_000) : 60)) }] : [],
     },
     actorId,

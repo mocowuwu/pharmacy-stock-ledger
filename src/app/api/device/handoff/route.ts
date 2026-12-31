@@ -29,6 +29,7 @@ export async function GET(request: Request) {
   const { token, expiresAt } = await createSession(user.id, {
     ip: await clientIp(),
     userAgent: (await headers()).get("user-agent"),
+    branchId: device.branchId,
   });
   await setSessionCookie(token, expiresAt);
   (await cookies()).set(LOCALE_COOKIE, user.locale, {

@@ -18,10 +18,14 @@ export type ReportCategory = (typeof REPORT_CATEGORIES)[number];
 
 /** `ahead` looks forward from today, `now` is how things stand and takes no dates. */
 export type ReportPeriod = "past" | "ahead" | "now";
-export type ReportFilter = "employee" | "category" | "itemCategory" | "branch";
-type Entry = { category: ReportCategory; period?: ReportPeriod; filters?: readonly ReportFilter[]; needs?: readonly Permission[] };
+export type ReportFilter = "employee" | "category" | "itemCategory";
+type Entry = {
+  category: ReportCategory; period?: ReportPeriod; filters?: readonly ReportFilter[]; needs?: readonly Permission[];
+  /** About something all the clinics share -- clients, balances, one payroll -- so it is never narrowed to one of them. */
+  shared?: boolean;
+};
 
-const STAFF = ["employee", "branch"] as const;
+const STAFF = ["employee"] as const;
 const COST = ["clinic.reports", "reports.financial"] as const;
 
 const entries = {
@@ -42,29 +46,29 @@ const entries = {
   promotions: { category: "sales" },
   ticket_referrals: { category: "sales", filters: STAFF },
   deposits: { category: "sales" },
-  memberships: { category: "sales" },
+  memberships: { shared: true, category: "sales" },
   package_sales: { category: "sales", filters: STAFF },
   ended_tickets: { category: "sales", filters: STAFF },
 
-  new_clients: { category: "clients" },
+  new_clients: { shared: true, category: "clients" },
   new_client_survey: { category: "clients", filters: STAFF },
   client_spending: { category: "clients", filters: STAFF },
   items_sold: { category: "clients", filters: STAFF },
-  not_returning: { category: "clients", period: "now" },
+  not_returning: { shared: true, category: "clients", period: "now" },
   no_shows: { category: "clients", filters: STAFF },
-  balances: { category: "clients", period: "now" },
-  points: { category: "clients", period: "now" },
-  heard_from: { category: "clients" },
-  client_referrals: { category: "clients" },
-  bad_contacts: { category: "clients", period: "now" },
+  balances: { shared: true, category: "clients", period: "now" },
+  points: { shared: true, category: "clients", period: "now" },
+  heard_from: { shared: true, category: "clients" },
+  client_referrals: { shared: true, category: "clients" },
+  bad_contacts: { shared: true, category: "clients", period: "now" },
   cancelled_online: { category: "clients", filters: STAFF },
 
-  service_statistics: { category: "services", filters: ["employee", "category", "branch"] },
+  service_statistics: { category: "services", filters: ["employee", "category"] },
   services_by_category: { category: "services", filters: STAFF },
-  services_by_category_day: { category: "services", filters: ["employee", "category", "branch"] },
-  prepaid_balances: { category: "services", period: "now" },
+  services_by_category_day: { category: "services", filters: ["employee", "category"] },
+  prepaid_balances: { shared: true, category: "services", period: "now" },
 
-  product_statistics: { category: "products", filters: ["employee", "itemCategory", "branch"] },
+  product_statistics: { category: "products", filters: ["employee", "itemCategory"] },
   products_by_category: { category: "products", filters: STAFF },
   shelf_by_supplier: { category: "products", period: "now" },
   supplies_used: { category: "products" },
@@ -73,17 +77,17 @@ const entries = {
   percentage_booked: { category: "employees", filters: STAFF },
   hours_by_category: { category: "employees", filters: STAFF },
   employee_clients: { category: "employees", filters: STAFF },
-  hours_worked: { category: "employees", filters: STAFF },
+  hours_worked: { shared: true, category: "employees", filters: STAFF },
   tips: { category: "employees", filters: STAFF },
   returns: { category: "employees", filters: STAFF },
-  commission: { category: "employees", filters: STAFF, needs: ["clinic.payroll"] },
+  commission: { shared: true, category: "employees", filters: STAFF, needs: ["clinic.payroll"] },
 
   gift_sales: { category: "giftCards" },
   gift_sales_by_month: { category: "giftCards" },
   gift_redeemed: { category: "giftCards" },
   gift_redeemed_by_month: { category: "giftCards" },
-  gift_unused: { category: "giftCards" },
-  gift_outstanding: { category: "giftCards", period: "now" },
+  gift_unused: { shared: true, category: "giftCards" },
+  gift_outstanding: { shared: true, category: "giftCards", period: "now" },
 
   online_income: { category: "online", filters: STAFF },
   online_by_employee: { category: "online", filters: STAFF },
@@ -93,14 +97,14 @@ const entries = {
   profit_loss: { category: "accounting", needs: COST },
   ledger: { category: "accounting", needs: COST },
 
-  campaign_results: { category: "marketing" },
+  campaign_results: { shared: true, category: "marketing" },
 } as const satisfies Record<string, Entry>;
 
 export type ClinicReportKey = keyof typeof entries;
 export const CLINIC_REPORTS = Object.keys(entries) as ClinicReportKey[];
 export const reportEntry = (key: ClinicReportKey): Required<Entry> => {
   const entry: Entry = entries[key];
-  return { period: "past", filters: [], needs: ["clinic.reports"], ...entry };
+  return { period: "past", filters: [], needs: ["clinic.reports"], shared: false, ...entry };
 };
 export const isClinicReport = (key: string): key is ClinicReportKey => Object.hasOwn(entries, key);
 

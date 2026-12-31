@@ -5,6 +5,8 @@ import { getDb } from "@/db";
 import { sessions, userPermissions, users } from "@/db/schema";
 import { assertPermission } from "./session";
 import { recordAudit } from "@/lib/audit";
+import { letIn } from "@/lib/branches/access";
+import type { Database } from "@/db/client";
 import { leaveLevelIfDifferent } from "@/lib/clinic/access";
 import { generateTemporaryPassword, hashPassword } from "@/lib/auth/password";
 import {
@@ -180,6 +182,8 @@ export async function createUser(input: NewUserInput) {
         })),
       );
     }
+    // They start at the clinic they were added in.
+    await letIn(tx as unknown as Database, user.id, session.branch.id, true);
     return user;
   });
 

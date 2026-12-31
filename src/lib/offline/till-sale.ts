@@ -120,6 +120,8 @@ export async function bookTillSale(
   try {
     const result = await db.transaction(async (tx) => {
       const booked = await commitSale(tx as unknown as Database, {
+        // Where the phone stands, not where the cashier is based.
+        branchId: device.branchId,
         actorId: cashier.id,
         actorIsPharmacist: cashier.isPharmacist,
         lines: sale.lines.map((l) => ({ itemId: l.itemId, qty: l.qty, unitPrice: l.unitPrice })),

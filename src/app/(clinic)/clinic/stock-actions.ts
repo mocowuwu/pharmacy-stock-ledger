@@ -13,6 +13,7 @@ import * as offline from "@/lib/dal/offline";
 import * as panel from "@/lib/dal/panel";
 import * as sales from "@/lib/dal/sales";
 import * as stock from "@/lib/dal/stock";
+import * as transfers from "@/lib/dal/transfers";
 import { historyFileToCsv } from "@/lib/history/import";
 import type { RawPanelInput } from "@/lib/panel/entries";
 import { receiveLineInput } from "@/lib/stock/validation";
@@ -133,6 +134,20 @@ export async function cancelCountAction(id: string) {
 }
 export async function disposeAction(input: Args<typeof createDisposal>[0]) {
   return change(async () => (await createDisposal(input)).disposalNumber);
+}
+
+/* ---- between two locations */
+export async function findToSendAction(text: string) {
+  return attempt(() => transfers.findToSend(text));
+}
+export async function sendTransferAction(input: Args<typeof transfers.createTransfer>[0]) {
+  return change(() => transfers.createTransfer(input));
+}
+export async function receiveTransferAction(id: string) {
+  return change(async () => void (await transfers.acceptTransfer(id)));
+}
+export async function cancelTransferAction(id: string, reason: string) {
+  return change(async () => void (await transfers.callBackTransfer(id, reason)));
 }
 
 /* ---- alerts */

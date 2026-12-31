@@ -24,13 +24,15 @@ import { notInCatalogueTag, productName, tableLabels } from "../_ui/labels";
 export async function SalesReport({
   range,
   locale,
+  clinic,
 }: {
   range: DateRange & { preset: Preset | "custom" };
   locale: Locale;
+  clinic?: string | null;
 }) {
   const t = await getTranslations();
   const session = await getCurrentSession();
-  const data = await salesReport(range);
+  const data = await salesReport(range, clinic);
   const { summary: s, previousSummary: p } = data;
   const previous = `${formatDate(data.previousRange.from, locale)} — ${formatDate(data.previousRange.to, locale)}`;
   const versus = (value: string) => t("reports.compare.versus", { value });

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "./helpers/db";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import { batches, categories, items, suppliers, users } from "@/db/schema";
 import { hashPassword } from "@/lib/auth/password";
 import {
@@ -34,6 +35,7 @@ async function makeBatch(opts: {
   // Goes through receiveStock rather than inserting a batch directly, so the
   // tests exercise the same path the receiving screen uses.
   const { batchId } = await receiveStock(ex(), {
+    branchId: MAIN_BRANCH_ID,
     itemId: opts.itemId,
     lotNumber: opts.lot,
     expiryDate: opts.expiry ?? addDays(today(), 365),
@@ -258,13 +260,13 @@ describe("derived quantities", () => {
 
     await makeBatch({ itemId, lot: "OH-1", qty: 30 });
     const second = await makeBatch({ itemId, lot: "OH-2", qty: 70 });
-    expect(await onHand(ex(), itemId)).toBe(100);
+    expect(await onHand(ex(), itemId, MAIN_BRANCH_ID)).toBe(100);
 
     await applyMovement(ex(), {
       batchId: second, type: "sale", qtyDelta: -70, performedBy: userId,
     });
     // A depleted batch stops counting towards on-hand without being deleted.
-    expect(await onHand(ex(), itemId)).toBe(30);
+    expect(await onHand(ex(), itemId, MAIN_BRANCH_ID)).toBe(30);
   });
 
   it("marks a batch depleted at zero and active again when restocked", async () => {

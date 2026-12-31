@@ -10,6 +10,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import { branches } from "./branches";
 import { accountKind, locale, userStatus } from "./enums";
 import { ts } from "./columns";
 
@@ -125,6 +126,11 @@ export const sessions = pgTable(
     revokedAt: ts("revoked_at"),
     ip: text("ip"),
     userAgent: text("user_agent"),
+    /**
+     * The clinic this person has open. On the session rather than in a cookie:
+     * it decides whose shelf a sale comes off, so the browser does not hold it.
+     */
+    branchId: uuid("branch_id").references(() => branches.id),
   },
   (t) => [
     uniqueIndex("sessions_token_hash_idx").on(t.tokenHash),

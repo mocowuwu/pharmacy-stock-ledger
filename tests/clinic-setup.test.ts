@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq, like } from "drizzle-orm";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import { buildXlsx } from "@/lib/format/xlsx";
 import { auditLog, clientNotes, clients, clinicEmployees, serviceCategories, services, users } from "@/db/schema";
 import { NAV, splitNav, USUAL_BAR } from "@/app/(clinic)/_ui/nav";
@@ -30,6 +31,7 @@ afterAll(() => close());
 const run = (table: Table, options: Partial<ImportOptions> & Pick<ImportOptions, "kind">) =>
   db.transaction((tx) =>
     runImport(tx as unknown as Executor, table, { mapping: guessMapping(options.kind, table.header), rule: "skip", dates: "ymd", ...options }, {
+      branchId: MAIN_BRANCH_ID,
       actorId: c.ownerId,
       account: async (inner, { username, fullName }) => {
         const [u] = await inner.insert(users).values({ username, fullName, passwordHash: "x" }).returning({ id: users.id });

@@ -75,7 +75,8 @@
       "dashboards": "Choose what each account sees on its dashboard.",
       "alertRules": "Set what counts as urgent, low or not moving.",
       "attendance": "Staff check-in at every clinic",
-      "clinic": "Appointment book, clients and clinic checkout"
+      "clinic": "Appointment book, clients and clinic checkout",
+      "transfers": "Send stock to another location"
     },
     "openMenu": "Open menu",
     "closeMenu": "Close menu",
@@ -84,7 +85,8 @@
     "dashboards": "Account dashboards",
     "alertRules": "Alert Rules",
     "attendance": "Attendance",
-    "clinic": "Clinic"
+    "clinic": "Clinic",
+    "transfers": "Transfers"
   },
   "auth": {
     "signIn": "Sign in",
@@ -154,7 +156,9 @@
     "adjust": "Adjustment",
     "dispose": "Disposal",
     "treatment": "Used in a treatment",
-    "treatment_void": "Treatment voided"
+    "treatment_void": "Treatment voided",
+    "transfer_out": "Sent to another location",
+    "transfer_in": "Received from another location"
   },
   "batchStatus": {
     "active": "Active",
@@ -359,7 +363,17 @@
     "invalid_cover_days": "Days of cover must be a whole number between 0 and 365.",
     "invalid_alert_rule": "The alert rules are incomplete. Reload the page and try again.",
     "sale_on_clinic_ticket": "This sale is part of a clinic ticket. Void or refund the ticket in the Clinic instead.",
-    "invalid_settings": "One of the settings could not be read. Check what was typed."
+    "invalid_settings": "One of the settings could not be read. Check what was typed.",
+    "transfer_empty": "Add something to send.",
+    "transfer_same_shelf": "Those two locations share one shelf, so there is nothing to move.",
+    "transfer_restricted": "{item} is a narcotic or psychotropic and cannot be moved between locations here.",
+    "transfer_not_here": "One of those batches is not on this location's shelf.",
+    "transfer_not_found": "Transfer not found.",
+    "transfer_decided": "That transfer has already been received or cancelled.",
+    "transfer_clinic": "Choose a location that is still in use.",
+    "branch_not_found": "Location not found.",
+    "branch_not_yours": "You are not assigned to that location.",
+    "branch_not_chosen": "Choose a location first."
   },
   "itemsImport": {
     "title": "Import Catalogue",
@@ -1276,7 +1290,8 @@
     "stock": {
       "adjust": "Adjust quantities",
       "dispose": "Write stock off",
-      "count": "Run a stock count"
+      "count": "Run a stock count",
+      "transfer": "Move stock between locations"
     },
     "suppliers": {
       "manage": "Manage suppliers"
@@ -1391,7 +1406,8 @@
       "app": "The pharmacy on a phone, including a backup till that keeps selling when the server is down.",
       "panel": "For medicine the pharmacy orders on a doctor's behalf.",
       "dashboards": "Choose what each account sees on its dashboard.",
-      "alertRules": "Where you set when an alert appears: how many days before expiry, and when stock counts as low."
+      "alertRules": "Where you set when an alert appears: how many days before expiry, and when stock counts as low.",
+      "transfers": "For stock that goes from one location to another."
     },
     "outro": {
       "title": "That's everything",
@@ -1708,6 +1724,16 @@
             "title": "Print and download",
             "body": "Print, or download Excel or CSV for the same period. The downloads hold every entry, not only what fits on screen."
           }
+        },
+        "transfers": {
+          "new": {
+            "title": "Send stock",
+            "body": "Choose the location, then the products and batches that go in the box."
+          },
+          "list": {
+            "title": "On the way and arrived",
+            "body": "What is waiting to be received here stands first. Open it to receive it or print its list."
+          }
         }
       }
     }
@@ -1790,6 +1816,15 @@
               "2": "Each guide has a \"Show me on screen\" button that walks you through the real screens without saving anything.",
               "3": "The demo pharmacy that comes with a new install is safe to practise on until the owner clears it."
             }
+          },
+          "locations": {
+            "title": "Working at another location",
+            "steps": {
+              "1": "The location you are working in is named at the top of the menu. Stock, sales and reports on every screen are that one's.",
+              "2": "To change it, choose another under Location, just above your name at the bottom of the menu.",
+              "3": "Only the locations the owner gave your account are listed."
+            },
+            "warn": "Check the location before you sell or receive stock. It decides which shelf changes."
           }
         }
       },
@@ -2414,6 +2449,14 @@
               "4": "History goes into the Sales and Gross profit reports but never changes stock. A wrong import can be withdrawn, with a reason."
             },
             "warn": "Only for days before this system was in use. Do not import sales that were already rung up at the till: they would be counted twice."
+          },
+          "locations": {
+            "title": "One location, or all of them",
+            "steps": {
+              "1": "Under the period, choose a location. It starts on the one you are working in.",
+              "2": "All locations adds up every one you may open.",
+              "3": "Printing and downloads follow the same choice, and the name stands at the top of the page."
+            }
           }
         }
       },
@@ -2547,7 +2590,7 @@
               "2": "Open Android app in the menu (under Settings) on the phone, tap Download the app, and install it. Enter the server address that page shows.",
               "3": "Give the phone a name, such as \"HP Kasir\", and choose what it is for: Till for the phone at the counter, Management for everyone else."
             },
-            "tip": "Only one phone should be the Till. It is the only one that keeps a copy for selling offline."
+            "tip": "Only one phone at each location should be the Till. It is the only one that keeps a copy for selling offline."
           },
           "signIn": {
             "title": "Signing in",
@@ -2592,6 +2635,14 @@
               "2": "If a phone is lost or retired, press Revoke. It can no longer sign in or send anything."
             },
             "tip": "Before revoking the Till, let it connect once if you can, so its offline sales reach the server."
+          },
+          "locations": {
+            "title": "Which location a phone sells for",
+            "steps": {
+              "1": "A till phone sells from the stock of one location. Give each location its own till phone.",
+              "2": "Open the clinic, then Settings, Phones & App, and choose the location beside the phone.",
+              "3": "The phone takes over that location's stock the next time it reaches the server."
+            }
           }
         }
       },
@@ -2928,6 +2979,15 @@
               "2": "Press Issue a new password. It is shown once; they choose their own when they sign in.",
               "3": "Somebody who has left is suspended on the same tab. Their name stays on what they did."
             }
+          },
+          "locations": {
+            "title": "Who works where",
+            "steps": {
+              "1": "On the Employment Setup tab, choose the person's Usual Location.",
+              "2": "For a day at another location, choose it beside that day's hours on the Schedule tab.",
+              "3": "On the Employee Access tab, tick which locations they may open. This needs the permission to manage accounts."
+            },
+            "tip": "A person works at one location per day. In the other locations' books that day says where they are."
           }
         }
       },
@@ -2983,6 +3043,17 @@
               "2": "Sample Data empties the sample products before you enter your own. Do this first, never later."
             },
             "warn": "Clearing the sample data empties every product, batch and pharmacy sale, your own included."
+          },
+          "locations": {
+            "title": "Opening another location",
+            "steps": {
+              "1": "Under Settings, Locations, press New Location and fill in its name, address and phone.",
+              "2": "Leave Stock on its own shelf, unless it is a second room beside this one that sells from the same shelf.",
+              "3": "Tick who may open it, and whether clients can book there online.",
+              "4": "Switch to it from the menu under your name, then add its rooms, opening hours and first stock."
+            },
+            "tip": "A service is offered everywhere until you tick locations under Offered At on that service.",
+            "warn": "Clients, prices, minimum stock levels, gift cards and accounts are the same at every location. Only what happens there is kept apart."
           }
         }
       },
@@ -3085,6 +3156,47 @@
               "2": "Download it for Excel, or print it on A4, with the buttons at the top right."
             },
             "warn": "Products sold on clinic tickets are in these reports and in the clinic's own. Do not add the two together."
+          },
+          "transfers": {
+            "title": "Sending stock to another location",
+            "steps": {
+              "1": "Open Transfers in the menu on the left and press Send Stock. Choose the location, the products and the batches.",
+              "2": "It leaves this shelf at once. Print the list and put it in the box.",
+              "3": "At the other location, open the transfer, check the box and press Receive."
+            }
+          }
+        }
+      },
+      "transfers": {
+        "title": "Moving stock between locations",
+        "summary": "Sending medicine to another location, and receiving what arrives.",
+        "sections": {
+          "send": {
+            "title": "Sending stock",
+            "steps": {
+              "1": "Work in the location the stock leaves from. Open Transfers and press Send Stock.",
+              "2": "Choose where it goes, then search for each product.",
+              "3": "Enter how many go from each batch. Compare the lot number with the one on the box.",
+              "4": "Press Send. The stock leaves this shelf at once."
+            },
+            "tip": "Print the transfer and put it in the box. It lists every lot number and has room for two signatures.",
+            "warn": "Expired and quarantined stock cannot be sent, and neither can narcotics or psychotropics."
+          },
+          "receive": {
+            "title": "Receiving what arrives",
+            "steps": {
+              "1": "Work in the location it was sent to and open Transfers. Deliveries to receive stand first.",
+              "2": "Open it and compare the list with what is in the box.",
+              "3": "Press Receive, then Receive again. The stock joins this shelf with the same lot numbers and expiry dates."
+            },
+            "tip": "Something missing or broken? Receive it first, then write that part off under Disposal."
+          },
+          "cancel": {
+            "title": "Calling a delivery back",
+            "steps": {
+              "1": "Before it is received, open the transfer at the location that sent it and press Cancel Transfer.",
+              "2": "Give the reason. Everything goes back to the shelf it came from."
+            }
           }
         }
       }
@@ -3335,7 +3447,7 @@
       "5": "From then on the app opens straight into the pharmacy. Always sign in on the app's own screen, never in a browser."
     },
     "rolesTitle": "Till or management?",
-    "roles": "Only one phone should be the till. It keeps a copy of the medicines, prices and stock so it can sell while the server is down; every other phone or tablet is set up as management and keeps nothing on the device.",
+    "roles": "Only one phone at each location should be the till. It keeps a copy of the medicines, prices and stock so it can sell while the server is down; every other phone or tablet is set up as management and keeps nothing on the device.",
     "offline": "The till must reach the server at least once every 24 hours, and a restart locks it until it does. Offline it can only sell; everything else waits for the server.",
     "guide": "Read the guide",
     "devices": "Phones in use",
@@ -4069,7 +4181,8 @@
       "past": "That time is in the past or too far ahead ({day}).",
       "oddHours": "{subject}: that hour is before 07:00 or after 22:00 ({day}).",
       "limitation": "{subject}: this person does not do that service.",
-      "resource": "{subject}: the room or equipment is not free ({day})."
+      "resource": "{subject}: the room or equipment is not free ({day}).",
+      "elsewhere": "{subject} is working at {elsewhere} that day ({day})."
     },
     "book": {
       "createTitle": "Create Appointment",
@@ -4176,7 +4289,8 @@
       "typeAsk": "Appointment Type?",
       "typeService": "Type Service…",
       "moveStop": "Stop moving",
-      "monthPick": "Choose a month"
+      "monthPick": "Choose a month",
+      "moveClinic": "Moving the visit clears its room."
     },
     "client": {
       "search": "Search name or phone",
@@ -4782,7 +4896,25 @@
       "review_not_allowed": "This client did not say their review may be shown.",
       "batch_gone": "That batch is no longer for sale. Choose another.",
       "batch_reason_required": "Say why the batch that expires first is being skipped.",
-      "batch_not_allowed": "Your account may not choose another batch."
+      "batch_not_allowed": "Your account may not choose another batch.",
+      "branch_not_found": "Location not found.",
+      "branch_not_yours": "You are not assigned to that location.",
+      "service_not_here": "{service} is not offered at this location.",
+      "move_has_payment": "A visit with a deposit or payment cannot move to another location.",
+      "clinic_required": "Choose a location.",
+      "group_two_clinics": "Tickets from two locations cannot be paid together.",
+      "room_has_visits": "{visits, plural, one {# upcoming visit uses} other {# upcoming visits use}} this room. Move them first.",
+      "main_own_shelf": "The main location always has its own shelf.",
+      "shelf_is_shared": "That location shares somebody else's shelf itself. Choose the one it shares.",
+      "shelf_in_use": "Another location uses this location's shelf. Give that one its own shelf first.",
+      "branch_has_stock": "There is still stock here, in {batches, plural, one {# batch} other {# batches}}. Send it to another location or write it off first.",
+      "branch_has_count": "A stock count is still open here. Finish or cancel it first.",
+      "branch_has_transfers": "Stock is still on its way to or from this location. Receive or cancel it first.",
+      "branch_has_visits": "{visits, plural, one {# visit is} other {# visits are}} still open at this location. Finish, cancel or move them first.",
+      "main_stays": "The main location cannot be put away.",
+      "owner_everywhere": "The owner opens every location.",
+      "own_clinics": "Somebody else has to change which locations you may open.",
+      "clinic_needed": "Somebody needs at least one location."
     },
     "page": "Page {page} of {pages}",
     "line": {
@@ -5542,7 +5674,9 @@
       "payTitle": "Payment Details",
       "actionRequired": "Action Required",
       "depositNeeded": "A deposit is required to book your appointment. Your remaining balance will be due at the time of your appointment.",
-      "depositAmount": "Deposit Amount"
+      "depositAmount": "Deposit Amount",
+      "whichClinic": "Where would you like to come?",
+      "otherClinic": "Change Location"
     },
     "dash": {
       "productivity": "Business Productivity",
@@ -5639,8 +5773,8 @@
         "all_employee": "All Employees & Booth Renters",
         "category": "Category",
         "all_category": "All categories",
-        "branch": "Location",
-        "all_branch": "All locations"
+        "clinic": "Location",
+        "all_clinic": "All locations"
       },
       "unknown": "Not recorded",
       "byClient": "The client, online",
@@ -5965,7 +6099,8 @@
         "giftAsOf": "What each card still held at the end of the last day chosen.",
         "profit": "Pay counts on the pay day and expenses on their own date. Other business costs appear only if they were entered under Expenses.",
         "ledger": "Payments wait under \"Paid ahead\" until their ticket is closed. Debits and credits always match.",
-        "campaigns": "A booking counts for a campaign when it was made within {days} days of the message and no later campaign reached that client first."
+        "campaigns": "A booking counts for a campaign when it was made within {days} days of the message and no later campaign reached that client first.",
+        "wagesHome": "Wages are counted at the location each employee belongs to, also for days worked elsewhere."
       },
       "names": {
         "sales_totals": {
@@ -6892,7 +7027,8 @@
         "time": "Time",
         "meeting": "Video link",
         "points": "Points",
-        "link": "Link"
+        "link": "Link",
+        "place": "Address"
       },
       "sample": {
         "client": "Sari",
@@ -6904,7 +7040,8 @@
         "time": "10:00",
         "meeting": "https://meet.example.com/abc",
         "points": "120",
-        "link": "https://clinic.example.com/…"
+        "link": "https://clinic.example.com/…",
+        "place": "Jl. Raya No. 1"
       },
       "view": {
         "waiting": "To send",
@@ -6952,15 +7089,15 @@
       "default": {
         "reminder": {
           "subject": "Your appointment at {clinic}, {date}",
-          "body": "Hello {client},\n\nA reminder of your appointment at {clinic}: {services} on {date} at {time}.\nWith: {employee}\nVideo link: {meeting}\n\n[Confirm or change]({link})\n\nQuestions? Contact us on {phone}."
+          "body": "Hello {client},\n\nA reminder of your appointment at {clinic}: {services} on {date} at {time}.\nWith: {employee}\nWhere: {place}\nVideo link: {meeting}\n\n[Confirm or change]({link})\n\nQuestions? Contact us on {phone}."
         },
         "scheduled": {
           "subject": "You are booked at {clinic}, {date}",
-          "body": "Hello {client},\n\nYou are booked at {clinic}: {services} on {date} at {time}.\nWith: {employee}\nVideo link: {meeting}\n\n[See your appointment]({link})\n\nQuestions? Contact us on {phone}."
+          "body": "Hello {client},\n\nYou are booked at {clinic}: {services} on {date} at {time}.\nWith: {employee}\nWhere: {place}\nVideo link: {meeting}\n\n[See your appointment]({link})\n\nQuestions? Contact us on {phone}."
         },
         "changed": {
           "subject": "Your appointment at {clinic} has changed",
-          "body": "Hello {client},\n\nYour appointment at {clinic} has changed. It is now {services} on {date} at {time}.\nWith: {employee}\nVideo link: {meeting}\n\n[See your appointment]({link})\n\nQuestions? Contact us on {phone}."
+          "body": "Hello {client},\n\nYour appointment at {clinic} has changed. It is now {services} on {date} at {time}.\nWith: {employee}\nWhere: {place}\nVideo link: {meeting}\n\n[See your appointment]({link})\n\nQuestions? Contact us on {phone}."
         },
         "cancelled": {
           "subject": "Your appointment at {clinic} is cancelled",
@@ -6968,7 +7105,7 @@
         },
         "accepted": {
           "subject": "Your booking at {clinic} is confirmed",
-          "body": "Hello {client},\n\nYour request is approved. See you on {date} at {time} for {services}.\nWith: {employee}\nVideo link: {meeting}\n\n[See your appointment]({link})\n\nQuestions? Contact us on {phone}."
+          "body": "Hello {client},\n\nYour request is approved. See you on {date} at {time} for {services}.\nWith: {employee}\nWhere: {place}\nVideo link: {meeting}\n\n[See your appointment]({link})\n\nQuestions? Contact us on {phone}."
         },
         "rejected": {
           "subject": "About your request at {clinic}",
@@ -7761,7 +7898,8 @@
         "week_saved": "Usual hours saved",
         "review_shown": "Review shown on the website",
         "review_hidden": "Review taken off the website",
-        "export_taken": "List exported"
+        "export_taken": "List exported",
+        "clinics_given": "Locations somebody may open changed"
       },
       "details": "Details",
       "about": "Client or Ticket",
@@ -7770,17 +7908,37 @@
     "branch": {
       "one": "Location",
       "many": "Locations",
-      "all": "All locations",
-      "any": "Every location",
-      "new": "New location",
-      "edit": "Edit location",
+      "all": "All Locations",
+      "any": "Every Location",
+      "new": "New Location",
+      "edit": "Edit Location",
       "name": "Name",
       "address": "Address",
       "phone": "Phone",
       "none": "No locations yet.",
-      "hint": "For a clinic with more than one address. Put each employee and room at one, and the book and the reports can show one location at a time.",
+      "hint": "Each location has its own appointment book, rooms, stock, cash drawer and reports. Clients, services, prices, gift cards, packages and accounts are shared by all of them.",
       "uses": "{people, plural, one {# employee} other {# employees}}, {rooms, plural, one {# room} other {# rooms}}",
-      "usedBy": "Used By"
+      "usedBy": "Used By",
+      "switchHint": "To work in another location, press your name at the top right and choose it.",
+      "stock": "Stock",
+      "products": "{count, plural, =0 {Nothing on the shelf} one {# product} other {# products}}",
+      "ownShelf": "Its own shelf",
+      "ownHint": "Deliveries, counts and sales here touch only this location's stock.",
+      "sharedWith": "Shares the shelf of {name}",
+      "sharedHint": "Sales here take from that shelf. For two rooms beside each other, not two addresses.",
+      "licenceNumber": "Licence Number",
+      "mainName": "Leave it empty to use the business's name.",
+      "online": "Clients can book here online",
+      "people": "Who May Open It",
+      "peopleHint": "The owner opens every location.",
+      "home": "Usual Location",
+      "homeHint": "Where they are unless their schedule says otherwise.",
+      "opens": "Locations",
+      "opensHint": "What this person may do is the same at each one. They choose where they are working from the menu under their name.",
+      "at": "At {name}",
+      "closeAll": "Close all locations that day",
+      "offered": "Offered At",
+      "offeredHint": "None ticked means every location."
     },
     "consult": {
       "none": "No video visits coming up.",
@@ -7984,7 +8142,8 @@
         "categories": "Categories",
         "rules": "Alert Rules",
         "import": "Import Products",
-        "labels": "Barcode Labels"
+        "labels": "Barcode Labels",
+        "transfers": "Transfers"
       },
       "bell": "{total, plural, one {# stock alert} other {# stock alerts}}{critical, plural, =0 {} other {, # urgent}}",
       "checkFields": "Something is not filled in right. Look at the fields marked in red.",
@@ -8022,5 +8181,50 @@
       "allProducts": "Show all products",
       "allMovements": "See the full report"
     }
+  },
+  "transfers": {
+    "hint": "Stock on its way between your locations.",
+    "new": "Send Stock",
+    "one": "Stock Transfer",
+    "from": "From",
+    "to": "To",
+    "sent": "Sent",
+    "received": "Received",
+    "cancelled": "Cancelled",
+    "products": "Products",
+    "none": "Nothing has been sent between locations yet.",
+    "nowhere": "There is no other location with a shelf of its own to send to.",
+    "state": {
+      "toReceive": "To Receive",
+      "sent": "On Its Way",
+      "received": "Received",
+      "cancelled": "Cancelled"
+    },
+    "where": "Where It Goes",
+    "what": "What Goes",
+    "add": "Add a product: name, code or barcode",
+    "addHint": "Only stock that can still be sold can be sent. Narcotics and psychotropics cannot be moved here.",
+    "leaveOut": "Leave out {name}",
+    "of": "of {count} {unit}",
+    "atOnce": "It leaves this shelf at once, and joins the other one when they receive it.",
+    "send": "Send",
+    "receive": "Receive",
+    "receiveHint": "Everything on the list goes on this location's shelf, with the same lot numbers and expiry dates. If something is missing or broken, receive it and then write that part off.",
+    "cancel": "Cancel Transfer",
+    "cancelHint": "Everything goes back to the shelf it came from.",
+    "handedBy": "Handed over by",
+    "takenBy": "Received by",
+    "elsewhere": "Also at: {list}",
+    "waiting": "{count, plural, one {# delivery} other {# deliveries}} waiting to be received here",
+    "count": "{count, plural, one {# product} other {# products}}",
+    "notFound": "Nothing on this shelf matches."
+  },
+  "clinics": {
+    "label": "Location",
+    "another": "another location",
+    "movedTitle": "You opened {name} in another tab",
+    "movedBody": "This page is still about {name}, but anything saved now would go to the other location. Which one do you want to work in?",
+    "backTo": "Back to {name}",
+    "goOn": "Show {name}"
   }
 }

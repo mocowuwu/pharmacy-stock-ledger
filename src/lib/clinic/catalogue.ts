@@ -15,6 +15,7 @@ import {
   packages,
   payExceptions,
   resources,
+  serviceBranches,
   serviceCategories,
   serviceConsumables,
   serviceEmployees,
@@ -22,9 +23,14 @@ import {
   services,
   serviceStaffTerms,
   serviceTaxes,
+  settings,
+  ticketLines,
   tickets,
   users,
 } from "@/db/schema";
+import { letIn, onlyAt } from "@/lib/branches/access";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
+import { branchHoldings } from "@/lib/branches/holdings";
 import { applyRateBps } from "@/lib/format/money";
 import { ClinicError } from "./errors";
 import { loadSettings } from "./book";
@@ -105,6 +111,8 @@ export type ServiceInput = {
   /** What differs when a particular person does it. */
   terms?: Array<{ userId: string; price: number | null; durationMinutes: number | null; backbar: number | null }>;
   taxIds?: string[];
+  /** The only clinics that do it. Empty is every one; left out, it stays as it is. */
+  branchIds?: string[];
   /** Commission on this service for everybody, instead of their own rate. */
   commission?: { percent: boolean; value: number } | null;
 };
@@ -173,6 +181,10 @@ export async function saveService(tx: Database, input: ServiceInput, actorId: st
     await tx.delete(serviceTaxes).where(eq(serviceTaxes.serviceId, service.id));
     if (input.taxIds.length) await tx.insert(serviceTaxes).values([...new Set(input.taxIds)].map((taxId) => ({ serviceId: service.id, taxId })));
   }
+  if (input.branchIds) {
+    await tx.delete(serviceBranches).where(eq(serviceBranches.serviceId, service.id));
+    if (input.branchIds.length) await tx.insert(serviceBranches).values([...new Set(input.branchIds)].map((branchId) => ({ serviceId: service.id, branchId })));
+  }
   if (input.commission !== undefined) {
     await tx.delete(payExceptions).where(and(isNull(payExceptions.userId), eq(payExceptions.serviceId, service.id)));
     if (input.commission) {
@@ -223,7 +235,9 @@ export async function saveResource(
   tx: Database,
   input: {
     id?: string | null; name: string; kind: "room" | "bed" | "chair" | "machine";
-    category?: string | null; hours?: WeekHours | null; sortOrder?: number; branchId?: string | null;
+    category?: string | null; hours?: WeekHours | null; sortOrder?: number;
+    /** Which clinic it is in. Left out, a room already there stays. */
+    branchId?: string;
   },
 ) {
   const values = {
@@ -231,8 +245,21 @@ export async function saveResource(
     ...(input.category !== undefined && { category: input.category?.trim().slice(0, 80) || null }),
     ...(input.hours !== undefined && { hours: input.hours && weekHours(input.hours) }),
     ...(input.sortOrder !== undefined && { sortOrder: position(input.sortOrder) }),
-    ...(input.branchId !== undefined && { branchId: input.branchId }),
+    ...(input.branchId && { branchId: input.branchId }),
   };
+  if (!input.id && !input.branchId) throw new ClinicError("branch_not_found");
+  if (input.id && input.branchId) {
+    const [before] = await tx.select({ branchId: resources.branchId }).from(resources).where(eq(resources.id, input.id)).for("update");
+    // Visits already booked into it are at the clinic it would be leaving.
+    if (before && before.branchId !== input.branchId) {
+      const [due] = await tx
+        .select({ n: sql<number>`count(distinct ${tickets.id})::int` })
+        .from(ticketLines)
+        .innerJoin(tickets, eq(tickets.id, ticketLines.ticketId))
+        .where(and(eq(ticketLines.resourceId, input.id), inArray(tickets.status, ["requested", "scheduled", "checked_in"])));
+      if (due.n > 0) throw new ClinicError("room_has_visits", { visits: due.n });
+    }
+  }
   const [row] = input.id
     ? await tx.update(resources).set(values).where(eq(resources.id, input.id)).returning()
     : await tx.insert(resources).values(values).returning();
@@ -240,19 +267,99 @@ export async function saveResource(
   return row;
 }
 
-/** Another address the clinic works from. */
-export async function saveBranch(tx: Database, input: { id?: string | null; name: string; address?: string | null; phone?: string | null; sortOrder?: number }) {
+export type BranchInput = {
+  id?: string | null;
+  /** May be left blank on the main clinic, which then goes by the business's name. */
+  name: string;
+  address?: string | null;
+  phone?: string | null;
+  licenceNumber?: string | null;
+  /** Offered on the booking page. */
+  online?: boolean;
+  /** The clinic whose shelf it sells from; null is its own. */
+  stockBranchId?: string | null;
+  sortOrder?: number;
+};
+
+/** One of the business's clinics. */
+export async function saveBranch(tx: Database, input: BranchInput) {
+  const main = input.id === MAIN_BRANCH_ID;
   const values = {
-    name: named(input.name), address: input.address?.trim().slice(0, 300) || null, phone: input.phone?.trim().slice(0, 40) || null,
+    name: main ? input.name.trim() : named(input.name),
+    address: input.address?.trim().slice(0, 300) || null, phone: input.phone?.trim().slice(0, 40) || null,
+    ...(input.licenceNumber !== undefined && { licenceNumber: input.licenceNumber?.trim().slice(0, 80) || null }),
+    ...(input.online !== undefined && { online: input.online }),
     ...(input.sortOrder !== undefined && { sortOrder: position(input.sortOrder) }),
   };
-  const all = await tx.select({ id: branches.id, name: branches.name }).from(branches);
-  if (all.some((b) => b.id !== input.id && b.name.toLowerCase() === values.name.toLowerCase())) throw new ClinicError("name_taken");
+  // Every clinic, one after the other: a shelf must not be shared and given up at once.
+  const all = await tx.select().from(branches).orderBy(asc(branches.id)).for("update");
+  const [business] = await tx.select({ name: settings.businessName }).from(settings).where(eq(settings.id, 1));
+  const calledNow = (b: { id: string; name: string }) => (b.name || (b.id === MAIN_BRANCH_ID ? business?.name ?? "" : "")).toLowerCase();
+  if (all.some((b) => b.id !== input.id && !b.archivedAt && calledNow(b) === values.name.toLowerCase())) throw new ClinicError("name_taken");
+  const before = all.find((b) => b.id === input.id);
+  if (input.id && !before) throw new ClinicError("not_found");
+  const shelf = input.stockBranchId === undefined ? (before?.stockBranchId ?? null) : (input.stockBranchId || null);
+  if (shelf !== (before?.stockBranchId ?? null)) await mayShareShelf(tx, input.id ?? null, shelf, all);
   const [row] = input.id
-    ? await tx.update(branches).set(values).where(eq(branches.id, input.id)).returning()
-    : await tx.insert(branches).values(values).returning();
-  if (!row) throw new ClinicError("not_found");
+    ? await tx.update(branches).set({ ...values, stockBranchId: shelf }).where(eq(branches.id, input.id)).returning()
+    : await tx.insert(branches).values({ ...values, stockBranchId: shelf }).returning();
   return row;
+}
+
+/**
+ * Whether a clinic may start selling from another's shelf. What stands on its
+ * own would be out of everybody's reach, and a shelf shared with somebody who
+ * shares it themselves is a chain nobody can follow at the till.
+ */
+async function mayShareShelf(tx: Database, id: string | null, shelf: string | null, all: Array<typeof branches.$inferSelect>) {
+  // Deliveries on their way arrive on the shelf it has now.
+  if (id && (await branchHoldings(tx, id)).transfers > 0) throw new ClinicError("branch_has_transfers");
+  if (shelf == null) return;
+  if (id === MAIN_BRANCH_ID) throw new ClinicError("main_own_shelf");
+  const target = all.find((b) => b.id === shelf);
+  if (!target || target.archivedAt || shelf === id) throw new ClinicError("branch_not_found");
+  if (target.stockBranchId) throw new ClinicError("shelf_is_shared");
+  if (!id) return;
+  if (all.some((b) => b.stockBranchId === id && !b.archivedAt)) throw new ClinicError("shelf_in_use");
+  const { stock, counts } = await branchHoldings(tx, id);
+  if (stock > 0) throw new ClinicError("branch_has_stock", { batches: stock });
+  if (counts > 0) throw new ClinicError("branch_has_count");
+}
+
+/** Takes a clinic back into use. A shelf it shared may have gone meanwhile; it then has its own again. */
+export async function restoreBranch(tx: Database, id: string) {
+  const all = await tx.select().from(branches).orderBy(asc(branches.id)).for("update");
+  const row = all.find((b) => b.id === id);
+  if (!row) throw new ClinicError("not_found");
+  const [business] = await tx.select({ name: settings.businessName }).from(settings).where(eq(settings.id, 1));
+  const shown = (b: { id: string; name: string }) => (b.name || (b.id === MAIN_BRANCH_ID ? business?.name ?? "" : "")).toLowerCase();
+  if (all.some((b) => b.id !== id && !b.archivedAt && shown(b) === row.name.toLowerCase())) throw new ClinicError("name_taken");
+  const shelf = all.find((b) => b.id === row.stockBranchId);
+  const stands = shelf != null && !shelf.archivedAt && shelf.stockBranchId == null;
+  await tx.update(branches).set({ archivedAt: null, stockBranchId: stands ? shelf.id : null }).where(eq(branches.id, id));
+  return { id };
+}
+
+/** Puts a clinic away. Nothing and nobody may be left behind in it. */
+export async function archiveBranch(tx: Database, id: string) {
+  if (id === MAIN_BRANCH_ID) throw new ClinicError("main_stays");
+  const all = await tx.select().from(branches).orderBy(asc(branches.id)).for("update");
+  if (!all.some((b) => b.id === id)) throw new ClinicError("not_found");
+  const [staff, rooms, alone, holds] = [
+    await tx.$count(clinicEmployees, and(eq(clinicEmployees.branchId, id), eq(clinicEmployees.active, true))),
+    await tx.$count(resources, and(eq(resources.branchId, id), isNull(resources.archivedAt))),
+    await onlyAt(tx, id),
+    await branchHoldings(tx, id),
+  ];
+  const people = Math.max(staff, alone);
+  if (people + rooms > 0) throw new ClinicError("branch_in_use", { people, rooms });
+  if (all.some((b) => b.stockBranchId === id && !b.archivedAt)) throw new ClinicError("shelf_in_use");
+  if (holds.stock > 0) throw new ClinicError("branch_has_stock", { batches: holds.stock });
+  if (holds.counts > 0) throw new ClinicError("branch_has_count");
+  if (holds.transfers > 0) throw new ClinicError("branch_has_transfers");
+  if (holds.visits > 0) throw new ClinicError("branch_has_visits", { visits: holds.visits });
+  await tx.update(branches).set({ archivedAt: new Date() }).where(eq(branches.id, id));
+  return { id };
 }
 
 export type PackageInput = {
@@ -334,7 +441,11 @@ export async function priceOfPackage(
 
 /* ------------------------------------------------------------------ people */
 
-export type WeekInput = Array<{ weekday: number; startMinute: number; endMinute: number; breakStart?: number | null; breakEnd?: number | null }>;
+export type WeekInput = Array<{
+  weekday: number; startMinute: number; endMinute: number; breakStart?: number | null; breakEnd?: number | null;
+  /** Which clinic they are at that day. Null is the one they belong to. */
+  branchId?: string | null;
+}>;
 
 export type EmployeeInput = {
   userId: string;
@@ -361,7 +472,8 @@ export type EmployeeInput = {
     notifyEmail: boolean;
     /** The only services they do; null is every one. */
     services: string[] | null;
-    branchId: string | null;
+    /** The clinic they belong to. */
+    branchId: string;
     sortOrder: number;
   };
 };
@@ -398,18 +510,28 @@ export async function saveEmployee(tx: Database, input: EmployeeInput, actorId: 
     ...(d && {
       onBook: d.onBook, onSite: d.onSite, contractor: d.contractor, color: maybeColour(d.color), email: d.email?.trim() || null, phone: d.phone?.trim() || null,
       address: d.address?.trim() || null, birthday: day(d.birthday), hiredOn: day(d.hiredOn), leftOn: day(d.leftOn), notifyEmail: d.notifyEmail,
-      services: d.services ? [...new Set(d.services)] : null, branchId: d.branchId || null, sortOrder: Math.trunc(d.sortOrder) || 0,
+      services: d.services ? [...new Set(d.services)] : null, branchId: d.branchId, sortOrder: Math.trunc(d.sortOrder) || 0,
     }),
   };
   const known = await tx.$count(clinicEmployees, eq(clinicEmployees.userId, input.userId));
+  if (d) await mustBeOpen(tx, [d.branchId]);
   const [row] = await tx
     .insert(clinicEmployees)
     .values({ userId: input.userId, ...values, createdBy: actorId })
     .onConflictDoUpdate({ target: clinicEmployees.userId, set: { ...values, updatedAt: new Date() } })
     .returning();
   const week = input.week ?? (known ? null : [1, 2, 3, 4, 5].map((weekday) => ({ weekday, startMinute: 540, endMinute: 1020 })));
+  // Working somewhere needs the door open; it never closes another one.
+  await letIn(tx, input.userId, row.branchId, !known);
   if (week) await saveWeek(tx, input.userId, week);
   return row;
+}
+
+async function mustBeOpen(tx: Database, ids: ReadonlyArray<string | null | undefined>) {
+  const wanted = [...new Set(ids.filter((id): id is string => id != null))];
+  if (wanted.length === 0) return;
+  const open = await tx.$count(branches, and(inArray(branches.id, wanted), isNull(branches.archivedAt)));
+  if (open !== wanted.length) throw new ClinicError("branch_not_found");
 }
 
 /** The hours somebody usually works. */
@@ -420,7 +542,10 @@ export async function saveWeek(tx: Database, userId: string, week: WeekInput) {
     checkHours(day);
   }
   await tx.delete(clinicShifts).where(eq(clinicShifts.userId, userId));
-  if (week.length) await tx.insert(clinicShifts).values(week.map((w) => ({ userId, ...w })));
+  const places = [...new Set(week.map((w) => w.branchId).filter((id): id is string => Boolean(id)))];
+  await mustBeOpen(tx, places);
+  for (const id of places) await letIn(tx, userId, id);
+  if (week.length) await tx.insert(clinicShifts).values(week.map((w) => ({ ...w, userId, branchId: w.branchId || null })));
 }
 
 /** Visits still to come that only this person was going to do. */
@@ -446,6 +571,8 @@ export type ShiftDayInput = {
   day: string;
   /** Null is a day off. */
   hours: { start: number; end: number; breakStart?: number | null; breakEnd?: number | null } | null;
+  /** Which clinic they are at that day. Null is the one they belong to. */
+  branchId?: string | null;
   reason?: string | null;
   /** The same on later dates too, one row each, so any one can be changed alone. */
   recurrence?: Recurrence | null;
@@ -460,8 +587,12 @@ export async function saveShiftDay(tx: Database, input: ShiftDayInput, actorId: 
   if (hours) checkHours(hours);
   const days = input.recurrence ? occurrences(input.day, input.recurrence) : [input.day];
   if (days.length === 0) throw new ClinicError("recurrence_empty");
+  const place = hours ? input.branchId || null : null;
+  await mustBeOpen(tx, [place]);
+  if (place) await letIn(tx, input.userId, place);
   const values = {
     ...(hours ?? { startMinute: null, endMinute: null, breakStart: null, breakEnd: null }),
+    branchId: place,
     reason: input.reason?.trim() || null,
     updatedBy: actorId,
     updatedAt: new Date(),
@@ -475,16 +606,18 @@ export async function saveShiftDay(tx: Database, input: ShiftDayInput, actorId: 
   return days.length;
 }
 
-/** The whole clinic shut on a date, or open again. */
-export async function setClosedDay(tx: Database, input: { day: string; closed: boolean; reason?: string | null }, actorId: string) {
+/** Whole clinics shut on a date, or open again. */
+export async function setClosedDay(tx: Database, input: { day: string; closed: boolean; reason?: string | null; branchIds: readonly string[] }, actorId: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/u.test(input.day)) throw new ClinicError("invalid_date");
+  const ids = [...new Set(input.branchIds)];
+  if (ids.length === 0) throw new ClinicError("branch_not_found");
   if (!input.closed) {
-    await tx.delete(closedDays).where(eq(closedDays.day, input.day));
+    await tx.delete(closedDays).where(and(eq(closedDays.day, input.day), inArray(closedDays.branchId, ids)));
     return;
   }
   const reason = input.reason?.trim().slice(0, 200) || null;
-  await tx.insert(closedDays).values({ day: input.day, reason, createdBy: actorId })
-    .onConflictDoUpdate({ target: closedDays.day, set: { reason } });
+  await tx.insert(closedDays).values(ids.map((branchId) => ({ day: input.day, branchId, reason, createdBy: actorId })))
+    .onConflictDoUpdate({ target: [closedDays.day, closedDays.branchId], set: { reason } });
 }
 
 /** Back to the usual week on that date. */

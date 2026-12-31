@@ -2,8 +2,8 @@
 
 # Pharmacy Stock Ledger — working notes
 
-Inventory and dispensing for a single clinic pharmacy in Indonesia. Intended for
-live daily use, not a demo.
+Inventory and dispensing for a clinic pharmacy in Indonesia, one business with one
+or several clinics. Intended for live daily use, not a demo.
 
 **Design:** https://claude.ai/code/artifact/33cae6a2-5954-4f39-93a0-d6e83284d249
 **Plan:** `~/.claude/plans/indonesia-not-right-now-moonlit-adleman.md`
@@ -383,6 +383,52 @@ relax one without saying so explicitly.
   gift cards, packages, memberships, supplies, batches, then the pharmacy's sale
   number. Group checkout closes several tickets in that same order; a new lock
   goes in its place in the list, never at the end because it was written last.
+- **Several clinics are one business in one database.** Clients, services, the
+  catalogue, prices, item minimums, suppliers, gift cards, packages, memberships,
+  points, balances, payroll, settings, the timezone and every number series are
+  shared. What *happened* belongs to a clinic: tickets, the waitlist, rooms,
+  closed days, the drawer, expenses, purchase orders, sales, returns, counts,
+  panel entries, history, kiosks and phones each carry `branch_id`. The rules are
+  in `src/lib/branches/`, the permission side in `src/lib/dal/branches.ts`. With
+  one clinic every screen looks as it did before there could be two.
+- **The open clinic lives on the session** (`sessions.branch_id`), never in the
+  address or the browser. Two rules hold in all DAL code: a *list* is of the
+  clinic that is open; *one record by its id* may be read or acted on in any
+  clinic the person may work at (`mine`, `isMine`, `assertMine`, `onMyShelves`),
+  and is "not found" elsewhere. A tab opened before a switch is blocked by
+  `ClinicGuard` until its reader chooses, because saving from it would land in
+  the other clinic.
+- **Who may open which clinic is `clinic.branch_users`**, not a permission: what a
+  person may *do* is the same everywhere. No rows means the main clinic only; the
+  owner opens all. Changing it needs `users.manage`, nobody hands out a clinic
+  they cannot open, and nobody changes their own list.
+- **A shelf belongs to a clinic.** `batches.branch_id` is always a clinic that
+  keeps its own stock; one that shares another's (`stock_branch_id`) is resolved
+  by `shelfOf` before anything reads or writes a batch. A borrowed shelf cannot
+  be lent on, and the main clinic always has its own. Alerts are per shelf: the
+  main one answers for the whole catalogue, any other only for what it has ever
+  held, or a new clinic would open with an empty-shelf alert for every product.
+- **A phone's offline sales stay with the clinic they were made at.** The clinic is
+  written on the pass (`device_passes.branch_id`) when the copy is handed out, so
+  moving the phone (`moveDevice`) before it has synced cannot take the sale off the
+  other clinic's shelf; a sale waiting for review keeps its clinic the same way.
+- **Stock crosses between clinics only as a transfer** (`src/lib/stock/transfer.ts`),
+  through `applyMovement` at both ends. It leaves the first shelf when it is sent
+  and joins the second, as a child batch with the same lot and expiry, when
+  somebody there receives it whole; until then it is on neither, and can be
+  called back with a reason. Expired and quarantined stock is refused by the
+  ledger, narkotika and psikotropika by `TRANSFER_RESTRICTED_CLASSES`. Whether
+  medicine may move between two licensed addresses at all is the APJ's to say.
+- **The main clinic has a fixed id** (`MAIN_BRANCH_ID`) and can never be put away.
+  Everything from before there were several is its. Its name, address and phone
+  fall back to the settings row's; another clinic's address never does.
+- **A person works at one clinic a day.** `clinic_shifts` names the clinic of each
+  weekday and each odd day; the other clinics' books say where they are, and two
+  bookings for one person clash whichever clinics they are in. Payroll is the
+  business's; a clinic's profit report counts the wages of those whose usual
+  clinic it is, and says so.
+- **Attendance's clinics are a separate list** (`attendance_clinics`): a perimeter
+  and a week for the Confi-D app, not a book, a shelf or a till.
 - **Two bookings cannot hold the same person or room by accident.** Every
   write to the book goes through `src/lib/clinic/book.ts`, which locks the day
   (`lockDay`) before checking: the clash is with rows that may not exist yet, so
@@ -587,6 +633,13 @@ Attendance stays an area of its own and is linked, not rebuilt.
 **Clinic options are one JSON column with a default for every field**
 (`src/lib/clinic/options.ts`): a section that does not parse falls back alone.
 Report choices change nothing until Run Report is pressed.
+
+**A paper names its clinic through `paperOf(branchId)`**, a report through
+`reportPlace(clinic)` (both in `src/lib/dal/branches.ts`), never through the settings
+row: that one only knows the business. Report functions take `clinic?: string | null`
+-- none is the open one, `"all"` every clinic the person may open -- and decide in the
+DAL what that may mean. Words are "location" / "lokasi" on screen, "clinic" and
+"branch" in code.
 
 **Attendance is organised by clinic.** People are listed and added under
 their clinic (`/attendance/clinics`; "add a person" carries `?clinic=`), and

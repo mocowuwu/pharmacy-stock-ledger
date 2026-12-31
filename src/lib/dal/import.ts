@@ -48,6 +48,7 @@ export async function commitImport(csvText: string) {
     const result = await commitImportRows(
       tx as unknown as typeof db,
       session.user.id,
+      session.branch.id,
       preview.validRows,
     );
     return { ...result, validRows: preview.validRows };

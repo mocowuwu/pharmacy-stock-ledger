@@ -7,6 +7,7 @@ import {
 } from "@/db/schema";
 import { ALL_PERMISSIONS, type Permission } from "@/lib/auth/permissions";
 import type { ActiveSession } from "@/lib/auth/session";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import type { ExtraLine } from "@/lib/clinic/checkout";
 import { createItem } from "@/lib/dal/catalogue";
 import { bookAppointment } from "@/lib/dal/clinic/book";
@@ -45,9 +46,12 @@ let close: () => Promise<void>;
 let c: Awaited<ReturnType<typeof seedClinic>>;
 const ex = () => db as unknown as Executor;
 
+/** Signed in at the one clinic there is, as everybody is until a second one is added. */
+const main = { id: MAIN_BRANCH_ID, name: "", shelfId: MAIN_BRANCH_ID };
+const HERE = { branch: main, branches: [main] };
 function signIn(id: string, permissions: readonly Permission[] | "owner", kind: "staff" | "attendee" = "staff") {
   here.who = {
-    sessionId: "s", grant: { isOwner: permissions === "owner", permissions: new Set(permissions === "owner" ? [] : permissions) },
+    ...HERE, sessionId: "s", grant: { isOwner: permissions === "owner", permissions: new Set(permissions === "owner" ? [] : permissions) },
     user: { id, username: "x", fullName: "X", isOwner: permissions === "owner", kind, isPharmacist: false, mustChangePassword: false, locale: "id", tutorialSeenAt: new Date() },
   } as unknown as ActiveSession;
 }

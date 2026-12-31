@@ -11,14 +11,14 @@ import { CountInput, WeekHoursField, YesNo } from "../../../_ui/fields";
 import { Panel, Refusal, SaveBar } from "../../../_ui/parts";
 import { danger, outline, primary } from "../../../_ui/styles";
 
-type Room = { id: string | null; name: string; kind: (typeof RESOURCE_KINDS)[number]; category: string | null; hours: WeekHours | null; sortOrder: number; branchId: string | null };
-const NEW: Room = { id: null, name: "", kind: "room", category: null, hours: null, sortOrder: 0, branchId: null };
+type Room = { id: string | null; name: string; kind: (typeof RESOURCE_KINDS)[number]; category: string | null; hours: WeekHours | null; sortOrder: number; branchId: string };
+const NEW: Omit<Room, "branchId"> = { id: null, name: "", kind: "room", category: null, hours: null, sortOrder: 0 };
 const OPEN: WeekHours = Object.fromEntries([1, 2, 3, 4, 5, 6].map((d) => [String(d), { start: 540, end: 1020 }]));
 
-export function RoomForm({ initial, archived, categories, branches }: { initial: (Room & { id: string }) | null; archived: boolean; categories: string[]; branches: Array<{ id: string; name: string }> }) {
+export function RoomForm({ initial, archived, categories, branches, here }: { initial: (Room & { id: string }) | null; archived: boolean; categories: string[]; branches: Array<{ id: string; name: string }>; here: string }) {
   const t = useTranslations();
   const router = useRouter();
-  const [room, setRoom] = useState<Room>(initial ?? NEW);
+  const [room, setRoom] = useState<Room>(initial ?? { ...NEW, branchId: here });
   const [failure, setFailure] = useState<Failure | null>(null);
   const [busy, start] = useTransition();
   const set = (change: Partial<Room>) => setRoom({ ...room, ...change });
@@ -33,8 +33,7 @@ export function RoomForm({ initial, archived, categories, branches }: { initial:
           <datalist id="room-categories">{categories.map((c) => <option key={c} value={c} />)}</datalist>
           {branches.length > 0 && (
             <Field label={t("clinic.branch.one")}>
-              <select value={room.branchId ?? ""} onChange={(e) => set({ branchId: e.target.value || null })} className={inputClass}>
-                <option value="">{t("clinic.branch.any")}</option>
+              <select value={room.branchId} onChange={(e) => set({ branchId: e.target.value })} className={inputClass}>
                 {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
               </select>
             </Field>

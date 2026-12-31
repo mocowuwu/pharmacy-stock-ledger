@@ -17,9 +17,9 @@ const HORIZONS: ExpiryHorizon[] = ["expired", "within30", "within90", "within180
  * What the shelf is worth, at what it cost, and how long there is to sell it.
  * A snapshot of now: the period control does not apply, and the screen says so.
  */
-export async function ValuationReport({ locale }: { locale: Locale }) {
+export async function ValuationReport({ locale, clinic }: { locale: Locale; clinic?: string | null }) {
   const t = await getTranslations();
-  const data = await valuationReport();
+  const data = await valuationReport(clinic);
   const soon = data.byExpiry.within30.value + data.byExpiry.within90.value;
   const expiryTotal = HORIZONS.reduce((sum, key) => sum + data.byExpiry[key].value, 0);
 

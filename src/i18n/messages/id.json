@@ -75,7 +75,8 @@
       "dashboards": "Atur apa yang tampil di beranda tiap akun.",
       "alertRules": "Atur apa yang dihitung mendesak, menipis, atau tidak bergerak.",
       "attendance": "Absensi staf di semua klinik",
-      "clinic": "Buku janji temu, pasien dan pembayaran klinik"
+      "clinic": "Buku janji temu, pasien dan pembayaran klinik",
+      "transfers": "Kirim stok ke lokasi lain"
     },
     "openMenu": "Buka menu",
     "closeMenu": "Tutup menu",
@@ -84,7 +85,8 @@
     "dashboards": "Beranda Akun",
     "alertRules": "Aturan Peringatan",
     "attendance": "Kehadiran",
-    "clinic": "Klinik"
+    "clinic": "Klinik",
+    "transfers": "Pindah Stok"
   },
   "auth": {
     "signIn": "Masuk",
@@ -154,7 +156,9 @@
     "adjust": "Penyesuaian",
     "dispose": "Pemusnahan",
     "treatment": "Dipakai untuk tindakan",
-    "treatment_void": "Tindakan dibatalkan"
+    "treatment_void": "Tindakan dibatalkan",
+    "transfer_out": "Dikirim ke lokasi lain",
+    "transfer_in": "Diterima dari lokasi lain"
   },
   "batchStatus": {
     "active": "Aktif",
@@ -359,7 +363,17 @@
     "invalid_cover_days": "Jumlah hari persediaan harus angka bulat antara 0 dan 365.",
     "invalid_alert_rule": "Aturan peringatan tidak lengkap. Muat ulang halaman lalu coba lagi.",
     "sale_on_clinic_ticket": "Penjualan ini bagian dari tiket klinik. Batalkan atau kembalikan dananya lewat tiket itu di Klinik.",
-    "invalid_settings": "Salah satu pengaturan tidak terbaca. Periksa isiannya."
+    "invalid_settings": "Salah satu pengaturan tidak terbaca. Periksa isiannya.",
+    "transfer_empty": "Tambahkan barang yang akan dikirim.",
+    "transfer_same_shelf": "Kedua lokasi itu memakai stok yang sama, jadi tidak ada yang perlu dipindahkan.",
+    "transfer_restricted": "{item} termasuk narkotika atau psikotropika dan tidak bisa dipindahkan antar lokasi di sini.",
+    "transfer_not_here": "Salah satu bets itu tidak ada di rak lokasi ini.",
+    "transfer_not_found": "Kiriman tidak ditemukan.",
+    "transfer_decided": "Kiriman itu sudah diterima atau dibatalkan.",
+    "transfer_clinic": "Pilih lokasi yang masih dipakai.",
+    "branch_not_found": "Lokasi tidak ditemukan.",
+    "branch_not_yours": "Anda tidak ditugaskan di lokasi itu.",
+    "branch_not_chosen": "Pilih lokasi dulu."
   },
   "itemsImport": {
     "title": "Impor Katalog",
@@ -1276,7 +1290,8 @@
     "stock": {
       "adjust": "Menyesuaikan jumlah",
       "dispose": "Memusnahkan stok",
-      "count": "Menjalankan stok opname"
+      "count": "Menjalankan stok opname",
+      "transfer": "Memindahkan stok antar lokasi"
     },
     "suppliers": {
       "manage": "Mengelola pemasok"
@@ -1391,7 +1406,8 @@
       "app": "Apotek di HP, termasuk kasir cadangan yang tetap bisa menjual saat server mati.",
       "panel": "Untuk obat yang dipesankan apotek atas nama dokter.",
       "dashboards": "Atur apa yang tampil di beranda tiap akun.",
-      "alertRules": "Tempat mengatur kapan sebuah peringatan muncul: berapa hari sebelum kedaluwarsa, dan kapan stok dianggap menipis."
+      "alertRules": "Tempat mengatur kapan sebuah peringatan muncul: berapa hari sebelum kedaluwarsa, dan kapan stok dianggap menipis.",
+      "transfers": "Untuk stok yang dipindahkan dari satu lokasi ke lokasi lain."
     },
     "outro": {
       "title": "Sekian semuanya",
@@ -1708,6 +1724,16 @@
             "title": "Cetak dan unduh",
             "body": "Cetak, atau unduh Excel dan CSV untuk periode yang sama. Unduhan berisi semua entri, bukan hanya yang muat di layar."
           }
+        },
+        "transfers": {
+          "new": {
+            "title": "Kirim stok",
+            "body": "Pilih lokasinya, lalu produk dan bets yang masuk ke kotak."
+          },
+          "list": {
+            "title": "Dalam perjalanan dan sudah tiba",
+            "body": "Kiriman yang perlu diterima di sini tampil paling atas. Buka untuk menerimanya atau mencetak daftarnya."
+          }
         }
       }
     }
@@ -1790,6 +1816,15 @@
               "2": "Setiap panduan punya tombol \"Tunjukkan di layar\" yang memandu Anda di layar sebenarnya tanpa menyimpan apa pun.",
               "3": "Apotek contoh yang ikut terpasang aman dipakai untuk latihan sampai pemilik menghapusnya."
             }
+          },
+          "locations": {
+            "title": "Bekerja di lokasi lain",
+            "steps": {
+              "1": "Lokasi tempat Anda bekerja tertulis di bagian atas menu. Stok, penjualan, dan laporan di semua layar adalah milik lokasi itu.",
+              "2": "Untuk menggantinya, pilih yang lain di Lokasi, tepat di atas nama Anda di bagian bawah menu.",
+              "3": "Yang tampil hanya lokasi yang diberikan pemilik ke akun Anda."
+            },
+            "warn": "Periksa lokasinya sebelum menjual atau menerima barang. Lokasi itu menentukan rak mana yang berubah."
           }
         }
       },
@@ -2414,6 +2449,14 @@
               "4": "Riwayat masuk ke laporan Penjualan dan Laba kotor, tetapi tidak mengubah stok. Impor yang salah bisa ditarik kembali dengan alasan."
             },
             "warn": "Hanya untuk hari sebelum sistem ini dipakai. Penjualan yang sudah tercatat di kasir jangan diimpor lagi, karena akan terhitung dua kali."
+          },
+          "locations": {
+            "title": "Satu lokasi, atau semuanya",
+            "steps": {
+              "1": "Di bawah periode, pilih lokasinya. Awalnya terpilih lokasi tempat Anda bekerja.",
+              "2": "Semua lokasi menjumlahkan semua lokasi yang boleh Anda buka.",
+              "3": "Cetakan dan unduhan mengikuti pilihan yang sama, dan namanya tertulis di bagian atas."
+            }
           }
         }
       },
@@ -2547,7 +2590,7 @@
               "2": "Di HP, buka Aplikasi Android di menu (di bawah Pengaturan), ketuk Unduh aplikasi, lalu pasang. Masukkan alamat server yang tertera di halaman itu.",
               "3": "Beri nama HP, misalnya \"HP Kasir\", dan pilih kegunaannya: Kasir untuk HP di meja kasir, Manajemen untuk yang lain."
             },
-            "tip": "Hanya satu HP yang boleh menjadi Kasir. Hanya HP itu yang menyimpan salinan untuk menjual offline."
+            "tip": "Hanya satu HP di tiap lokasi yang boleh menjadi Kasir. Hanya HP itu yang menyimpan salinan untuk menjual offline."
           },
           "signIn": {
             "title": "Masuk",
@@ -2592,6 +2635,14 @@
               "2": "Jika HP hilang atau tidak dipakai lagi, tekan Cabut. HP itu tidak bisa lagi masuk atau mengirim apa pun."
             },
             "tip": "Sebelum mencabut Kasir, biarkan terhubung sekali bila bisa, agar penjualan offline-nya sampai ke server."
+          },
+          "locations": {
+            "title": "HP menjual untuk lokasi mana",
+            "steps": {
+              "1": "HP kasir menjual dari stok satu lokasi. Beri tiap lokasi HP kasirnya sendiri.",
+              "2": "Buka klinik, lalu Pengaturan, HP & Aplikasi, dan pilih lokasinya di samping nama HP.",
+              "3": "HP memakai stok lokasi itu begitu terhubung lagi ke server."
+            }
           }
         }
       },
@@ -2928,6 +2979,15 @@
               "2": "Tekan Terbitkan kata sandi baru. Hanya ditampilkan sekali; mereka memilih sendiri saat masuk.",
               "3": "Staf yang sudah keluar ditangguhkan di tab yang sama. Namanya tetap tercatat pada pekerjaannya."
             }
+          },
+          "locations": {
+            "title": "Siapa bekerja di mana",
+            "steps": {
+              "1": "Di tab Kepegawaian, pilih Lokasi Utama orang itu.",
+              "2": "Untuk hari di lokasi lain, pilih lokasinya di samping jam hari itu pada tab Jadwal.",
+              "3": "Di tab Akses Staf, centang lokasi yang boleh dibuka. Ini perlu izin mengelola akun."
+            },
+            "tip": "Satu orang bekerja di satu lokasi per hari. Di buku janji lokasi lain, hari itu tertulis ia ada di mana."
           }
         }
       },
@@ -2983,6 +3043,17 @@
               "2": "Data Contoh mengosongkan produk contoh sebelum Anda mengisi produk sendiri. Lakukan di awal, jangan belakangan."
             },
             "warn": "Menghapus data contoh mengosongkan semua produk, bets, dan penjualan apotek, termasuk milik Anda sendiri."
+          },
+          "locations": {
+            "title": "Membuka lokasi baru",
+            "steps": {
+              "1": "Di Pengaturan, Lokasi, tekan Lokasi Baru, lalu isi nama, alamat, dan teleponnya.",
+              "2": "Biarkan Stok pada stok sendiri, kecuali ini ruangan di sebelah yang menjual dari rak yang sama.",
+              "3": "Centang siapa yang boleh membukanya, dan apakah pasien bisa memesan online di sana.",
+              "4": "Pindah ke lokasi itu dari menu di bawah nama Anda, lalu tambahkan ruangan, jam buka, dan stok pertamanya."
+            },
+            "tip": "Layanan tersedia di semua lokasi sampai Anda mencentang lokasi di Tersedia Di pada layanan itu.",
+            "warn": "Pasien, harga, stok minimum, voucher, dan akun sama di semua lokasi. Yang terpisah hanya kejadian di tiap lokasi."
           }
         }
       },
@@ -3085,6 +3156,47 @@
               "2": "Unduh untuk Excel, atau cetak di kertas A4, dengan tombol di kanan atas."
             },
             "warn": "Produk yang terjual di tiket klinik ada di laporan ini dan di laporan klinik. Jangan jumlahkan keduanya."
+          },
+          "transfers": {
+            "title": "Mengirim stok ke lokasi lain",
+            "steps": {
+              "1": "Buka Pindah Stok di menu kiri lalu tekan Kirim Stok. Pilih lokasi, produk, dan betsnya.",
+              "2": "Stok langsung keluar dari rak ini. Cetak daftarnya dan masukkan ke kotak.",
+              "3": "Di lokasi tujuan, buka kirimannya, periksa isi kotaknya, lalu tekan Terima."
+            }
+          }
+        }
+      },
+      "transfers": {
+        "title": "Memindahkan stok antar lokasi",
+        "summary": "Mengirim obat ke lokasi lain, dan menerima kiriman yang datang.",
+        "sections": {
+          "send": {
+            "title": "Mengirim stok",
+            "steps": {
+              "1": "Bekerjalah di lokasi asal stoknya. Buka Pindah Stok lalu tekan Kirim Stok.",
+              "2": "Pilih tujuannya, lalu cari produknya satu per satu.",
+              "3": "Isi jumlah dari tiap bets. Cocokkan nomor lotnya dengan yang tertulis di kotak.",
+              "4": "Tekan Kirim. Stok langsung keluar dari rak ini."
+            },
+            "tip": "Cetak surat pindah stok dan masukkan ke kotak. Semua nomor lot tercantum, dengan tempat untuk dua tanda tangan.",
+            "warn": "Stok kedaluwarsa dan karantina tidak bisa dikirim, begitu juga narkotika dan psikotropika."
+          },
+          "receive": {
+            "title": "Menerima kiriman",
+            "steps": {
+              "1": "Bekerjalah di lokasi tujuan dan buka Pindah Stok. Kiriman yang perlu diterima tampil paling atas.",
+              "2": "Buka kirimannya dan cocokkan daftarnya dengan isi kotak.",
+              "3": "Tekan Terima, lalu Terima sekali lagi. Stok masuk ke rak ini dengan nomor lot dan tanggal kedaluwarsa yang sama."
+            },
+            "tip": "Ada yang kurang atau rusak? Terima dulu, lalu catat bagian itu di Pemusnahan."
+          },
+          "cancel": {
+            "title": "Membatalkan kiriman",
+            "steps": {
+              "1": "Sebelum diterima, buka kirimannya di lokasi pengirim lalu tekan Batalkan Kiriman.",
+              "2": "Tulis alasannya. Semua stok kembali ke rak asalnya."
+            }
           }
         }
       }
@@ -3335,7 +3447,7 @@
       "5": "Setelah itu aplikasi langsung membuka sistem apotek. Selalu masuk di layar aplikasi, bukan lewat browser."
     },
     "rolesTitle": "Kasir atau manajemen?",
-    "roles": "Hanya satu HP yang sebaiknya menjadi kasir. HP itu menyimpan salinan obat, harga, dan stok agar tetap bisa menjual saat server mati; HP dan tablet lain disiapkan sebagai manajemen dan tidak menyimpan apa pun.",
+    "roles": "Hanya satu HP di tiap lokasi yang sebaiknya menjadi kasir. HP itu menyimpan salinan obat, harga, dan stok agar tetap bisa menjual saat server mati; HP dan tablet lain disiapkan sebagai manajemen dan tidak menyimpan apa pun.",
     "offline": "Kasir harus terhubung ke server paling tidak sekali setiap 24 jam, dan setelah HP dinyalakan ulang kasir terkunci sampai terhubung lagi. Saat offline hanya bisa menjual; yang lain menunggu server.",
     "guide": "Baca panduan",
     "devices": "HP yang terpakai",
@@ -4069,7 +4181,8 @@
       "past": "Tanggal itu sudah lewat atau terlalu jauh ({day}).",
       "oddHours": "{subject}: jamnya di luar 07.00–22.00 ({day}).",
       "limitation": "{subject}: layanan ini bukan bagian orang itu.",
-      "resource": "{subject}: ruangan atau alat tidak kosong ({day})."
+      "resource": "{subject}: ruangan atau alat tidak kosong ({day}).",
+      "elsewhere": "{subject} bertugas di {elsewhere} hari itu ({day})."
     },
     "book": {
       "createTitle": "Janji baru",
@@ -4176,7 +4289,8 @@
       "typeAsk": "Jenis janji?",
       "typeService": "Ketik layanan…",
       "moveStop": "Batal pindahkan",
-      "monthPick": "Pilih bulan"
+      "monthPick": "Pilih bulan",
+      "moveClinic": "Memindahkan kunjungan mengosongkan ruangannya."
     },
     "client": {
       "search": "Cari nama atau nomor telepon",
@@ -4782,7 +4896,25 @@
       "review_not_allowed": "Pasien ini tidak mengizinkan ulasannya ditampilkan.",
       "batch_gone": "Bets itu sudah tidak bisa dijual. Pilih yang lain.",
       "batch_reason_required": "Tulis alasan mengapa bets yang paling dulu kedaluwarsa dilewati.",
-      "batch_not_allowed": "Akun Anda tidak boleh memilih bets lain."
+      "batch_not_allowed": "Akun Anda tidak boleh memilih bets lain.",
+      "branch_not_found": "Lokasi tidak ditemukan.",
+      "branch_not_yours": "Anda tidak ditugaskan di lokasi itu.",
+      "service_not_here": "{service} tidak tersedia di lokasi ini.",
+      "move_has_payment": "Kunjungan yang sudah ada deposit atau pembayarannya tidak bisa dipindah ke lokasi lain.",
+      "clinic_required": "Pilih lokasi.",
+      "group_two_clinics": "Tiket dari dua lokasi tidak bisa dibayar bersama.",
+      "room_has_visits": "{visits, plural, other {# kunjungan mendatang}} memakai ruangan ini. Pindahkan dulu.",
+      "main_own_shelf": "Lokasi utama selalu memakai stok sendiri.",
+      "shelf_is_shared": "Lokasi itu sendiri memakai stok lokasi lain. Pilih lokasi yang stoknya dipakai.",
+      "shelf_in_use": "Lokasi lain memakai stok lokasi ini. Beri lokasi itu stok sendiri dulu.",
+      "branch_has_stock": "Masih ada stok di sini, sebanyak {batches, plural, other {# bets}}. Kirim ke lokasi lain atau musnahkan dulu.",
+      "branch_has_count": "Masih ada stok opname yang terbuka di sini. Selesaikan atau batalkan dulu.",
+      "branch_has_transfers": "Masih ada stok yang dikirim ke atau dari lokasi ini. Terima atau batalkan dulu.",
+      "branch_has_visits": "{visits, plural, other {# kunjungan}} masih terbuka di lokasi ini. Selesaikan, batalkan, atau pindahkan dulu.",
+      "main_stays": "Lokasi utama tidak bisa diarsipkan.",
+      "owner_everywhere": "Pemilik bisa membuka semua lokasi.",
+      "own_clinics": "Lokasi yang boleh Anda buka harus diubah oleh orang lain.",
+      "clinic_needed": "Setiap orang perlu minimal satu lokasi."
     },
     "page": "Halaman {page} dari {pages}",
     "line": {
@@ -5542,7 +5674,9 @@
       "payTitle": "Rincian Pembayaran",
       "actionRequired": "Perlu Tindakan",
       "depositNeeded": "Janji temu ini memerlukan uang muka. Sisanya dibayar saat Anda datang.",
-      "depositAmount": "Jumlah Uang Muka"
+      "depositAmount": "Jumlah Uang Muka",
+      "whichClinic": "Mau datang ke mana?",
+      "otherClinic": "Ganti Lokasi"
     },
     "dash": {
       "productivity": "Produktivitas",
@@ -5639,8 +5773,8 @@
         "all_employee": "Semua Staf & Penyewa Ruang",
         "category": "Kategori",
         "all_category": "Semua kategori",
-        "branch": "Lokasi",
-        "all_branch": "Semua lokasi"
+        "clinic": "Lokasi",
+        "all_clinic": "Semua lokasi"
       },
       "unknown": "Tidak dicatat",
       "byClient": "Pasien, lewat online",
@@ -5965,7 +6099,8 @@
         "giftAsOf": "Sisa setiap voucher pada akhir hari terakhir yang dipilih.",
         "profit": "Gaji dihitung pada tanggal gajian dan pengeluaran pada tanggalnya. Biaya lain hanya muncul jika dicatat di Pengeluaran.",
         "ledger": "Pembayaran tercatat di \"Dibayar di muka\" sampai tiketnya ditutup. Debit dan kredit selalu sama.",
-        "campaigns": "Pemesanan dihitung untuk kampanye jika dibuat dalam {days} hari setelah pesan dan belum ada kampanye lain yang lebih baru."
+        "campaigns": "Pemesanan dihitung untuk kampanye jika dibuat dalam {days} hari setelah pesan dan belum ada kampanye lain yang lebih baru.",
+        "wagesHome": "Upah dihitung di lokasi utama tiap staf, juga untuk hari kerja di lokasi lain."
       },
       "names": {
         "sales_totals": {
@@ -6892,7 +7027,8 @@
         "time": "Jam",
         "meeting": "Tautan video",
         "points": "Poin",
-        "link": "Tautan"
+        "link": "Tautan",
+        "place": "Alamat"
       },
       "sample": {
         "client": "Sari",
@@ -6904,7 +7040,8 @@
         "time": "10:00",
         "meeting": "https://meet.example.com/abc",
         "points": "120",
-        "link": "https://clinic.example.com/…"
+        "link": "https://clinic.example.com/…",
+        "place": "Jl. Raya No. 1"
       },
       "view": {
         "waiting": "Perlu dikirim",
@@ -6952,15 +7089,15 @@
       "default": {
         "reminder": {
           "subject": "Janji temu Anda di {clinic}, {date}",
-          "body": "Halo {client},\n\nKami mengingatkan janji temu Anda di {clinic}: {services} pada {date} pukul {time}.\nDengan: {employee}\nTautan video: {meeting}\n\n[Konfirmasi atau ubah]({link})\n\nAda pertanyaan? Hubungi {phone}."
+          "body": "Halo {client},\n\nKami mengingatkan janji temu Anda di {clinic}: {services} pada {date} pukul {time}.\nDengan: {employee}\nDi: {place}\nTautan video: {meeting}\n\n[Konfirmasi atau ubah]({link})\n\nAda pertanyaan? Hubungi {phone}."
         },
         "scheduled": {
           "subject": "Janji temu di {clinic}, {date}",
-          "body": "Halo {client},\n\nJanji temu Anda di {clinic} sudah tercatat: {services} pada {date} pukul {time}.\nDengan: {employee}\nTautan video: {meeting}\n\n[Lihat janji temu]({link})\n\nAda pertanyaan? Hubungi {phone}."
+          "body": "Halo {client},\n\nJanji temu Anda di {clinic} sudah tercatat: {services} pada {date} pukul {time}.\nDengan: {employee}\nDi: {place}\nTautan video: {meeting}\n\n[Lihat janji temu]({link})\n\nAda pertanyaan? Hubungi {phone}."
         },
         "changed": {
           "subject": "Janji temu Anda di {clinic} berubah",
-          "body": "Halo {client},\n\nJanji temu Anda di {clinic} berubah menjadi {services} pada {date} pukul {time}.\nDengan: {employee}\nTautan video: {meeting}\n\n[Lihat janji temu]({link})\n\nAda pertanyaan? Hubungi {phone}."
+          "body": "Halo {client},\n\nJanji temu Anda di {clinic} berubah menjadi {services} pada {date} pukul {time}.\nDengan: {employee}\nDi: {place}\nTautan video: {meeting}\n\n[Lihat janji temu]({link})\n\nAda pertanyaan? Hubungi {phone}."
         },
         "cancelled": {
           "subject": "Janji temu Anda di {clinic} dibatalkan",
@@ -6968,7 +7105,7 @@
         },
         "accepted": {
           "subject": "Pemesanan Anda di {clinic} disetujui",
-          "body": "Halo {client},\n\nPermintaan Anda disetujui. Sampai jumpa pada {date} pukul {time} untuk {services}.\nDengan: {employee}\nTautan video: {meeting}\n\n[Lihat janji temu]({link})\n\nAda pertanyaan? Hubungi {phone}."
+          "body": "Halo {client},\n\nPermintaan Anda disetujui. Sampai jumpa pada {date} pukul {time} untuk {services}.\nDengan: {employee}\nDi: {place}\nTautan video: {meeting}\n\n[Lihat janji temu]({link})\n\nAda pertanyaan? Hubungi {phone}."
         },
         "rejected": {
           "subject": "Tentang permintaan Anda di {clinic}",
@@ -7761,7 +7898,8 @@
         "week_saved": "Jam kerja biasa disimpan",
         "review_shown": "Ulasan ditampilkan di situs web",
         "review_hidden": "Ulasan dihapus dari situs web",
-        "export_taken": "Daftar diunduh"
+        "export_taken": "Daftar diunduh",
+        "clinics_given": "Lokasi yang boleh dibuka diubah"
       },
       "details": "Rincian",
       "about": "Pasien atau Tiket",
@@ -7770,17 +7908,37 @@
     "branch": {
       "one": "Lokasi",
       "many": "Lokasi",
-      "all": "Semua lokasi",
-      "any": "Di semua lokasi",
-      "new": "Lokasi baru",
-      "edit": "Ubah lokasi",
+      "all": "Semua Lokasi",
+      "any": "Semua Lokasi",
+      "new": "Lokasi Baru",
+      "edit": "Ubah Lokasi",
       "name": "Nama",
       "address": "Alamat",
       "phone": "Telepon",
       "none": "Belum ada lokasi.",
-      "hint": "Untuk klinik dengan lebih dari satu alamat. Tempatkan tiap staf dan ruangan di salah satunya, lalu buku janji temu dan laporan bisa menampilkan satu lokasi saja.",
+      "hint": "Tiap lokasi punya buku janji temu, ruangan, stok, laci kas, dan laporan sendiri. Pasien, layanan, harga, voucher, paket, dan akun dipakai bersama.",
       "uses": "{people, plural, other {# staf}}, {rooms, plural, other {# ruangan}}",
-      "usedBy": "Dipakai Oleh"
+      "usedBy": "Dipakai Oleh",
+      "switchHint": "Untuk bekerja di lokasi lain, tekan nama Anda di kanan atas, lalu pilih lokasinya.",
+      "stock": "Stok",
+      "products": "{count, plural, =0 {Belum ada stok} other {# produk}}",
+      "ownShelf": "Stok sendiri",
+      "ownHint": "Penerimaan, opname, dan penjualan di sini hanya memengaruhi stok lokasi ini.",
+      "sharedWith": "Memakai stok {name}",
+      "sharedHint": "Penjualan di sini mengurangi stok lokasi itu. Untuk dua ruangan yang bersebelahan, bukan dua alamat.",
+      "licenceNumber": "Nomor Izin",
+      "mainName": "Kosongkan untuk memakai nama usaha.",
+      "online": "Pasien bisa memesan online di sini",
+      "people": "Siapa yang Boleh Membukanya",
+      "peopleHint": "Pemilik bisa membuka semua lokasi.",
+      "home": "Lokasi Utama",
+      "homeHint": "Tempat bekerja, kecuali jadwalnya menyebut lokasi lain.",
+      "opens": "Lokasi",
+      "opensHint": "Yang boleh dilakukan orang ini sama di setiap lokasi. Mereka memilih tempat bekerja dari menu di bawah nama mereka.",
+      "at": "Di {name}",
+      "closeAll": "Tutup semua lokasi pada hari itu",
+      "offered": "Tersedia Di",
+      "offeredHint": "Jika tidak ada yang dicentang, layanan tersedia di semua lokasi."
     },
     "consult": {
       "none": "Belum ada konsultasi video berikutnya.",
@@ -7984,7 +8142,8 @@
         "categories": "Kategori",
         "rules": "Aturan Peringatan",
         "import": "Impor Produk",
-        "labels": "Label Barcode"
+        "labels": "Label Barcode",
+        "transfers": "Pindah Stok"
       },
       "bell": "{total, plural, other {# peringatan stok}}{critical, plural, =0 {} other {, # mendesak}}",
       "checkFields": "Ada isian yang belum benar. Lihat kolom yang bertanda merah.",
@@ -8022,5 +8181,50 @@
       "allProducts": "Tampilkan semua produk",
       "allMovements": "Lihat laporan lengkap"
     }
+  },
+  "transfers": {
+    "hint": "Stok yang dikirim dari satu lokasi ke lokasi lain.",
+    "new": "Kirim Stok",
+    "one": "Surat Pindah Stok",
+    "from": "Dari",
+    "to": "Ke",
+    "sent": "Dikirim",
+    "received": "Diterima",
+    "cancelled": "Dibatalkan",
+    "products": "Produk",
+    "none": "Belum ada stok yang dipindahkan antar lokasi.",
+    "nowhere": "Tidak ada lokasi lain dengan stok sendiri untuk dikirimi.",
+    "state": {
+      "toReceive": "Perlu Diterima",
+      "sent": "Dalam Perjalanan",
+      "received": "Diterima",
+      "cancelled": "Dibatalkan"
+    },
+    "where": "Tujuan",
+    "what": "Isi Kiriman",
+    "add": "Tambah produk: nama, kode, atau barcode",
+    "addHint": "Hanya stok yang masih bisa dijual yang bisa dikirim. Narkotika dan psikotropika tidak bisa dipindahkan di sini.",
+    "leaveOut": "Keluarkan {name}",
+    "of": "dari {count} {unit}",
+    "atOnce": "Stok langsung keluar dari rak ini, dan masuk ke rak tujuan setelah diterima di sana.",
+    "send": "Kirim",
+    "receive": "Terima",
+    "receiveHint": "Semua yang ada di daftar masuk ke rak lokasi ini, dengan nomor lot dan tanggal kedaluwarsa yang sama. Jika ada yang kurang atau rusak, terima dulu, lalu catat bagian itu sebagai rusak atau hilang.",
+    "cancel": "Batalkan Kiriman",
+    "cancelHint": "Semua stok kembali ke rak asalnya.",
+    "handedBy": "Diserahkan oleh",
+    "takenBy": "Diterima oleh",
+    "elsewhere": "Juga ada di: {list}",
+    "waiting": "{count, plural, other {# kiriman}} menunggu diterima di sini",
+    "count": "{count, plural, other {# produk}}",
+    "notFound": "Tidak ada yang cocok di rak ini."
+  },
+  "clinics": {
+    "label": "Lokasi",
+    "another": "lokasi lain",
+    "movedTitle": "Anda membuka {name} di tab lain",
+    "movedBody": "Halaman ini masih untuk {name}, tetapi apa pun yang disimpan sekarang akan masuk ke lokasi yang lain. Mau bekerja di lokasi yang mana?",
+    "backTo": "Kembali ke {name}",
+    "goOn": "Tampilkan {name}"
   }
 }

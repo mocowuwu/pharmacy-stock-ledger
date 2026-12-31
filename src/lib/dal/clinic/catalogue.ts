@@ -4,6 +4,7 @@ import { and, asc, eq, gte, ilike, isNull, ne, or, sql } from "drizzle-orm";
 import {
   accessLevels,
   accessLevelUsers,
+  batches,
   branches,
   clinicEmployees,
   clinicShiftDays,
@@ -16,6 +17,7 @@ import {
   packages,
   payExceptions,
   resources,
+  serviceBranches,
   serviceCategories,
   serviceConsumables,
   serviceResources,
@@ -26,9 +28,13 @@ import {
 } from "@/db/schema";
 import { can } from "@/lib/auth/permissions";
 import { today } from "@/lib/format/date";
+import { branchesOfUsers, setUserBranches } from "@/lib/branches/access";
+import { allBranches, branchNameSql } from "@/lib/branches/branches";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import { loadLimits, loadSettings } from "@/lib/clinic/book";
 import {
   activeForms,
+  archiveBranch, restoreBranch,
   clearShiftDay,
   priceOfPackage,
   saveBranch,
@@ -44,7 +50,8 @@ import {
   type ServiceInput,
 } from "@/lib/clinic/catalogue";
 import { ClinicError } from "@/lib/clinic/errors";
-import { clinicRead, clinicWrite } from "./write";
+import { isMine, mine } from "../branches";
+import { assertClinics, assertMine, clinicRead, clinicWrite, need } from "./write";
 
 /* ---------------------------------------------------------------- services */
 
@@ -83,7 +90,7 @@ export async function listServices(options: { archived?: boolean } = {}) {
 /** What the service form needs: the service itself, and everything it can point at. */
 export async function readServiceForm(serviceId: string | null) {
   const { db } = await clinicRead("clinic.manage");
-  const [categories, people, rooms, [service], limits, recipe, taxes, taxIds, terms, [commission]] = await Promise.all([
+  const [categories, people, rooms, [service], limits, recipe, taxes, taxIds, terms, [commission], places, offered] = await Promise.all([
     db.select().from(serviceCategories).where(isNull(serviceCategories.archivedAt)).orderBy(asc(serviceCategories.name)),
     db.select({ id: clinicEmployees.userId, name: clinicEmployees.displayName }).from(clinicEmployees)
       .where(eq(clinicEmployees.active, true)).orderBy(asc(clinicEmployees.displayName)),
@@ -106,10 +113,14 @@ export async function readServiceForm(serviceId: string | null) {
       ? db.select({ percent: payExceptions.percent, value: payExceptions.value }).from(payExceptions)
           .where(and(isNull(payExceptions.userId), eq(payExceptions.serviceId, serviceId)))
       : Promise.resolve([]),
+    allBranches(db),
+    serviceId ? db.select({ id: serviceBranches.branchId }).from(serviceBranches).where(eq(serviceBranches.serviceId, serviceId)) : Promise.resolve([]),
   ]);
   if (serviceId && !service) throw new ClinicError("service_not_found");
   return {
-    categories, people, rooms, service: service ?? null, recipe, taxes,
+    categories, people, service: service ?? null, recipe, taxes,
+    rooms: rooms.map((room) => ({ ...room, clinic: places.length > 1 ? (places.find((p) => p.id === room.branchId)?.name ?? null) : null })),
+    clinics: places.map(({ id, name }) => ({ id, name })), branchIds: offered.map((o) => o.id),
     taxIds: taxIds.map((x) => x.id).filter((id) => taxes.some((x) => x.id === id)),
     terms: terms.map(({ userId, price, durationMinutes, backbar }) => ({ userId, price, durationMinutes, backbar })),
     commission: commission ?? null,
@@ -165,7 +176,12 @@ export async function writePackage(input: Parameters<typeof savePackage>[1]) {
 export async function writeResource(input: Parameters<typeof saveResource>[1]) {
   return clinicWrite(
     "clinic.manage",
-    (tx) => saveResource(tx, input),
+    async (tx, session) => {
+      const branchId = input.branchId ?? (input.id ? undefined : session.branch.id);
+      if (input.id) await assertMine(tx, session, resources, input.id);
+      assertClinics(session, [branchId]);
+      return saveResource(tx, { ...input, branchId });
+    },
     (r) => ({ action: input.id ? "resource_edited" : "resource_added", entityType: "resources", entityId: r.id, after: { name: r.name, kind: r.kind } }),
   );
 }
@@ -176,18 +192,15 @@ const ARCHIVABLE = { service: services, package: packages, resource: resources, 
 export async function setArchived(kind: keyof typeof ARCHIVABLE, id: string, archived: boolean) {
   return clinicWrite(
     "clinic.manage",
-    async (tx) => {
+    async (tx, session) => {
+      if (kind === "resource") await assertMine(tx, session, resources, id);
       if (kind === "category" && archived) {
         const used = await tx.$count(services, and(eq(services.categoryId, id), isNull(services.archivedAt)));
         if (used > 0) throw new ClinicError("category_in_use");
       }
-      // Nobody may be left working at a place that is closed.
-      if (kind === "branch" && archived) {
-        const [people, rooms] = await Promise.all([
-          tx.$count(clinicEmployees, and(eq(clinicEmployees.branchId, id), eq(clinicEmployees.active, true))),
-          tx.$count(resources, and(eq(resources.branchId, id), isNull(resources.archivedAt))),
-        ]);
-        if (people + rooms > 0) throw new ClinicError("branch_in_use", { people, rooms });
+      if (kind === "branch") {
+        assertClinics(session, [archived ? id : null]);
+        return archived ? archiveBranch(tx, id) : restoreBranch(tx, id);
       }
       const table = ARCHIVABLE[kind];
       const [row] = await tx
@@ -202,29 +215,76 @@ export async function setArchived(kind: keyof typeof ARCHIVABLE, id: string, arc
   );
 }
 
-/** The clinic's addresses, those put away last. */
+/** The business's clinics, those put away last, with what each one holds. */
 export async function listBranches() {
-  const { db } = await clinicRead("clinic.view");
-  return db
+  const { db, session } = await clinicRead("clinic.view");
+  const rows = await db
     .select({
-      id: branches.id, name: branches.name, address: branches.address, phone: branches.phone, sortOrder: branches.sortOrder, archived: sql<boolean>`${branches.archivedAt} is not null`,
+      id: branches.id, name: branches.name, shownAs: branchNameSql, address: branches.address, phone: branches.phone, licenceNumber: branches.licenceNumber,
+      online: branches.online, stockBranchId: branches.stockBranchId, sortOrder: branches.sortOrder, archived: sql<boolean>`${branches.archivedAt} is not null`,
       people: sql<number>`(select count(*) from clinic.employees e where e.branch_id = "clinic"."branches"."id" and e.active)::int`,
       rooms: sql<number>`(select count(*) from clinic.resources r where r.branch_id = "clinic"."branches"."id" and r.archived_at is null)::int`,
+      products: sql<number>`(select count(distinct b.item_id) from ${batches} b where b.branch_id = "clinic"."branches"."id" and b.qty_remaining > 0)::int`,
     })
     .from(branches)
     .orderBy(sql`${branches.archivedAt} is not null`, asc(branches.sortOrder), asc(branches.name));
+  return rows.map((row) => ({ ...row, main: row.id === MAIN_BRANCH_ID, yours: isMine(session, row.id) }));
+}
+export type BranchRow = Awaited<ReturnType<typeof listBranches>>[number];
+
+/** Every account that signs in, and the clinics each may open. The owner opens them all. */
+export async function branchPeople() {
+  const { db } = await clinicRead("users.manage");
+  const people = await db
+    .select({ id: users.id, name: users.fullName, isOwner: users.isOwner })
+    .from(users)
+    .where(and(eq(users.status, "active"), ne(users.kind, "attendee")))
+    .orderBy(asc(users.fullName));
+  const map = await branchesOfUsers(db, people.map((p) => p.id));
+  return people.map((p) => ({ ...p, branches: p.isOwner ? null : (map.get(p.id) ?? []) }));
 }
 
-export async function writeBranch(input: Parameters<typeof saveBranch>[1]) {
-  return clinicWrite("clinic.manage", (tx) => saveBranch(tx, input), (b) => ({
-    action: input.id ? "branch_edited" : "branch_added", entityType: "branches", entityId: b.id, after: { name: b.name },
+/** Saves a clinic, and who may open it when a list of people comes with it. */
+export async function writeBranch(input: Parameters<typeof saveBranch>[1] & { userIds?: string[] }) {
+  const { userIds, ...details } = input;
+  return clinicWrite("clinic.manage", async (tx, session) => {
+    if (userIds) need(session, "users.manage");
+    if (details.id) assertClinics(session, [details.id]);
+    const saved = await saveBranch(tx, details);
+    const giver = { id: session.user.id, isOwner: session.user.isOwner, branches: [...session.branches.map((b) => b.id), saved.id] };
+    // Whoever opens a clinic can go in, or nobody but the owner could finish setting it up.
+    if (!details.id && !session.user.isOwner) await setUserBranches(tx, { userId: giver.id, branchIds: giver.branches }, { ...giver, isOwner: true });
+    if (userIds) {
+      const staff = await tx.select({ id: users.id }).from(users).where(and(eq(users.status, "active"), eq(users.isOwner, false), ne(users.kind, "attendee")));
+      const now = await branchesOfUsers(tx, staff.map((p) => p.id));
+      for (const { id } of staff) {
+        const [had, has] = [now.get(id)!.includes(saved.id), userIds.includes(id)];
+        if (had === has || (id === giver.id && !giver.isOwner)) continue;
+        await setUserBranches(tx, { userId: id, branchIds: has ? [...now.get(id)!, saved.id] : now.get(id)!.filter((b) => b !== saved.id) }, giver);
+      }
+    }
+    return saved;
+  }, (b) => ({
+    action: input.id ? "branch_edited" : "branch_added", entityType: "branches", entityId: b.id,
+    after: { name: b.name, online: b.online, sharesShelfOf: b.stockBranchId, ...(userIds && { people: userIds }) },
   }));
 }
 
-export async function listResources() {
-  const { db } = await clinicRead("clinic.manage");
+/** The clinics one person may open. */
+export async function writeUserBranches(userId: string, branchIds: string[]) {
+  await clinicWrite(
+    "users.manage",
+    (tx, session) => setUserBranches(tx, { userId, branchIds }, { id: session.user.id, isOwner: session.user.isOwner, branches: session.branches.map((b) => b.id) }),
+    ({ before, after }) => ({ action: "clinics_given", entityType: "users", entityId: userId, after: { before, after } }),
+  );
+}
+
+/** The rooms of the clinic that is open. */
+/** The rooms of the clinic that is open; `anywhere` is for opening one of them by its address. */
+export async function listResources({ anywhere = false }: { anywhere?: boolean } = {}) {
+  const { db, session } = await clinicRead("clinic.manage");
   const [rows, linked] = await Promise.all([
-    db.select().from(resources).orderBy(sql`${resources.archivedAt} is not null`, asc(resources.sortOrder), asc(resources.name)),
+    db.select().from(resources).where(anywhere ? mine(session, resources.branchId) : eq(resources.branchId, session.branch.id)).orderBy(sql`${resources.archivedAt} is not null`, asc(resources.sortOrder), asc(resources.name)),
     db.select({ resourceId: serviceResources.resourceId, name: services.name }).from(serviceResources)
       .innerJoin(services, eq(services.id, serviceResources.serviceId)).where(isNull(services.archivedAt)).orderBy(asc(services.name)),
   ]);
@@ -235,13 +295,13 @@ export async function listResources() {
 
 export async function listEmployees() {
   const { db } = await clinicRead("clinic.manage");
-  const [people, week, accounts] = await Promise.all([
+  const [people, week, accounts, places] = await Promise.all([
     db
       .select({
         id: clinicEmployees.userId, name: clinicEmployees.displayName, title: clinicEmployees.title,
         active: clinicEmployees.active, onBook: clinicEmployees.onBook, onlineBookable: clinicEmployees.onlineBookable, username: users.username,
         contractor: clinicEmployees.contractor, color: clinicEmployees.color, level: accessLevels.name, isOwner: users.isOwner,
-        phone: clinicEmployees.phone, email: clinicEmployees.email,
+        phone: clinicEmployees.phone, email: clinicEmployees.email, branchId: clinicEmployees.branchId,
       })
       .from(clinicEmployees)
       .innerJoin(users, eq(users.id, clinicEmployees.userId))
@@ -254,9 +314,12 @@ export async function listEmployees() {
       .from(users)
       .where(and(eq(users.status, "active"), ne(users.kind, "attendee")))
       .orderBy(asc(users.fullName)),
+    allBranches(db),
   ]);
   const known = new Set(people.map((p) => p.id));
   return {
+    /** Named only when there is more than one clinic to belong to. */
+    clinics: places.length > 1 ? places.map(({ id, name }) => ({ id, name })) : [],
     employees: people.map((p) => ({ ...p, week: week.filter((w) => w.userId === p.id).sort((a, b) => a.weekday - b.weekday) })),
     /** Accounts with no column on the book yet. */
     candidates: accounts.filter((a) => !known.has(a.id)),
@@ -273,11 +336,16 @@ export async function readEmployee(userId: string) {
       .where(and(eq(clinicShiftDays.userId, userId), gte(clinicShiftDays.day, today())))
       .orderBy(asc(clinicShiftDays.day)),
     db.select({ id: services.id, name: services.name }).from(services).where(isNull(services.archivedAt)).orderBy(asc(services.name)),
-    db.select({ id: branches.id, name: branches.name }).from(branches).where(isNull(branches.archivedAt)).orderBy(asc(branches.sortOrder), asc(branches.name)),
+    allBranches(db),
   ]);
+  const access = (await branchesOfUsers(db, [userId])).get(userId)!;
   if (!account || account.kind === "attendee") throw new ClinicError("employee_not_found");
   return {
-    account, employee: employee ?? null, week, days, services: offered, branches: places,
+    account, employee: employee ?? null, week, days, services: offered,
+    /** The clinics to choose from: those of the person looking, and any this one is at already. */
+    branches: places.filter((p) => isMine(session, p.id) || p.id === employee?.branchId || week.some((w) => w.branchId === p.id)).map(({ id, name }) => ({ id, name })),
+    /** All of them, for who may open which; empty while there is one. */
+    places: places.length > 1 ? places.map(({ id, name }) => ({ id, name })) : [], home: employee?.branchId ?? session.branch.id, access, yours: session.branches.map((b) => b.id),
     mayPay: can(session.grant, "clinic.payroll"), mayAccess: can(session.grant, "users.manage"),
   };
 }
@@ -285,8 +353,11 @@ export async function readEmployee(userId: string) {
 export async function writeShiftDay(input: Parameters<typeof saveShiftDay>[1]) {
   return clinicWrite(
     "clinic.manage",
-    (tx, session) => saveShiftDay(tx, input, session.user.id),
-    () => ({ action: "shift_day_set", entityType: "employees", entityId: input.userId, after: { day: input.day, hours: input.hours, reason: input.reason } }),
+    (tx, session) => {
+      assertClinics(session, [input.branchId]);
+      return saveShiftDay(tx, input, session.user.id);
+    },
+    () => ({ action: "shift_day_set", entityType: "employees", entityId: input.userId, after: { day: input.day, hours: input.hours, clinic: input.branchId, reason: input.reason } }),
   );
 }
 

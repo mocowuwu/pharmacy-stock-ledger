@@ -207,7 +207,7 @@ function cellsOf(row: string[], { mapping, dates }: ImportOptions): Cells {
 
 type Did = "added" | "updated" | "skipped";
 /** `account` makes somebody's login and hands back the password they are given once. */
-type Context = { actorId: string; account: (tx: Database, input: { username: string; fullName: string }) => Promise<{ userId: string; password: string }> };
+type Context = { actorId: string; /** Where new employees start. */ branchId: string; account: (tx: Database, input: { username: string; fullName: string }) => Promise<{ userId: string; password: string }> };
 
 /** Runs the whole file. A row that cannot be taken is left out and reported; the others go in. */
 export async function runImport(tx: Database, table: Table, options: ImportOptions, context: Context): Promise<ImportOutcome> {
@@ -337,7 +337,7 @@ const TAKE: Record<ImportKind, Taker> = {
     };
   },
 
-  async employees(db, { rule }, { actorId, account }, outcome) {
+  async employees(db, { rule }, { actorId, branchId, account }, outcome) {
     const known = await db.select({ id: users.id, username: users.username, name: users.fullName, record: clinicEmployees }).from(users).leftJoin(clinicEmployees, eq(clinicEmployees.userId, users.id));
     return async (tx, cells) => {
       const { first, last } = cells.names();
@@ -348,7 +348,7 @@ const TAKE: Record<ImportKind, Taker> = {
       if (twin?.record && rule === "skip") return "skipped";
       const old = twin?.record;
       const details: EmployeeInput["details"] = {
-        onBook: old?.onBook ?? true, onSite: old?.onSite ?? true, contractor: old?.contractor ?? false, color: old?.color ?? null, notifyEmail: old?.notifyEmail ?? false, leftOn: old?.leftOn ?? null, services: old?.services ?? null, branchId: old?.branchId ?? null, sortOrder: old?.sortOrder ?? 0,
+        onBook: old?.onBook ?? true, onSite: old?.onSite ?? true, contractor: old?.contractor ?? false, color: old?.color ?? null, notifyEmail: old?.notifyEmail ?? false, leftOn: old?.leftOn ?? null, services: old?.services ?? null, branchId: old?.branchId ?? branchId, sortOrder: old?.sortOrder ?? 0,
         email: cells.text("email") ?? old?.email ?? null, phone: cells.text("phone") ?? old?.phone ?? null, address: cells.text("address") ?? old?.address ?? null, birthday: cells.day("birthday") ?? old?.birthday ?? null, hiredOn: cells.day("hiredOn") ?? old?.hiredOn ?? null,
       };
       const record = { displayName: old?.displayName ?? name, title: cells.text("title") ?? old?.title ?? null, bio: old?.bio ?? null, onlineBookable: old?.onlineBookable ?? false, active: old?.active ?? true, details };

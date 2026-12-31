@@ -13,6 +13,7 @@ import { historyImportStatus, paymentMethod } from "./enums";
 import { money, qty, ts } from "./columns";
 import { items } from "./catalog";
 import { users } from "./users";
+import { branchId } from "./branches";
 
 /**
  * Sales from before this system, imported from a spreadsheet so the reports
@@ -36,6 +37,8 @@ export const historyImports = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     /** `R` + date + sequence, allocated under the number-series lock. */
     importNumber: text("import_number").notNull(),
+    /** The clinic these sales were made at. */
+    branchId: branchId(),
     fileName: text("file_name"),
     /**
      * SHA-256 of the file's content as validated. The same file imported

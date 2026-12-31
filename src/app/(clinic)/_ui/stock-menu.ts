@@ -7,7 +7,7 @@ import type { ModuleFlags, ModuleKey } from "@/lib/catalogue/modules";
  * each screen and each action asks for itself. A module the owner switched off
  * leaves this menu too, and its screen still answers at its address.
  */
-export type StockEntry = { key: string; href: string; permissions: Permission[]; module?: ModuleKey };
+export type StockEntry = { key: string; href: string; permissions: Permission[]; module?: ModuleKey; /** Only where there is another shelf to send to. */ several?: boolean };
 
 const at = "/clinic/products";
 export const STOCK_MENU: Array<{ key: string; items: StockEntry[] }> = [
@@ -15,6 +15,7 @@ export const STOCK_MENU: Array<{ key: string; items: StockEntry[] }> = [
     key: "stock", items: [
       { key: "list", href: at, permissions: ["items.view"] },
       { key: "receive", href: `${at}/receive`, permissions: ["batches.receive"] },
+      { key: "transfers", href: `${at}/transfers`, permissions: ["stock.transfer"], several: true },
       { key: "counts", href: `${at}/counts`, permissions: ["stock.count"], module: "counts" },
       { key: "dispose", href: `${at}/dispose`, permissions: ["stock.dispose"], module: "dispose" },
       { key: "alerts", href: `${at}/alerts`, permissions: ["alerts.view"] },
@@ -60,9 +61,9 @@ export const STOCK_MENU: Array<{ key: string; items: StockEntry[] }> = [
 /** Any one of these is a reason to have Products in the menu at all. */
 export const STOCK_PERMISSIONS = [...new Set(STOCK_MENU.flatMap((g) => g.items.flatMap((i) => i.permissions)))];
 
-export function stockMenu(grant: Grant, flags: ModuleFlags) {
+export function stockMenu(grant: Grant, flags: ModuleFlags, several = false) {
   return STOCK_MENU
-    .map((g) => ({ ...g, items: g.items.filter((i) => canAny(grant, i.permissions) && (!i.module || flags[i.module])) }))
+    .map((g) => ({ ...g, items: g.items.filter((i) => canAny(grant, i.permissions) && (!i.module || flags[i.module]) && (!i.several || several)) }))
     .filter((g) => g.items.length > 0);
 }
 

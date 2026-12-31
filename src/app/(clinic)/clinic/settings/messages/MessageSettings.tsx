@@ -15,7 +15,7 @@ import { Words } from "./Words";
 const KINDS = [...VISIT_MESSAGES, "form"] as const;
 type Kind = (typeof KINDS)[number];
 const ICONS: Record<Kind, IconName> = { reminder: "bell", scheduled: "calendar", changed: "time", cancelled: "close", accepted: "check", rejected: "out", form: "forms" };
-const VISIT_BLANKS: Blank[] = ["client", "clinic", "phone", "employee", "services", "date", "time", "meeting", "link"];
+const VISIT_BLANKS: Blank[] = ["client", "clinic", "place", "phone", "employee", "services", "date", "time", "meeting", "link"];
 
 /** One group inside the notification card, with its name centred over it. */
 function Part({ title, hint, children }: { title: string; hint: ReactNode; children?: ReactNode }) {

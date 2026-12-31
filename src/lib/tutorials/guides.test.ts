@@ -18,7 +18,7 @@ const staff = (template: keyof typeof PERMISSION_TEMPLATES): Grant => ({
   isOwner: false,
   permissions: new Set(PERMISSION_TEMPLATES[template]),
 });
-const keys = (grant: Grant, flags = allOn) => guidesFor({ grant, flags }).map((g) => g.key);
+const keys = (grant: Grant, flags = allOn) => guidesFor({ grant, flags, several: true }).map((g) => g.key);
 
 describe("tutorial guides", () => {
   it("have their words in both languages, and a tip or warning exactly where one is flagged", () => {
@@ -101,6 +101,15 @@ describe("tutorial guides", () => {
     expect(settings?.sections.map((s) => s.id)).not.toContain("demo");
 
     expect(keys(owner)).toEqual(GUIDES.map((g) => g.key));
+  });
+
+  it("say nothing about other clinics while there is one", () => {
+    const one = guidesFor({ grant: owner, flags: allOn });
+    expect(one.map((g) => g.key)).not.toContain("transfers");
+    // How to open a second one is worth reading before there is one.
+    expect(one.flatMap((g) => g.sections.filter((s) => s.id === "locations").map(() => g.key))).toEqual(["clinicSetup"]);
+    expect(keys(staff("stock_clerk"))).toContain("transfers");
+    expect(keys(staff("cashier"))).not.toContain("transfers");
   });
 
   it("hide a switched-off module's guide, like its menu entry", () => {

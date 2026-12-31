@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { existsSync } from "node:fs";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "./helpers/db";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import {
   batches,
   categories,
@@ -97,6 +98,7 @@ describe("what goes in the digest", () => {
   it("nets refunds off the day's takings, as every other screen does", async () => {
     const itemId = await makeItem("DG1", "Paracetamol");
     await receiveStock(ex(), {
+      branchId: MAIN_BRANCH_ID,
       itemId,
       lotNumber: "L-1",
       expiryDate: addDays(today(), 400),
@@ -108,6 +110,7 @@ describe("what goes in the digest", () => {
     });
 
     const sale = await commitSale(ex(), {
+      branchId: MAIN_BRANCH_ID,
       actorId: ownerId,
       lines: [{ itemId, qty: 10, unitPrice: 1_000 }],
       paymentMethod: "tunai",
@@ -140,6 +143,7 @@ describe("what goes in the digest", () => {
   it("leaves a voided sale out, as the reports do", async () => {
     const itemId = await makeItem("DG2", "Ibuprofen");
     await receiveStock(ex(), {
+      branchId: MAIN_BRANCH_ID,
       itemId,
       lotNumber: "L-2",
       expiryDate: addDays(today(), 400),
@@ -157,6 +161,7 @@ describe("what goes in the digest", () => {
     });
 
     const voided = await commitSale(ex(), {
+      branchId: MAIN_BRANCH_ID,
       actorId: ownerId,
       lines: [{ itemId, qty: 5, unitPrice: 1_000 }],
       paymentMethod: "tunai",
@@ -180,6 +185,7 @@ describe("what goes in the digest", () => {
   it("carries expiring stock and yesterday's write-offs", async () => {
     const itemId = await makeItem("DG3", "Amoxicillin");
     const { batchId } = await receiveStock(ex(), {
+      branchId: MAIN_BRANCH_ID,
       itemId,
       lotNumber: "L-3",
       // Inside the default 30-day urgent window.
@@ -212,6 +218,7 @@ describe("what goes in the digest", () => {
   it("carries critical alerts but not warnings", async () => {
     const itemId = await makeItem("DG4", "Cefixime");
     const { batchId } = await receiveStock(ex(), {
+      branchId: MAIN_BRANCH_ID,
       itemId,
       lotNumber: "L-4",
       expiryDate: addDays(today(), 10),

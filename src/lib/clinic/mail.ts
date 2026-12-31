@@ -1,6 +1,7 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import { clinicImages, settings } from "@/db/schema";
+import { clinicCards, clinicTitle } from "@/lib/branches/branches";
 import { isConfigured, sendMail, type Mail, type MailConfig } from "@/lib/digest/send";
 import { loadOptions } from "./options";
 import { imagesIn, toHtml, toPlain } from "./words";
@@ -10,15 +11,24 @@ import { imagesIn, toHtml, toPlain } from "./words";
  * pharmacy. `sendMail` decides whether anything leaves at all: with no mailbox
  * it writes a preview, and on the hosted demo it refuses.
  */
-export async function mailSetup(db: Database) {
+export async function mailSetup(db: Database, branchId?: string | null) {
   const [row] = await db.select().from(settings).where(eq(settings.id, 1));
   const { site } = await loadOptions(db);
+  const clinics = await clinicCards(db);
+  // With one clinic there is nothing to tell apart, and every message reads as it always has.
+  const at = clinics.length > 1 ? clinics.find((c) => c.id === branchId) : undefined;
+  const brand = row?.businessName || "Clinic";
   const config: MailConfig = {
     host: row?.smtpHost ?? null, port: row?.smtpPort ?? 587, user: row?.smtpUser ?? null,
     password: row?.smtpPassword ?? null, from: row?.smtpFrom ?? null, secure: row?.smtpSecure ?? false,
   };
   return {
-    config, configured: isConfigured(config), brand: row?.businessName || "Clinic", address: row?.businessAddress ?? null, phone: row?.businessPhone ?? null,
+    config, configured: isConfigured(config), brand,
+    /** What the words call the clinic: the business, and which clinic of it when the message is about one of several. */
+    clinic: clinicTitle(brand, at?.name),
+    /** Where to come, said only when there is more than one place it could be. */
+    place: at ? [at.name, at.address].filter(Boolean).join(", ") : "",
+    address: at ? at.address : (row?.businessAddress ?? null), phone: at?.phone ?? row?.businessPhone ?? null,
     locale: (row?.receiptLocale ?? "id") as "id" | "en", color: site.color, site: site.address,
   };
 }

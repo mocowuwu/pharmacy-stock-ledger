@@ -16,11 +16,11 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function EmployeesPage({ searchParams }: PageProps<"/clinic/employees">) {
   const session = await requirePermission("clinic.manage");
-  const { q, status } = await searchParams;
+  const { q, status, clinic } = await searchParams;
   const mayAccess = can(session.grant, "users.manage");
-  const [t, { employees, candidates }, access] = await Promise.all([getTranslations(), listEmployees(), mayAccess ? listAccess() : null]);
+  const [t, { employees, candidates, clinics }, access] = await Promise.all([getTranslations(), listEmployees(), mayAccess ? listAccess() : null]);
   const text = String(q ?? "").trim().toLowerCase();
-  const shown = employees.filter((e) => (status === "all" || e.active === (status !== "off")) && `${e.name} ${e.title ?? ""} ${e.username}`.toLowerCase().includes(text));
+  const shown = employees.filter((e) => (status === "all" || e.active === (status !== "off")) && (!clinic || e.branchId === clinic) && `${e.name} ${e.title ?? ""} ${e.username}`.toLowerCase().includes(text));
   return (
     <>
       <TitleBar title={t("clinic.nav.employees")} tabs={staffTabs(t, mayAccess)}>
@@ -30,20 +30,21 @@ export default async function EmployeesPage({ searchParams }: PageProps<"/clinic
         />
         <SearchBox placeholder={t("clinic.employee.search")} />
         <FilterSelect name="status" label={t("common.status")} usual="on" options={[{ value: "on", label: t("clinic.employee.current") }, { value: "off", label: t("clinic.employee.former") }, { value: "all", label: t("clinic.employee.everyone") }]} />
+        {clinics.length > 0 && <FilterSelect name="clinic" label={t("clinic.branch.one")} options={[{ value: "", label: t("clinic.branch.all") }, ...clinics.map((c) => ({ value: c.id, label: c.name }))]} />}
       </TitleBar>
       <div className="sm:px-6">
         <Records
           columns={[
-            { label: t("common.name") }, { label: t("clinic.employee.title") }, { label: t("clinic.level.level") }, { label: t("clinic.employee.phone") }, { label: t("clinic.employee.email") }, { label: t("clinic.employee.onTheBook") },
+            { label: t("common.name") }, { label: t("clinic.employee.title") }, ...(clinics.length ? [{ label: t("clinic.branch.one") }] : []), { label: t("clinic.level.level") }, { label: t("clinic.employee.phone") }, { label: t("clinic.employee.email") }, { label: t("clinic.employee.onTheBook") },
           ]}
           rows={shown.map((e) => ({
             key: e.id, href: `/clinic/employees/${e.id}`, faint: !e.active, lead: <Avatar name={e.name} size="sm" />,
             cells: [
-              e.name, [e.title, e.contractor ? t("clinic.employee.contractorTag") : null].filter(Boolean).join(" · "), e.isOwner ? t("users.owner") : e.level ?? t("clinic.level.customize"),
+              e.name, [e.title, e.contractor ? t("clinic.employee.contractorTag") : null].filter(Boolean).join(" · "), ...(clinics.length ? [clinics.find((c) => c.id === e.branchId)?.name ?? ""] : []), e.isOwner ? t("users.owner") : e.level ?? t("clinic.level.customize"),
               e.phone ?? "", e.email ?? "", t(e.active && e.onBook ? "common.yes" : "common.no"),
             ],
           }))}
-          empty={text || status ? t("clinic.checkout.noMatch") : t("clinic.employee.none")}
+          empty={text || status || clinic ? t("clinic.checkout.noMatch") : t("clinic.employee.none")}
         />
       </div>
     </>

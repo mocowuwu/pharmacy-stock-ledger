@@ -234,7 +234,7 @@ const LIMITS = { receipt: 60, name: 200, cashier: 100 } as const;
 export async function validateHistoryRows(
   tx: Database,
   parsed: ParsedHistoryRow[],
-  options: { on?: string; timezone?: string; fileHash: string },
+  options: { on?: string; timezone?: string; fileHash: string; branchId: string },
 ): Promise<HistoryPreview> {
   const on = options.on ?? today(options.timezone);
   const errors: HistoryRowError[] = [];
@@ -366,7 +366,7 @@ export async function validateHistoryRows(
     totalRows: parsed.length,
     summary,
     duplicateOf: await activeImportWithHash(tx, options.fileHash),
-    overlap: await overlappingDays(tx, validRows, options.timezone ?? DEFAULT_TIMEZONE),
+    overlap: await overlappingDays(tx, validRows, options.timezone ?? DEFAULT_TIMEZONE, options.branchId),
     fileHash: options.fileHash,
   };
 }
@@ -419,6 +419,7 @@ async function overlappingDays(
   tx: Database,
   rows: ValidatedHistoryRow[],
   timezone: string,
+  branchId: string,
 ): Promise<{ tillDays: string[]; importedDays: string[] }> {
   if (rows.length === 0) return { tillDays: [], importedDays: [] };
   const days = new Set(rows.map((row) => row.soldOn));
@@ -430,6 +431,7 @@ async function overlappingDays(
     .from(sales)
     .where(
       and(
+        eq(sales.branchId, branchId),
         eq(sales.status, "completed"),
         sql`((${sales.soldAt} at time zone ${timezone})::date) between ${first} and ${last}`,
       ),
@@ -442,6 +444,7 @@ async function overlappingDays(
     .innerJoin(historyImports, eq(historyImports.id, historySaleLines.importId))
     .where(
       and(
+        eq(historyImports.branchId, branchId),
         eq(historyImports.status, "active"),
         sql`${historySaleLines.soldOn} between ${first} and ${last}`,
       ),
@@ -481,6 +484,8 @@ export async function commitHistoryRows(
   tx: Database,
   input: {
     actorId: string;
+    /** Whose past sales these are. */
+    branchId: string;
     rows: ValidatedHistoryRow[];
     fileHash: string;
     fileName: string | null;
@@ -505,6 +510,7 @@ export async function commitHistoryRows(
     .insert(historyImports)
     .values({
       importNumber,
+      branchId: input.branchId,
       fileName: input.fileName?.slice(0, 200) || null,
       fileHash: input.fileHash,
       lineCount: summary.lines,

@@ -16,6 +16,8 @@ import {
   users,
 } from "@/db/schema";
 import { can } from "@/lib/auth/permissions";
+import { allBranches } from "@/lib/branches/branches";
+import { isMine } from "../branches";
 import { clientBalance, redeemable } from "@/lib/clinic/checkout";
 import {
   assertClientOwns,
@@ -97,6 +99,9 @@ export async function readClient(clientId: string) {
   const [client] = await db.select().from(clients).where(eq(clients.id, clientId));
   if (!client) throw new ClinicError("client_not_found");
   const records = can(session.grant, "clinic.records");
+  const places = await allBranches(db);
+  /** Where a visit was, said once there is more than one place. */
+  const placeOf = (id: string | null) => (places.length > 1 && id ? (places.find((b) => b.id === id)?.name ?? null) : null);
   const [balance, notes, visits, sessions, referrer, entries, stats, member, bought, sent] = await Promise.all([
     clientBalance(db, clientId),
     db
@@ -107,7 +112,7 @@ export async function readClient(clientId: string) {
       .orderBy(desc(clientNotes.createdAt)),
     db
       .select({
-        id: tickets.id, number: tickets.ticketNumber, status: tickets.status, startsAt: tickets.startsAt,
+        id: tickets.id, number: tickets.ticketNumber, status: tickets.status, startsAt: tickets.startsAt, branchId: tickets.branchId,
         createdAt: tickets.createdAt, total: tickets.total,
         services: lineNames,
         employees: sql<string | null>`(select string_agg(distinct e.display_name, ', ') from clinic.ticket_lines l join clinic.employees e on e.user_id = l.employee_id where l.ticket_id = "clinic"."tickets"."id")`,
@@ -123,7 +128,7 @@ export async function readClient(clientId: string) {
     db
       .select({
         id: balanceEntries.id, delta: balanceEntries.delta, kind: balanceEntries.kind, comment: balanceEntries.comment,
-        createdAt: balanceEntries.createdAt, by: users.fullName, ticket: tickets.ticketNumber, ticketId: tickets.id,
+        createdAt: balanceEntries.createdAt, by: users.fullName, ticket: tickets.ticketNumber, ticketId: tickets.id, branchId: tickets.branchId,
       })
       .from(balanceEntries)
       .innerJoin(users, eq(users.id, balanceEntries.createdBy))
@@ -147,7 +152,7 @@ export async function readClient(clientId: string) {
     db
       .select({
         id: ticketLines.id, name: ticketLines.name, kind: ticketLines.kind, qty: ticketLines.qty, unitPrice: ticketLines.unitPrice,
-        discount: ticketLines.discount, closedAt: tickets.closedAt, ticketId: tickets.id, ticket: tickets.ticketNumber,
+        discount: ticketLines.discount, closedAt: tickets.closedAt, ticketId: tickets.id, ticket: tickets.ticketNumber, branchId: tickets.branchId,
       })
       .from(ticketLines)
       .innerJoin(tickets, eq(tickets.id, ticketLines.ticketId))
@@ -192,8 +197,11 @@ export async function readClient(clientId: string) {
           .orderBy(desc(formResponses.createdAt)),
       }
     : null;
+  // A visit at a clinic this person does not work at is told, not opened.
+  const placed = <T extends { branchId: string | null }>(rows: T[]) =>
+    rows.map(({ branchId, ...row }) => ({ ...row, clinic: placeOf(branchId), opens: branchId != null && isMine(session, branchId) }));
   return {
-    client, balance, notes, visits, sessions, entries, health, memberships: member, bought, sent,
+    client, balance, notes, visits: placed(visits), sessions, entries: placed(entries), health, memberships: member, bought: placed(bought), sent,
     mayPrice: can(session.grant, "clinic.price"),
     referrer: referrer[0] ?? null,
     stats: { ...stats[0], spent: Number(stats[0].spent) },

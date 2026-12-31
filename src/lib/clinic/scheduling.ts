@@ -32,6 +32,8 @@ export type BookingIssue = {
   day: string;
   /** Whose time, or which service or room: data, shown as it is. */
   subject: string;
+  /** The other clinic somebody is at that day, when that is why. */
+  elsewhere?: string;
 };
 
 export type ProposedLine = Span & {
@@ -50,6 +52,8 @@ export type ProposedLine = Span & {
   allowed: boolean;
   /** Their working hours that day in minutes, null on a day off. */
   shift: Shift | null;
+  /** The clinic they are at instead that day, when it is not this one. */
+  elsewhere?: string | null;
   /** While something sets or soaks in, the person is free and the room is not. */
   free?: Span | null;
 };
@@ -92,10 +96,10 @@ export function bookingIssues(
   padding: { before: number; after: number } = { before: 0, after: 0 },
 ): BookingIssue[] {
   const found = new Map<string, BookingIssue>();
-  const add = (rule: RuleKey, day: string, subject: string) => {
+  const add = (rule: RuleKey, day: string, subject: string, elsewhere?: string | null) => {
     const level = rules[rule];
     if (level === "off") return;
-    found.set(`${rule}|${day}|${subject}`, { rule, level, day, subject });
+    found.set(`${rule}|${day}|${subject}`, { rule, level, day, subject, ...(elsewhere && { elsewhere }) });
   };
 
   const first = Math.min(...lines.map((l) => l.start.getTime()));
@@ -124,7 +128,7 @@ export function bookingIssues(
       !line.shift || line.startMinute < line.shift.start || endMinute > line.shift.end ||
       (rest && handsOn(line).some((n) => overlaps(n, rest)))
     ) {
-      add("notWorking", line.day, line.employeeName);
+      add("notWorking", line.day, line.employeeName, line.elsewhere);
     }
     if (line.start < now.instant || line.day > addDay(now.day, MAX_AHEAD_DAYS)) {
       add("past", line.day, line.day);

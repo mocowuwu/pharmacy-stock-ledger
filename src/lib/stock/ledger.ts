@@ -2,7 +2,8 @@ import { and, eq, sql } from "drizzle-orm";
 import type { Database } from "@/db";
 import { batches, items, stockMovements } from "@/db/schema";
 import { isExpired } from "@/lib/format/date";
-import { RESTRICTED_DRUG_CLASSES } from "@/lib/catalogue/enums";
+import { MOVEMENT_TYPES, RESTRICTED_DRUG_CLASSES } from "@/lib/catalogue/enums";
+import { shelfOf } from "@/lib/branches/branches";
 
 /**
  * The ledger.
@@ -25,16 +26,7 @@ import { RESTRICTED_DRUG_CLASSES } from "@/lib/catalogue/enums";
 /** Accepts either the database or an open transaction. */
 export type Executor = Database;
 
-export type MovementType =
-  | "opening"
-  | "receive"
-  | "sale"
-  | "sale_void"
-  | "return"
-  | "adjust"
-  | "dispose"
-  | "treatment"
-  | "treatment_void";
+export type MovementType = (typeof MOVEMENT_TYPES)[number];
 
 export type MovementInput = {
   batchId: string;
@@ -83,9 +75,10 @@ export type LedgerErrorCode =
 
 /**
  * Movements that take stock out for a reason other than disposal. What goes
- * into a patient is held to the same rule as what is sold: never expired.
+ * into a patient is held to the same rule as what is sold: never expired. So is
+ * what is sent to another clinic, which would otherwise arrive looking sellable.
  */
-const OUTWARD_REQUIRING_SELLABLE = new Set<MovementType>(["sale", "treatment"]);
+const OUTWARD_REQUIRING_SELLABLE = new Set<MovementType>(["sale", "treatment", "transfer_out"]);
 
 /** Movements whose reason is not self-evident from the type. */
 const REASON_REQUIRED = new Set<MovementType>(["adjust", "dispose"]);
@@ -201,15 +194,16 @@ export async function applyMovement(
 }
 
 /**
- * On-hand for an item: the sum of what its sellable batches still hold.
+ * On-hand for an item on one clinic's shelf: the sum of what its sellable
+ * batches there still hold.
  * Never stored, always derived -- an editable quantity column is the single
  * failure that makes an inventory system stop being trustworthy.
  */
-export async function onHand(tx: Executor, itemId: string): Promise<number> {
+export async function onHand(tx: Executor, itemId: string, shelfId: string): Promise<number> {
   const [row] = await tx
     .select({ total: sql<number>`coalesce(sum(${batches.qtyRemaining}), 0)::int` })
     .from(batches)
-    .where(and(eq(batches.itemId, itemId), eq(batches.status, "active")));
+    .where(and(eq(batches.itemId, itemId), eq(batches.branchId, shelfId), eq(batches.status, "active")));
   return row?.total ?? 0;
 }
 
@@ -259,6 +253,8 @@ export async function findLedgerDrift(tx: Executor) {
 }
 
 export type ReceiveInput = {
+  /** The clinic it arrived at. The batch goes on the shelf that clinic sells from. */
+  branchId: string;
   itemId: string;
   lotNumber: string | null;
   expiryDate: string;
@@ -295,6 +291,7 @@ export async function receiveStock(
   const [batch] = await tx
     .insert(batches)
     .values({
+      branchId: await shelfOf(tx, input.branchId),
       itemId: input.itemId,
       lotNumber: input.lotNumber,
       expiryDate: input.expiryDate,

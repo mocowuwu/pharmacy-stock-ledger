@@ -25,6 +25,8 @@ export type GuideSection = {
   module?: ModuleKey;
   /** Owner-only, for things no permission grants (clearing the demo data). */
   ownerOnly?: boolean;
+  /** Only worth reading once this person can open more than one clinic. */
+  several?: boolean;
   tip?: boolean;
   warn?: boolean;
 };
@@ -36,6 +38,7 @@ export type Guide = {
   permissions: readonly Permission[];
   module?: ModuleKey;
   ownerOnly?: boolean;
+  several?: boolean;
   /** Sidebar entries the on-screen tour walks through for this guide. */
   tour: readonly string[];
   /** For a screen the tour cannot reach: a plain link there instead. */
@@ -55,6 +58,7 @@ export const GUIDES: readonly Guide[] = [
       { id: "dashboard", permissions: ["items.view"] },
       { id: "alerts", permissions: ["alerts.view"] },
       { id: "rules", warn: true },
+      { id: "locations", several: true, warn: true },
       { id: "help" },
     ],
   },
@@ -198,6 +202,7 @@ export const GUIDES: readonly Guide[] = [
       { id: "add", permissions: ["clinic.manage"] },
       { id: "hours", permissions: ["clinic.manage"] },
       { id: "access", permissions: ["users.manage"] },
+      { id: "locations", permissions: ["clinic.manage"], several: true, tip: true },
       { id: "password", permissions: ["users.manage"] },
       { id: "pay", permissions: ["clinic.payroll"], warn: true },
     ],
@@ -215,6 +220,7 @@ export const GUIDES: readonly Guide[] = [
       { id: "forms", warn: true },
       { id: "orders" },
       { id: "settings" },
+      { id: "locations", tip: true, warn: true },
       { id: "system", permissions: ["settings.manage"], warn: true },
     ],
   },
@@ -232,6 +238,7 @@ export const GUIDES: readonly Guide[] = [
       { id: "receive", permissions: ["batches.receive"], tip: true },
       { id: "counts", permissions: ["stock.count"], module: "counts" },
       { id: "dispose", permissions: ["stock.dispose"], module: "dispose", warn: true },
+      { id: "transfers", permissions: ["stock.transfer"], several: true },
       { id: "alerts", permissions: ["alerts.view"] },
       { id: "sales", permissions: ["sales.create"], tip: true },
       { id: "panel", permissions: ["panel.create"], module: "panel" },
@@ -262,6 +269,7 @@ export const GUIDES: readonly Guide[] = [
       { id: "back", permissions: ["sales.create"] },
       { id: "review", permissions: ["sales.view_all"] },
       { id: "devices", permissions: ["users.manage"], tip: true },
+      { id: "locations", permissions: ["users.manage"], several: true },
     ],
   },
   {
@@ -349,12 +357,25 @@ export const GUIDES: readonly Guide[] = [
     ],
   },
   {
+    key: "transfers",
+    icon: "transfers",
+    permissions: ["stock.transfer"],
+    several: true,
+    tour: ["transfers"],
+    sections: [
+      { id: "send", tip: true, warn: true },
+      { id: "receive", tip: true },
+      { id: "cancel" },
+    ],
+  },
+  {
     key: "reports",
     icon: "reports",
     permissions: ["reports.sales", "reports.financial"],
     tour: ["reports"],
     sections: [
       { id: "period" },
+      { id: "locations", several: true },
       { id: "sales", permissions: ["reports.sales"] },
       { id: "movements", permissions: ["reports.sales"], tip: true },
       { id: "money", permissions: ["reports.financial"] },
@@ -393,13 +414,14 @@ export const GUIDES: readonly Guide[] = [
   },
 ];
 
-type Access = { grant: Grant; flags: ModuleFlags };
+type Access = { grant: Grant; flags: ModuleFlags; /** Whether there is more than one clinic to work in. */ several?: boolean };
 
 function allowed(
-  entry: { permissions?: readonly Permission[]; module?: ModuleKey; ownerOnly?: boolean },
-  { grant, flags }: Access,
+  entry: { permissions?: readonly Permission[]; module?: ModuleKey; ownerOnly?: boolean; several?: boolean },
+  { grant, flags, several }: Access,
 ): boolean {
   if (entry.ownerOnly && !grant.isOwner) return false;
+  if (entry.several && !several) return false;
   if (entry.module && !flags[entry.module]) return false;
   return !entry.permissions?.length || canAny(grant, entry.permissions);
 }

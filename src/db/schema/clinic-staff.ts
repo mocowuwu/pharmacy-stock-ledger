@@ -18,6 +18,7 @@ import { clinicEmployees, services } from "./clinic";
 import { payrolls } from "./clinic-money";
 import { money, qty, ts } from "./columns";
 import { users } from "./users";
+import { branchId } from "./branches";
 
 /** Hours, pay, access levels and orders to suppliers. */
 
@@ -180,6 +181,8 @@ export const purchaseOrders = clinic.table(
   "purchase_orders",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    /** Whose shelf it is ordered for. */
+    branchId: branchId(),
     orderNumber: text("order_number").notNull(),
     /** No foreign key, for the same reason items have none. */
     supplierId: uuid("supplier_id").notNull(),

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { paperOf } from "@/lib/dal/branches";
 import { getLocale, getTranslations } from "next-intl/server";
 import { PrintLetterhead } from "@/app/(app)/reports/RangePicker";
 import { listExpenses } from "@/lib/dal/clinic/money";
@@ -22,7 +23,8 @@ export default async function ExpensesPage({ searchParams }: PageProps<"/clinic/
   const session = await requirePermission("clinic.expenses");
   const t = await getTranslations();
   const locale = (await getLocale()) as "id" | "en";
-  const settings = await getSettings();
+  await getSettings();
+  const paper = await paperOf();
   const query = await searchParams;
   const text = (key: string) => (typeof query[key] === "string" && query[key] ? (query[key] as string) : undefined);
   const range = resolveRange({ preset: text("preset"), from: text("from"), to: text("to") });
@@ -41,7 +43,7 @@ export default async function ExpensesPage({ searchParams }: PageProps<"/clinic/
         <RangeFilter {...range} options={PRESETS.map((p) => ({ value: p, label: t(`reports.preset.${p}`) }))} />
         {(kinds.length > 1 || text("category")) && <FilterSelect name="category" label={t("clinic.drawer.category")} options={[{ value: "", label: t("clinic.service.everyCategory") }, ...kinds.map((c) => ({ value: c, label: c }))]} />}
       </TitleBar>
-      <PrintLetterhead business={settings.businessName || t("app.name")} address={settings.businessAddress} title={t("clinic.nav.expenses")} period={`${formatDate(range.from, locale)} – ${formatDate(range.to, locale)}`} printedBy={t("reports.printedBy", { name: session.user.fullName, when: formatDateTime(new Date(), locale) })} />
+      <PrintLetterhead business={paper.business || t("app.name")} address={paper.address} title={t("clinic.nav.expenses")} period={`${formatDate(range.from, locale)} – ${formatDate(range.to, locale)}`} printedBy={t("reports.printedBy", { name: session.user.fullName, when: formatDateTime(new Date(), locale) })} />
       <div className="sm:px-6"><ExpenseRows rows={rows} total={standing.reduce((s, r) => s + r.amount, 0)} /></div>
       {sums.length > 1 && (
         <div className="p-3 sm:px-6 sm:pt-5 sm:pb-8">

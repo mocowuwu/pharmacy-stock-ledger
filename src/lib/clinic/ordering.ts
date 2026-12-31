@@ -1,7 +1,8 @@
 import { and, asc, desc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
-import { alerts, batches, itemOrdering, items, purchaseOrderLines, purchaseOrders, suppliers } from "@/db/schema";
+import { alerts, batches, branches, itemOrdering, items, purchaseOrderLines, purchaseOrders, suppliers } from "@/db/schema";
 import { liveAlertFilter } from "@/lib/alerts/job";
+import { shelfOf } from "@/lib/branches/branches";
 import { today } from "@/lib/format/date";
 import { formatMoney } from "@/lib/format/money";
 import { applyMovement, receiveStock } from "@/lib/stock/ledger";
@@ -17,16 +18,19 @@ import { ClinicError } from "./errors";
  * something arrived that the shelf does not have.
  *
  * What is low is what the pharmacy's alerts call low. There is no second rule.
+ *
+ * An order is one clinic's, and what arrives goes on that clinic's shelf. Who an
+ * item was last bought from, and for how much, is the whole business's to know.
  */
 
 const nameOf = sql<string>`trim(${items.genericName} || ' ' || coalesce(${items.strength}, ''))`;
 
 /** Low or empty now, not on hold, and not already on its way. */
-export async function toOrder(tx: Database) {
+export async function toOrder(tx: Database, shelfId: string) {
   const live = await tx
     .selectDistinct({ itemId: alerts.itemId })
     .from(alerts)
-    .where(and(inArray(alerts.type, ["low_stock", "out_of_stock"]), liveAlertFilter()));
+    .where(and(eq(alerts.branchId, shelfId), inArray(alerts.type, ["low_stock", "out_of_stock"]), liveAlertFilter()));
   const ids = live.map((r) => r.itemId).filter((id): id is string => id != null);
   if (ids.length === 0) return [];
   const day = today();
@@ -39,7 +43,7 @@ export async function toOrder(tx: Database) {
     .leftJoin(itemOrdering, eq(itemOrdering.itemId, items.id))
     .where(and(inArray(items.id, ids), eq(items.status, "active")))
     .orderBy(asc(items.genericName));
-  const extra = await stockAndLast(tx, rows.map((r) => r.id));
+  const extra = await stockAndLast(tx, rows.map((r) => r.id), shelfId);
   return rows.map((r) => {
     const { onHand, onOrder, supplierId, supplierName, unitCost } = extra(r.id);
     return {
@@ -52,19 +56,20 @@ export async function toOrder(tx: Database) {
 }
 
 /** What is on the shelf, on its way, and who it last came from at what price. */
-export async function stockAndLast(tx: Database, ids: readonly string[]) {
+export async function stockAndLast(tx: Database, ids: readonly string[], shelfId: string) {
   if (ids.length === 0) return () => ({ onHand: 0, onOrder: 0, supplierId: null, supplierName: null, unitCost: 0 });
   const [shelf, coming, last] = await Promise.all([
     tx
       .select({ itemId: batches.itemId, qty: sql<number>`coalesce(sum(${batches.qtyRemaining}), 0)::int` })
       .from(batches)
-      .where(and(inArray(batches.itemId, [...ids]), eq(batches.status, "active")))
+      .where(and(eq(batches.branchId, shelfId), inArray(batches.itemId, [...ids]), eq(batches.status, "active")))
       .groupBy(batches.itemId),
     tx
       .select({ itemId: purchaseOrderLines.itemId, qty: sql<number>`sum(greatest(${purchaseOrderLines.qtyOrdered} - ${purchaseOrderLines.qtyReceived}, 0))::int` })
       .from(purchaseOrderLines)
       .innerJoin(purchaseOrders, eq(purchaseOrders.id, purchaseOrderLines.orderId))
-      .where(and(inArray(purchaseOrderLines.itemId, [...ids]), isNull(purchaseOrders.closedAt), isNull(purchaseOrders.cancelledAt)))
+      .innerJoin(branches, eq(branches.id, purchaseOrders.branchId))
+      .where(and(sql`coalesce(${branches.stockBranchId}, ${branches.id}) = ${shelfId}`, inArray(purchaseOrderLines.itemId, [...ids]), isNull(purchaseOrders.closedAt), isNull(purchaseOrders.cancelledAt)))
       .groupBy(purchaseOrderLines.itemId),
     tx
       .selectDistinctOn([batches.itemId], { itemId: batches.itemId, supplierId: suppliers.id, supplierName: suppliers.name, system: suppliers.isSystem, unitCost: batches.unitCost })
@@ -110,7 +115,7 @@ async function lockOrder(tx: Database, id: string) {
 }
 
 /** Writes an order, or changes one nothing has arrived on yet. */
-export async function saveOrder(tx: Database, input: OrderInput, actorId: string) {
+export async function saveOrder(tx: Database, input: OrderInput, actorId: string, branchId: string) {
   if (input.lines.length === 0) throw new ClinicError("order_empty");
   if (new Set(input.lines.map((l) => l.itemId)).size !== input.lines.length) throw new ClinicError("order_twice");
   if (input.dueOn && !/^\d{4}-\d{2}-\d{2}$/u.test(input.dueOn)) throw new ClinicError("invalid_date");
@@ -140,7 +145,7 @@ export async function saveOrder(tx: Database, input: OrderInput, actorId: string
     const [last] = await tx.select({ n: purchaseOrders.orderNumber }).from(purchaseOrders)
       .where(sql`${purchaseOrders.orderNumber} like ${`${prefix}-%`}`).orderBy(desc(purchaseOrders.orderNumber)).limit(1);
     const orderNumber = `${prefix}-${String(last ? Number(last.n.split("-")[1]) + 1 : 1).padStart(3, "0")}`;
-    const [row] = await tx.insert(purchaseOrders).values({ ...values, orderNumber, createdBy: actorId }).returning({ id: purchaseOrders.id });
+    const [row] = await tx.insert(purchaseOrders).values({ ...values, branchId, orderNumber, createdBy: actorId }).returning({ id: purchaseOrders.id });
     id = row.id;
   }
   await tx.insert(purchaseOrderLines).values(lines.map((l) => ({ ...l, orderId: id! })));
@@ -157,7 +162,7 @@ export async function readOrder(tx: Database, id: string) {
 export type PurchaseOrder = Awaited<ReturnType<typeof readOrder>>;
 
 /** `open` still has something to come, `complete` does not. */
-export async function listOrders(tx: Database, show: "open" | "complete" | "all") {
+export async function listOrders(tx: Database, show: "open" | "complete" | "all", branchId: string) {
   const rows = await tx
     .select({
       id: purchaseOrders.id, number: purchaseOrders.orderNumber, supplier: purchaseOrders.supplierName, dueOn: purchaseOrders.dueOn, paid: purchaseOrders.paid,
@@ -167,10 +172,11 @@ export async function listOrders(tx: Database, show: "open" | "complete" | "all"
     })
     .from(purchaseOrders)
     .innerJoin(purchaseOrderLines, eq(purchaseOrderLines.orderId, purchaseOrders.id))
-    .where(
+    .where(and(
+      eq(purchaseOrders.branchId, branchId),
       show === "open" ? and(isNull(purchaseOrders.closedAt), isNull(purchaseOrders.cancelledAt))
         : show === "complete" ? or(sql`${purchaseOrders.closedAt} is not null`, sql`${purchaseOrders.cancelledAt} is not null`) : undefined,
-    )
+    ))
     .groupBy(purchaseOrders.id)
     .orderBy(desc(purchaseOrders.createdAt))
     .limit(200);
@@ -184,13 +190,13 @@ export type Arrival = { lineId: string; qty: number; lotNumber: string | null; e
  * is one batch, so it joins that batch -- as long as the box says the same.
  */
 async function topUp(
-  tx: Database, input: Arrival & { itemId: string; name: string; supplierId: string }, actorId: string,
+  tx: Database, input: Arrival & { itemId: string; name: string; supplierId: string; shelfId: string }, actorId: string,
 ): Promise<boolean> {
   if (!input.lotNumber) return false;
   const [batch] = await tx
     .select()
     .from(batches)
-    .where(and(eq(batches.itemId, input.itemId), eq(batches.lotNumber, input.lotNumber), eq(batches.supplierId, input.supplierId), isNull(batches.parentBatchId)))
+    .where(and(eq(batches.branchId, input.shelfId), eq(batches.itemId, input.itemId), eq(batches.lotNumber, input.lotNumber), eq(batches.supplierId, input.supplierId), isNull(batches.parentBatchId)))
     .for("update");
   if (!batch) return false;
   if (batch.expiryDate !== input.expiryDate || batch.unitCost !== input.unitCost || !["active", "depleted"].includes(batch.status))
@@ -207,6 +213,7 @@ export async function receiveOrder(
   const order = await lockOrder(tx, input.orderId);
   const lines = await tx.select().from(purchaseOrderLines).where(eq(purchaseOrderLines.orderId, order.id));
   if (input.arrivals.length === 0 && !input.close) throw new ClinicError("order_nothing");
+  const shelfId = await shelfOf(tx, order.branchId);
   // Items in one order everywhere, so two deliveries cannot wait on each other.
   for (const a of [...input.arrivals].sort((x, y) => x.lineId.localeCompare(y.lineId))) {
     const line = lines.find((l) => l.id === a.lineId);
@@ -215,9 +222,9 @@ export async function receiveOrder(
     if (!/^\d{4}-\d{2}-\d{2}$/u.test(a.expiryDate)) throw new ClinicError("order_expiry", { name: line.name });
     if (a.expiryDate <= today()) throw new ClinicError("order_expired", { name: line.name });
     const lotNumber = a.lotNumber?.trim() || null;
-    if (!(await topUp(tx, { ...a, lotNumber, itemId: line.itemId, name: line.name, supplierId: order.supplierId }, actorId)))
+    if (!(await topUp(tx, { ...a, lotNumber, itemId: line.itemId, name: line.name, supplierId: order.supplierId, shelfId }, actorId)))
       await receiveStock(tx, {
-        itemId: line.itemId, lotNumber, expiryDate: a.expiryDate, supplierId: order.supplierId,
+        branchId: order.branchId, itemId: line.itemId, lotNumber, expiryDate: a.expiryDate, supplierId: order.supplierId,
         receivedDate: today(), qty: a.qty, unitCost: whole(a.unitCost), performedBy: actorId, notes: order.orderNumber,
       });
     await tx

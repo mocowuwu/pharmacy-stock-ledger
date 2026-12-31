@@ -10,6 +10,7 @@ import {
   tickets,
 } from "@/db/schema";
 import { addDay, clockIn, instantAt, localDay } from "@/lib/attendance/schedule";
+import { clinicCards } from "@/lib/branches/branches";
 import { pharmacyTimezone, today } from "@/lib/format/date";
 import {
   dayRange,
@@ -19,6 +20,9 @@ import {
   loadShifts,
   loadTerms,
   lockDay,
+  servicesAt,
+  shiftsAt,
+  staffAt,
   writeAppointment,
   writeLog,
   type DayShift,
@@ -60,10 +64,22 @@ const MAX_OPEN_PER_PHONE = 3;
 /** Bookings an hour from everyone together, so a script cannot fill the book. */
 const MAX_PER_HOUR = 30;
 
-export async function onlineCatalogue(tx: Database) {
+/** The clinics that take bookings from the page, as a visitor may see them. */
+export async function onlineClinics(tx: Database) {
+  return (await clinicCards(tx)).filter((c) => c.online).map(({ id, name, address, phone }) => ({ id, name, address, phone }));
+}
+
+/** The clinic a visitor chose, or the only one there is. Null while they still have to choose. */
+export async function onlineClinic(tx: Database, chosen?: string | null) {
+  const clinics = await onlineClinics(tx);
+  return clinics.find((c) => c.id === chosen) ?? (clinics.length === 1 ? clinics[0] : null);
+}
+
+export async function onlineCatalogue(tx: Database, branchId: string) {
   const settings = await loadSettings(tx);
   if (!settings.onlineEnabled) return null;
-  const [rows, people] = await Promise.all([
+  const doneHere = await servicesAt(tx, branchId);
+  const [all, people] = await Promise.all([
     tx
       .select({
         id: services.id,
@@ -81,9 +97,10 @@ export async function onlineCatalogue(tx: Database) {
       .innerJoin(serviceCategories, eq(serviceCategories.id, services.categoryId))
       .where(and(eq(services.onlineBookable, true), isNull(services.archivedAt), isNull(serviceCategories.archivedAt)))
       .orderBy(asc(serviceCategories.sortOrder), asc(serviceCategories.name), asc(services.sortOrder), asc(services.name)),
-    onlineEmployees(tx),
+    onlineEmployees(tx, branchId),
   ]);
-  const limits = await loadLimits(tx, rows.map((r) => r.id));
+  const rows = all.filter((r) => doneHere(r.id));
+  const limits = await loadLimits(tx, rows.map((r) => r.id), branchId);
   const { site } = readOptions(settings.options);
   const pictures = await tx.select({ id: clinicImages.id, kind: clinicImages.kind, ownerId: clinicImages.ownerId }).from(clinicImages).where(and(inArray(clinicImages.kind, ["employee", "category"]), isNull(clinicImages.removedAt)));
   const photos = site.showPhotos ? pictures.filter((p) => p.kind === "employee") : [];
@@ -110,19 +127,23 @@ export async function onlineCatalogue(tx: Database) {
   };
 }
 
-async function onlineEmployees(tx: Database, also: readonly string[] = []) {
+async function onlineEmployees(tx: Database, branchId: string, also: readonly string[] = []) {
   const { site } = readOptions((await loadSettings(tx)).options);
-  return tx
+  const here = await staffAt(tx, branchId);
+  const rows = await tx
     .select({ id: clinicEmployees.userId, name: clinicEmployees.displayName, title: clinicEmployees.title })
     .from(clinicEmployees)
     .where(and(eq(clinicEmployees.active, true), eq(clinicEmployees.onBook, true), or(eq(clinicEmployees.onlineBookable, true), also.length ? inArray(clinicEmployees.userId, [...also]) : undefined)))
     .orderBy(...(site.employeeOrder === "site" ? [asc(clinicEmployees.sortOrder)] : []), asc(clinicEmployees.displayName));
+  return rows.filter((p) => here.has(p.id) || also.includes(p.id));
 }
 
 type DayContext = {
+  branchId: string;
   day: string;
   settings: Awaited<ReturnType<typeof loadSettings>>;
-  chosen: Array<{ service: typeof services.$inferSelect; candidates: string[]; rooms: string[] }>;
+  /** `rooms` is null when the service needs none, and empty when this clinic has none for it. */
+  chosen: Array<{ service: typeof services.$inferSelect; candidates: string[]; rooms: string[] | null }>;
   names: Map<string, string>;
   roomOf: Map<string, { name: string; hours: WeekHours | null }>;
   shiftOf: (userId: string, day: string) => DayShift;
@@ -130,7 +151,7 @@ type DayContext = {
   termsOf: TermsOf;
 };
 
-async function loadDay(tx: Database, day: string, choices: readonly OnlineChoice[], own?: OwnVisit): Promise<DayContext> {
+async function loadDay(tx: Database, branchId: string, day: string, choices: readonly OnlineChoice[], own?: OwnVisit): Promise<DayContext> {
   const settings = await loadSettings(tx);
   if (!settings.onlineEnabled && !own) throw new ClinicError("online_off");
   if (choices.length === 0) throw new ClinicError("service_required");
@@ -144,13 +165,15 @@ async function loadDay(tx: Database, day: string, choices: readonly OnlineChoice
     .select()
     .from(services)
     .where(and(inArray(services.id, ids), or(eq(services.onlineBookable, true), own?.serviceIds.length ? inArray(services.id, [...own.serviceIds]) : undefined), isNull(services.archivedAt)));
-  if (rows.length !== ids.length) throw new ClinicError("service_not_found");
+  const doneHere = await servicesAt(tx, branchId);
+  if (rows.length !== ids.length || ids.some((id) => !doneHere(id) && !own?.serviceIds.includes(id))) throw new ClinicError("service_not_found");
 
-  const people = (await onlineEmployees(tx, own?.employeeIds)).filter((p) => !own?.only || own.employeeIds.includes(p.id));
-  const limits = await loadLimits(tx, ids);
+  const people = (await onlineEmployees(tx, branchId, own?.employeeIds)).filter((p) => !own?.only || own.employeeIds.includes(p.id));
+  const limits = await loadLimits(tx, ids, branchId);
   const roomRows = await tx.select({ id: resources.id, name: resources.name, hours: resources.hours }).from(resources);
   const { from, to } = dayRange(day);
   return {
+    branchId,
     day,
     settings,
     chosen: choices.map((choice) => {
@@ -160,12 +183,12 @@ async function loadDay(tx: Database, day: string, choices: readonly OnlineChoice
         candidates: people
           .map((p) => p.id)
           .filter((id) => (!allowed || allowed.includes(id)) && (!choice.employeeId || choice.employeeId === id)),
-        rooms: limits.rooms.get(choice.serviceId) ?? [],
+        rooms: limits.rooms.get(choice.serviceId) ?? null,
       };
     }),
     names: new Map(people.map((p) => [p.id, p.name])),
     roomOf: new Map(roomRows.map((r) => [r.id, r])),
-    shiftOf: await loadShifts(tx, [day]),
+    shiftOf: shiftsAt(await loadShifts(tx, [day]), branchId),
     busy: await loadBusy(tx, from, to, own?.ticketId ?? undefined),
     termsOf: await loadTerms(tx, ids),
   };
@@ -197,9 +220,9 @@ function planAt(ctx: DayContext, startMinute: number): PlannedLine[] | null {
     if (!employeeId) return null;
     const minutes = minutesOf(employeeId);
     const span = { start, end: minutesFrom(start, minutes) };
-    const usable = rooms.filter((id) => roomOpen(ctx.roomOf.get(id)?.hours, ctx.day, minute, minute + minutes));
-    const resourceId = rooms.length ? pickResource(usable, [...ctx.busy, ...taken], span) : null;
-    if (rooms.length && !resourceId) return null;
+    const usable = (rooms ?? []).filter((id) => roomOpen(ctx.roomOf.get(id)?.hours, ctx.day, minute, minute + minutes));
+    const resourceId = rooms ? pickResource(usable, [...ctx.busy, ...taken], span) : null;
+    if (rooms && !resourceId) return null;
     if (resourceId) taken.push({ ...span, kind: "ticket", employeeId: null, resourceId });
 
     lines.push({
@@ -211,7 +234,7 @@ function planAt(ctx: DayContext, startMinute: number): PlannedLine[] | null {
       serviceName: service.name,
       resourceId,
       resourceName: resourceId ? (ctx.roomOf.get(resourceId)?.name ?? null) : null,
-      needsResource: rooms.length > 0,
+      needsResource: rooms != null,
       allowed: true,
       shift: ctx.shiftOf(employeeId, ctx.day),
       free: freeWindow(start, minutes, service),
@@ -230,8 +253,8 @@ function tooSoon(ctx: DayContext, minute: number): boolean {
 }
 
 /** The times that can still be booked on a day, with who would do each. */
-export async function onlineSlots(tx: Database, day: string, choices: readonly OnlineChoice[], own?: OwnVisit) {
-  const ctx = await loadDay(tx, day, choices, own);
+export async function onlineSlots(tx: Database, branchId: string, day: string, choices: readonly OnlineChoice[], own?: OwnVisit) {
+  const ctx = await loadDay(tx, branchId, day, choices, own);
   const slots: Array<{ minute: number; employees: string[] }> = [];
   for (let at = ctx.settings.dayStart; at < ctx.settings.dayEnd; at += ctx.settings.onlineIntervalMinutes) {
     if (tooSoon(ctx, at)) continue;
@@ -242,25 +265,25 @@ export async function onlineSlots(tx: Database, day: string, choices: readonly O
 }
 
 /** The first day after one with nothing free, so nobody has to press through empty weeks. */
-export async function nextFreeDay(tx: Database, after: string, choices: readonly OnlineChoice[]): Promise<string | null> {
+export async function nextFreeDay(tx: Database, branchId: string, after: string, choices: readonly OnlineChoice[]): Promise<string | null> {
   const last = addDay(today(), (await loadSettings(tx)).onlineMaxDays);
   for (let day = after < today() ? today() : after; day <= last; day = addDay(day, 1)) {
-    if ((await onlineSlots(tx, day, choices)).length) return day;
+    if ((await onlineSlots(tx, branchId, day, choices)).length) return day;
   }
   return null;
 }
 
 /** The same visit at another time, or null when it does not fit there. */
-export async function fitsAt(tx: Database, day: string, minute: number, choices: readonly OnlineChoice[], own: OwnVisit) {
-  const ctx = await loadDay(tx, day, choices, own);
+export async function fitsAt(tx: Database, branchId: string, day: string, minute: number, choices: readonly OnlineChoice[], own: OwnVisit) {
+  const ctx = await loadDay(tx, branchId, day, choices, own);
   if (!Number.isInteger(minute) || minute < ctx.settings.dayStart || minute >= ctx.settings.dayEnd) return null;
   if ((minute - ctx.settings.dayStart) % ctx.settings.onlineIntervalMinutes !== 0 || tooSoon(ctx, minute)) return null;
   return planAt(ctx, minute);
 }
 
 /** What can start in the clinic right now, for somebody standing in it. */
-export async function walkInNow(tx: Database, choices: readonly OnlineChoice[], employeeIds: readonly string[]) {
-  const ctx = await loadDay(tx, today(), choices, { ticketId: null, serviceIds: choices.map((c) => c.serviceId), employeeIds, only: true });
+export async function walkInNow(tx: Database, branchId: string, choices: readonly OnlineChoice[], employeeIds: readonly string[]) {
+  const ctx = await loadDay(tx, branchId, today(), choices, { ticketId: null, serviceIds: choices.map((c) => c.serviceId), employeeIds, only: true });
   const [h, m] = clockIn(new Date(), pharmacyTimezone()).split(":").map(Number);
   // Walk-ins sit on the book's five-minute marks, not on the booking page's grid.
   for (let at = Math.max(ctx.settings.dayStart, Math.ceil((h * 60 + m) / 5) * 5); at < ctx.settings.dayEnd; at += 5) {
@@ -271,6 +294,8 @@ export async function walkInNow(tx: Database, choices: readonly OnlineChoice[], 
 }
 
 export type OnlineBooking = {
+  /** Which clinic they are coming to. May be left out while there is only one. */
+  clinic?: string | null;
   day: string;
   minute: number;
   choices: OnlineChoice[];
@@ -294,9 +319,11 @@ export async function bookOnline(tx: Database, input: OnlineBooking, signedIn?: 
   const details = parseClient(mine ? { ...input.client, firstName: mine.firstName, lastName: mine.lastName, phone: mine.phone ?? input.client.phone, email: mine.email ?? input.client.email } : input.client);
   if (!details.phone) throw new ClinicError("phone_required");
   if ((input.notes ?? "").length > 300) throw new ClinicError("notes_too_long");
+  const clinic = await onlineClinic(tx, input.clinic);
+  if (!clinic) throw new ClinicError("clinic_required");
   await lockDay(tx, input.day);
 
-  const ctx = await loadDay(tx, input.day, input.choices);
+  const ctx = await loadDay(tx, clinic.id, input.day, input.choices);
   const { site } = readOptions(ctx.settings.options);
   if (site.requireEmail && !details.email) throw new ClinicError("email_required");
   if (ctx.settings.onlinePolicy && !input.acceptPolicy) throw new ClinicError("policy_not_accepted");
@@ -347,7 +374,7 @@ export async function bookOnline(tx: Database, input: OnlineBooking, signedIn?: 
   const status = ctx.settings.onlineApproval ? ("requested" as const) : ("scheduled" as const);
   const saved = await writeAppointment(
     tx,
-    { clientId, day: input.day, lines: plan.map((l) => l.input), notes: input.notes, ...(address && { address }) },
+    { branchId: clinic.id, clientId, day: input.day, lines: plan.map((l) => l.input), notes: input.notes, ...(address && { address }) },
     { day: input.day, lines: plan },
     { id: null },
     null,

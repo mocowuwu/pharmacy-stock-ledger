@@ -17,11 +17,10 @@ export default async function GroupCheckoutPage({ searchParams }: PageProps<"/cl
   const { tickets, payer } = await searchParams;
   const ids = typeof tickets === "string" ? [...new Set(tickets.split(","))].filter(isUuid).slice(0, 20) : [];
   if (ids.length === 0) redirect("/clinic/checkout");
-  const [found, choices, options] = await Promise.all([
-    Promise.all(ids.map((id) => readTicket(id).catch(() => null))), bookingChoices(), readClinicOptions(),
-  ]);
+  const [found, options] = await Promise.all([Promise.all(ids.map((id) => readTicket(id).catch(() => null))), readClinicOptions()]);
   // Paid or cancelled by somebody else in the meantime: it is simply not here.
   const open = found.filter((x) => x != null).filter((x) => x.status === "scheduled" || x.status === "checked_in");
   if (open.length === 0) redirect("/clinic/checkout");
+  const choices = await bookingChoices(open[0].branchId);
   return <GroupCheckout tickets={open} first={typeof payer === "string" ? payer : null} promotions={choices.promotions} employees={choices.employees} options={options.payments} tips={options.tickets} />;
 }

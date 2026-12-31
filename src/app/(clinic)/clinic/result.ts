@@ -6,6 +6,7 @@ import { OfflineReviewError } from "@/lib/dal/offline";
 import { AuthenticationError, PermissionError } from "@/lib/dal/session";
 import { SettingsError } from "@/lib/dal/settings";
 import { UserError } from "@/lib/dal/users";
+import { BranchError } from "@/lib/branches/branches";
 import { ClinicError } from "@/lib/clinic/errors";
 import type { BookingIssue } from "@/lib/clinic/scheduling";
 import { HistoryImportError } from "@/lib/history/import";
@@ -13,6 +14,7 @@ import { PanelError } from "@/lib/panel/entries";
 import { CountError } from "@/lib/stock/count";
 import { LedgerError } from "@/lib/stock/ledger";
 import { SaleError } from "@/lib/stock/sale";
+import { TransferError } from "@/lib/stock/transfer";
 
 /**
  * What every clinic action hands back. `error` is a message key, never a
@@ -32,6 +34,7 @@ export type Result<T> = { ok: true; data: T } | Failure;
 /** The pharmacy's own refusals. They keep the words its screens use. */
 const PHARMACY = [
   SaleError, LedgerError, UserError, SettingsError, CountError, AlertError, AlertConfigError, OfflineReviewError, PanelError, ImportError, HistoryImportError,
+  TransferError, BranchError,
 ];
 
 export async function attempt<T>(run: () => Promise<T>): Promise<Result<T>> {
