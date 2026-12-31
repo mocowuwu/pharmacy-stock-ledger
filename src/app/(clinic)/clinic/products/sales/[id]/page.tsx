@@ -60,7 +60,7 @@ export default async function SalePage({ params }: PageProps<"/clinic/products/s
                 <span className="min-w-0">
                   {name(l)}
                   <span className="tabular block text-xs text-muted">{l.qty} {l.unit} × {formatMoney(l.unitPrice)}</span>
-                  <span className="tabular block text-xs text-muted">{l.lotNumber ?? t("stock.legacyLot")} · {formatExpiry(l.expiryDate, locale)}</span>
+                  <span className="tabular block text-xs text-muted">{l.unbooked ? t("sell.noBatch") : `${l.lotNumber ?? t("stock.legacyLot")} · ${formatExpiry(l.expiryDate, locale)}`}</span>
                   {l.overrideReason && <span className="block text-xs text-muted print:hidden">{t("clinic.stock.otherBatch", { reason: l.overrideReason })}</span>}
                 </span>
                 <span className="tabular shrink-0">{formatMoney(l.lineTotal)}</span>
@@ -103,7 +103,7 @@ export default async function SalePage({ params }: PageProps<"/clinic/products/s
             <ReturnPanel
               // What was paid per rupiah of list price: a discounted sale is refunded at its discount.
               saleId={id} ratio={sale.subtotal > 0 ? sale.total / sale.subtotal : 1} restock={settings.allowReturnRestock} paidBy={sale.paymentMethod}
-              lines={left.map((l) => ({ id: l.id, name: name(l), batch: `${l.lotNumber ?? t("stock.legacyLot")} · ${formatExpiry(l.expiryDate, locale)}`, unit: l.unit, unitPrice: l.unitPrice, returnable: l.returnable }))}
+              lines={left.map((l) => ({ id: l.id, name: name(l), batch: l.unbooked ? t("sell.noBatch") : `${l.lotNumber ?? t("stock.legacyLot")} · ${formatExpiry(l.expiryDate, locale)}`, unit: l.unit, unitPrice: l.unitPrice, returnable: l.returnable }))}
             />
           ))}
         </div>

@@ -21,7 +21,7 @@ export type NewRow = Pick<Row, "kind" | "name" | "refId" | "qty" | "price"> &
   Partial<Pick<Row, "employeeId" | "taxable" | "cover" | "prepaid" | "membershipId" | "code" | "expiresOn">>;
 
 type Found = {
-  products: Array<{ id: string; name: string; brand: string | null; price: number; stock: number; taxable: boolean }>;
+  products: Array<{ id: string; name: string; brand: string | null; price: number; stock: number; taxable: boolean; oversell: boolean }>;
   packages: Array<SoldPackage & { name: string; price: number; taxable: boolean; autoRedeem: boolean }>;
 };
 const NOTHING: Found = { products: [], packages: [] };
@@ -94,7 +94,7 @@ export function AddItems({ choices, offers, client, products, scanning, refund, 
               found.current = result.ok ? result.data : NOTHING;
               return [
                 ...found.current.packages.map((p) => ({ id: `k:${p.id}`, name: p.name, group: t("clinic.nav.packages"), end: formatMoney(p.price) })),
-                ...found.current.products.map((p) => ({ id: `p:${p.id}`, name: p.name, note: [p.brand, t("clinic.checkout.stock", { n: p.stock })].filter(Boolean).join(" · "), group: t("clinic.nav.products"), end: formatMoney(p.price), disabled: p.stock <= 0 })),
+                ...found.current.products.map((p) => ({ id: `p:${p.id}`, name: p.name, note: [p.brand, t("clinic.checkout.stock", { n: p.stock })].filter(Boolean).join(" · "), group: t("clinic.nav.products"), end: formatMoney(p.price), disabled: p.stock <= 0 && !p.oversell })),
               ];
             }}
             onPick={pick}

@@ -40,6 +40,7 @@ export function PharmacyForm({ switches, initial, taxOn }: { switches: Array<{ k
         </div>
       </Panel>
       <Panel title={t("settings.returns")}><div className="px-5 pb-5">{flag("allowReturnRestock", t("settings.allowRestock"), t("settings.allowRestockHint"))}</div></Panel>
+      <Panel title={t("settings.stockSection")}><div className="px-5 pb-5">{flag("allowNegativeStock", t("settings.allowNegative"), t("settings.allowNegativeHint"))}</div></Panel>
       <Panel title={t("settings.panelSection")}>
         <div className="flex flex-col gap-3 px-5 pb-5">
           {flag("panelTaxDefault", t("settings.panelTaxDefault"), t("settings.panelTaxDefaultHint"))}

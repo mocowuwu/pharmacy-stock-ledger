@@ -53,6 +53,7 @@ export const getSettings = cache(async () => {
       lowStockCoverDays: 0,
       alertRules: null,
       allowReturnRestock: false,
+      allowNegativeStock: false,
       returnsEnabled: true,
       barcodesEnabled: true,
       narkotikaEnabled: false,
@@ -103,6 +104,7 @@ export type SettingsInput = {
   taxEnabled: boolean;
   taxMode: "inclusive" | "exclusive";
   allowReturnRestock: boolean;
+  allowNegativeStock: boolean;
   returnsEnabled: boolean;
   barcodesEnabled: boolean;
   narkotikaEnabled: boolean;
@@ -169,6 +171,7 @@ export async function updateSettings(input: SettingsInput) {
       taxEnabled: input.taxEnabled,
       taxMode: input.taxMode,
       allowReturnRestock: input.allowReturnRestock,
+      allowNegativeStock: input.allowNegativeStock,
       returnsEnabled: input.returnsEnabled,
       barcodesEnabled: input.barcodesEnabled,
       narkotikaEnabled: input.narkotikaEnabled,
@@ -219,7 +222,7 @@ const words = (max: number) => z.string().max(max).nullable();
 const settingsChange = z.object({
   businessName: z.string().max(120), businessTagline: words(200), businessAddress: words(300), businessPhone: words(40), npwp: words(40), licenceNumber: words(80),
   receiptLocale: z.enum(["id", "en"]), receiptFooter: words(300), timezone: z.string().max(60),
-  taxEnabled: z.boolean(), taxMode: z.enum(["inclusive", "exclusive"]), allowReturnRestock: z.boolean(),
+  taxEnabled: z.boolean(), taxMode: z.enum(["inclusive", "exclusive"]), allowReturnRestock: z.boolean(), allowNegativeStock: z.boolean(),
   returnsEnabled: z.boolean(), barcodesEnabled: z.boolean(), narkotikaEnabled: z.boolean(), suppliersEnabled: z.boolean(), categoriesEnabled: z.boolean(),
   countsEnabled: z.boolean(), disposeEnabled: z.boolean(), importEnabled: z.boolean(), panelEnabled: z.boolean(), clinicEnabled: z.boolean(),
   panelTaxDefault: z.boolean(), panelApprovalRequired: z.boolean(),

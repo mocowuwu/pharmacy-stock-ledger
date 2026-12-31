@@ -305,6 +305,18 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
         </section>
 
         <section>
+          <SectionHeading>{t("settings.stockSection")}</SectionHeading>
+          <Card className="p-5">
+            <Toggle
+              name="allowNegativeStock"
+              label={t("settings.allowNegative")}
+              hint={t("settings.allowNegativeHint")}
+              defaultChecked={settings.allowNegativeStock}
+            />
+          </Card>
+        </section>
+
+        <section>
           <SectionHeading>{t("settings.returns")}</SectionHeading>
           <Card className="p-5">
             <Toggle

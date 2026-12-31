@@ -123,7 +123,7 @@ export function ReceiptScreen({ clientId }: { clientId: string }) {
                 </span>
                 <span>{formatMoney(line.amount)}</span>
               </div>
-              {line.lots.map((lot) => (
+              {line.lots.filter((lot) => lot.expiryDate).map((lot) => (
                 <div className="lot" key={lot.batchId}>
                   {r("receipt.lot")} {lot.lotNumber ?? "—"} · {r("receipt.expiry")} {formatExpiry(lot.expiryDate, loc)}
                 </div>

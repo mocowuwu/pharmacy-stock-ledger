@@ -8,6 +8,8 @@ import {
   sales,
   saleLines,
   settings,
+  stockDebtFills,
+  stockDebts,
 } from "@/db/schema";
 import { applyMovement } from "./ledger";
 import { lockNumberSeries } from "./numbering";
@@ -129,7 +131,9 @@ export async function commitReturn(tx: Database, request: CommitReturnRequest) {
     .select({
       id: saleLines.id,
       itemId: saleLines.itemId,
-      batchId: saleLines.batchId,
+      // A line sold ahead of the books came out of whatever paid for it.
+      batchId: batches.id,
+      owed: sql<number>`coalesce(${stockDebts.qty} - ${stockDebts.settledQty}, 0)::int`,
       branchId: batches.branchId,
       qty: saleLines.qty,
       unitPrice: saleLines.unitPrice,
@@ -145,7 +149,19 @@ export async function commitReturn(tx: Database, request: CommitReturnRequest) {
     })
     .from(saleLines)
     .innerJoin(items, eq(items.id, saleLines.itemId))
-    .innerJoin(batches, eq(batches.id, saleLines.batchId))
+    .leftJoin(stockDebts, eq(stockDebts.saleLineId, saleLines.id))
+    .leftJoin(
+      batches,
+      eq(
+        batches.id,
+        sql`coalesce(${saleLines.batchId}, (
+          select f.batch_id from ${stockDebtFills} f
+          join ${batches} b on b.id = f.batch_id
+          where f.debt_id = ${stockDebts.id}
+          order by b.expiry_date limit 1
+        ))`,
+      ),
+    )
     .where(inArray(saleLines.id, [...requested.keys()]));
 
   const byId = new Map(originals.map((o) => [o.id, o]));
@@ -157,6 +173,15 @@ export async function commitReturn(tx: Database, request: CommitReturnRequest) {
     const original = byId.get(saleLineId);
     if (!original || original.saleId !== request.saleId) {
       throw new SaleError("line_not_in_sale");
+    }
+
+    // Until it is paid there is no lot to take it back into.
+    const { batchId, branchId, expiryDate, supplierId, unitCost } = original;
+    if (
+      original.owed > 0 ||
+      batchId == null || branchId == null || expiryDate == null || supplierId == null || unitCost == null
+    ) {
+      throw new SaleError("sale_still_owed", { item: original.genericName });
     }
 
     const remaining = original.qty - (alreadyReturned.get(saleLineId) ?? 0);
@@ -179,10 +204,10 @@ export async function commitReturn(tx: Database, request: CommitReturnRequest) {
       restockAllowed &&
       !restricted &&
       original.batchStatus === "active" &&
-      !isExpired(original.expiryDate);
+      !isExpired(expiryDate);
 
     return {
-      original, qty, restock,
+      original: { ...original, batchId, branchId, expiryDate, supplierId, unitCost }, qty, restock,
       refund: request.refunds?.get(saleLineId) ?? refundFor(original, qty),
     };
   });

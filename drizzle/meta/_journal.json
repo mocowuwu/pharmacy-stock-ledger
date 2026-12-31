@@ -155,6 +155,13 @@
       "when": 1798707492254,
       "tag": "0021_clinic_attendance_pay",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798709100556,
+      "tag": "0022_negative_stock",
+      "breakpoints": true
     }
   ]
 }

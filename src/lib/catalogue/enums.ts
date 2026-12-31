@@ -180,3 +180,9 @@ export const ATTENDANCE_FLAG_KINDS = [
   "sent_late",
   "no_checkout",
 ] as const;
+
+/**
+ * Never sold below zero: their registers account for every unit, and a unit the
+ * books have never held cannot be accounted for.
+ */
+export const NEGATIVE_RESTRICTED_CLASSES = ["psikotropika", "narkotika"] as const;

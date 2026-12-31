@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, asc, desc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
 import {
   batches,
   clients,
@@ -14,10 +14,13 @@ import {
   packages,
   promotions,
   serviceTaxes,
+  settings,
+  stockDebts,
   ticketLines,
   tickets,
 } from "@/db/schema";
 import { can } from "@/lib/auth/permissions";
+import { NEGATIVE_RESTRICTED_CLASSES } from "@/lib/catalogue/enums";
 import type { Database } from "@/db/client";
 import type { ActiveSession } from "@/lib/auth/session";
 import { today } from "@/lib/format/date";
@@ -192,7 +195,11 @@ export async function searchSellable(query: string, clinicId?: string) {
             code: items.code,
             price: items.defaultPrice,
             taxable: sql<boolean>`not ${items.isTaxExempt}`,
-            stock: sql<number>`coalesce((select sum(b.qty_remaining) from ${batches} b where b.item_id = ${items}.id and b.branch_id = ${shelfId} and b.status = 'active' and b.expiry_date >= ${today()}), 0)::int`,
+            stock: sql<number>`coalesce((select sum(b.qty_remaining) from ${batches} b where b.item_id = ${items}.id and b.branch_id = ${shelfId} and b.status = 'active' and b.expiry_date >= ${today()}), 0)::int - coalesce((select sum(d.qty - d.settled_qty) from ${stockDebts} d where d.item_id = ${items}.id and d.branch_id = ${shelfId} and d.cancelled_at is null), 0)::int`,
+            /** May be put on a ticket with nothing to take it from. */
+            oversell: sql<boolean>`coalesce((select s.allow_negative_stock from ${settings} s where s.id = 1), false)
+              and ${notInArray(items.drugClass, [...NEGATIVE_RESTRICTED_CLASSES])}
+              and not exists (select 1 from ${batches} b where b.item_id = ${items}.id and b.branch_id = ${shelfId} and b.status = 'active' and b.qty_remaining > 0 and b.expiry_date < ${today()})`,
           })
           .from(items)
           .where(

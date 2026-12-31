@@ -107,7 +107,7 @@ export default async function SaleDetailPage({
                     {line.qty} {line.unit} × {formatMoney(line.unitPrice)}
                   </div>
                   <div className="font-mono text-xs text-faint">
-                    {line.lotNumber ?? "—"} · {formatExpiry(line.expiryDate, locale)}
+                    {line.unbooked ? t("sell.noBatch") : `${line.lotNumber ?? "—"} · ${formatExpiry(line.expiryDate, locale)}`}
                   </div>
                 </td>
                 <td className="tabular py-1.5 text-right whitespace-nowrap">

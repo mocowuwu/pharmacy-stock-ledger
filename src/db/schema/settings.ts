@@ -86,6 +86,12 @@ export const settings = pgTable(
      */
     allowReturnRestock: boolean("allow_return_restock").notNull().default(false),
 
+    /**
+     * Lets the till sell what the books say is not there. The missing units are
+     * a debt (`stock_debts`) paid by the next stock to arrive. Off by default.
+     */
+    allowNegativeStock: boolean("allow_negative_stock").notNull().default(false),
+
     /*
      * Module switches.
      *

@@ -29,6 +29,7 @@ type Line = {
   qty: number;
   unitPrice: number;
   onHand: number;
+  canOversell: boolean;
   batches: Candidate["batches"];
   preferBatchId: string | null;
   overrideReason: string;
@@ -111,7 +112,7 @@ export function Till({
     startTransition(async () => {
       const found = await findForSale(text);
       setResults(found);
-      if (addFirst && found.length > 0 && found[0].onHand > 0) {
+      if (addFirst && found.length > 0 && (found[0].onHand > 0 || found[0].canOversell)) {
         addToBasket(found[0]);
       }
     });
@@ -127,7 +128,7 @@ export function Till({
       if (existing) {
         return current.map((l) =>
           l.itemId === candidate.id
-            ? { ...l, qty: Math.min(l.qty + 1, l.onHand) }
+            ? { ...l, qty: l.canOversell ? l.qty + 1 : Math.min(l.qty + 1, l.onHand) }
             : l,
         );
       }
@@ -141,6 +142,7 @@ export function Till({
           qty: 1,
           unitPrice: candidate.price,
           onHand: candidate.onHand,
+          canOversell: candidate.canOversell,
           batches: candidate.batches,
           preferBatchId: null,
           overrideReason: "",
@@ -156,7 +158,7 @@ export function Till({
   // than exists blocks it, so the refusal happens before the customer is
   // standing there rather than after.
   const sellableLines = lines.filter((l) => l.qty > 0);
-  const overStocked = lines.some((l) => l.qty > l.onHand);
+  const overStocked = lines.some((l) => !l.canOversell && l.qty > l.onHand);
   const canCheckout = sellableLines.length > 0 && !overStocked && !isPending;
 
   function complete() {
@@ -288,7 +290,7 @@ export function Till({
                 <li key={candidate.id}>
                   <button
                     type="button"
-                    disabled={candidate.onHand === 0}
+                    disabled={candidate.onHand <= 0 && !candidate.canOversell}
                     onClick={() => addToBasket(candidate)}
                     className="flex w-full items-center justify-between gap-3 py-3 text-left disabled:opacity-60"
                   >
@@ -298,7 +300,7 @@ export function Till({
                         {candidate.code}
                       </span>
                       <span className="block text-xs text-muted">
-                        {candidate.onHand > 0
+                        {candidate.onHand > 0 || (candidate.onHand < 0 && candidate.expiredUnits === 0)
                           ? t("sell.available", { qty: `${candidate.onHand} ${candidate.unit}` })
                           : candidate.expiredUnits > 0
                             ? t("sell.expiredOnly", { qty: candidate.expiredUnits })
@@ -416,11 +418,16 @@ export function Till({
                     </div>
                   </div>
 
-                  {line.qty > line.onHand && (
-                    <p className="mt-1 text-xs text-critical">
-                      {t("sell.exceedsStock", { qty: line.onHand, unit: line.unit })}
-                    </p>
-                  )}
+                  {line.qty > line.onHand &&
+                    (line.canOversell ? (
+                      <p className="mt-1 text-xs text-muted">
+                        {t("sell.willOwe", { qty: line.qty - Math.max(line.onHand, 0), unit: line.unit })}
+                      </p>
+                    ) : (
+                      <p className="mt-1 text-xs text-critical">
+                        {t("sell.exceedsStock", { qty: line.onHand, unit: line.unit })}
+                      </p>
+                    ))}
 
                   {/* Which lot is about to leave, so the cashier can check it
                       against the box in their hand. */}

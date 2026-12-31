@@ -1,6 +1,14 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, lt, sql } from "drizzle-orm";
 import type { Database } from "@/db";
-import { batches, items, stockMovements } from "@/db/schema";
+import {
+  batches,
+  items,
+  saleLines,
+  stockDebtFills,
+  stockDebts,
+  stockMovements,
+} from "@/db/schema";
+import { lockDebts } from "./debt";
 import { isExpired } from "@/lib/format/date";
 import { MOVEMENT_TYPES, RESTRICTED_DRUG_CLASSES } from "@/lib/catalogue/enums";
 import { shelfOf } from "@/lib/branches/branches";
@@ -104,6 +112,7 @@ export async function applyMovement(
     .select({
       id: batches.id,
       itemId: batches.itemId,
+      branchId: batches.branchId,
       qtyRemaining: batches.qtyRemaining,
       status: batches.status,
       expiryDate: batches.expiryDate,
@@ -190,7 +199,76 @@ export async function applyMovement(
     .set({ qtyRemaining: qtyAfter, status: nextStatus, updatedAt: new Date() })
     .where(eq(batches.id, batch.id));
 
-  return { batchId: batch.id, qtyAfter, movementId: movement.id };
+  // Sellable stock that has just arrived pays what was sold ahead of it. Here,
+  // so that every way in pays: a delivery, a count, a return, a transfer.
+  const paid =
+    !outward && nextStatus === "active" && !isExpired(batch.expiryDate)
+      ? await settleDebts(tx, { ...batch, qty: qtyAfter }, input.performedBy)
+      : 0;
+
+  return { batchId: batch.id, qtyAfter: qtyAfter - paid, movementId: movement.id };
+}
+
+/**
+ * Pays open debts for this item and shelf out of one batch, oldest first. Each
+ * part leaves as an ordinary sale movement against the sale that is owed it, so
+ * the ledger still explains every unit. Returns how many units it took.
+ */
+async function settleDebts(
+  tx: Executor,
+  batch: { id: string; itemId: string; branchId: string; qty: number },
+  performedBy: string,
+): Promise<number> {
+  await lockDebts(tx, batch.itemId, batch.branchId);
+  const open = await tx
+    .select({
+      id: stockDebts.id,
+      owed: sql<number>`(${stockDebts.qty} - ${stockDebts.settledQty})::int`,
+      saleId: saleLines.saleId,
+      saleLineId: saleLines.id,
+      unitCost: saleLines.unitCostSnapshot,
+    })
+    .from(stockDebts)
+    .innerJoin(saleLines, eq(saleLines.id, stockDebts.saleLineId))
+    .where(
+      and(
+        eq(stockDebts.itemId, batch.itemId),
+        eq(stockDebts.branchId, batch.branchId),
+        isNull(stockDebts.cancelledAt),
+        lt(stockDebts.settledQty, stockDebts.qty),
+      ),
+    )
+    .orderBy(asc(stockDebts.createdAt), asc(stockDebts.id))
+    .for("update", { of: stockDebts });
+
+  let left = batch.qty;
+  for (const debt of open) {
+    if (left === 0) break;
+    const take = Math.min(left, debt.owed);
+    await applyMovement(tx, {
+      batchId: batch.id,
+      type: "sale",
+      qtyDelta: -take,
+      performedBy,
+      refType: "sales",
+      refId: debt.saleId,
+    });
+    await tx.insert(stockDebtFills).values({ debtId: debt.id, batchId: batch.id, qty: take });
+    await tx
+      .update(stockDebts)
+      .set({ settledQty: sql`${stockDebts.settledQty} + ${take}` })
+      .where(eq(stockDebts.id, debt.id));
+    // Sold before the item had ever been bought, so no cost was known. This is
+    // the first one there is; a cost already recorded is never rewritten.
+    if (debt.unitCost === 0) {
+      await tx
+        .update(saleLines)
+        .set({ unitCostSnapshot: sql`(select ${batches.unitCost} from ${batches} where ${batches.id} = ${batch.id})` })
+        .where(eq(saleLines.id, debt.saleLineId));
+    }
+    left -= take;
+  }
+  return batch.qty - left;
 }
 
 /**

@@ -3,7 +3,9 @@
 import { and, eq, ilike, or, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { getDb } from "@/db";
-import { batches, itemBarcodes, items } from "@/db/schema";
+import { batches, itemBarcodes, items, settings } from "@/db/schema";
+import { NEGATIVE_RESTRICTED_CLASSES } from "@/lib/catalogue/enums";
+import { owedByItem } from "@/lib/stock/debt";
 import { assertPermission, PermissionError } from "@/lib/dal/session";
 import { createSale, type SaleLineRequest } from "@/lib/dal/sales";
 import { SaleError } from "@/lib/stock/sale";
@@ -18,7 +20,10 @@ export type Candidate = {
   unit: string;
   drugClass: string;
   price: number;
+  /** Below zero when more has been sold than the books have held. */
   onHand: number;
+  /** May be sold past `onHand`, leaving the shelf owing. */
+  canOversell: boolean;
   /** Units present but unsellable because they have expired. */
   expiredUnits: number;
   earliestExpiry: string | null;
@@ -80,6 +85,12 @@ export async function findForSale(query: string): Promise<Candidate[]> {
     )
     .limit(8);
 
+  const [config] = await db
+    .select({ allowNegativeStock: settings.allowNegativeStock })
+    .from(settings)
+    .where(eq(settings.id, 1));
+  const owed = await owedByItem(db, branch.shelfId, found.map((i) => i.id));
+
   const results: Candidate[] = [];
   for (const item of found) {
     const stock = await db
@@ -98,7 +109,7 @@ export async function findForSale(query: string): Promise<Candidate[]> {
     // Asking for everything reveals both what is sellable and what is stuck
     // behind an expiry date, which are different problems at the counter.
     const probe = allocateFefo(stock, Number.MAX_SAFE_INTEGER);
-    const onHand = probe.allocations.reduce((sum, a) => sum + a.qty, 0);
+    const onHand = probe.allocations.reduce((sum, a) => sum + a.qty, 0) - (owed.get(item.id) ?? 0);
 
     results.push({
       id: item.id,
@@ -110,6 +121,10 @@ export async function findForSale(query: string): Promise<Candidate[]> {
       drugClass: item.drugClass,
       price: item.price,
       onHand,
+      canOversell:
+        config?.allowNegativeStock === true &&
+        probe.blockedByExpiry === 0 &&
+        !(NEGATIVE_RESTRICTED_CLASSES as readonly string[]).includes(item.drugClass),
       expiredUnits: probe.blockedByExpiry,
       earliestExpiry: probe.allocations[0]?.expiryDate ?? null,
       batches: probe.allocations.map((a) => ({

@@ -69,7 +69,7 @@ export function AppointmentDetails({ form, choices, rights }: { form: BookingFor
                 if (!r.ok) return [];
                 return [
                   ...r.data.packages.map((p) => ({ id: `package:${p.id}:${p.price}`, name: p.name, group: t("clinic.nav.packages"), end: formatMoney(p.price) })),
-                  ...r.data.products.map((p) => ({ id: `product:${p.id}:${p.price}`, name: p.name, note: [p.brand, t("clinic.checkout.stock", { n: p.stock })].filter(Boolean).join(" · "), group: t("clinic.nav.products"), end: formatMoney(p.price), disabled: p.stock <= 0 })),
+                  ...r.data.products.map((p) => ({ id: `product:${p.id}:${p.price}`, name: p.name, note: [p.brand, t("clinic.checkout.stock", { n: p.stock })].filter(Boolean).join(" · "), group: t("clinic.nav.products"), end: formatMoney(p.price), disabled: p.stock <= 0 && !p.oversell })),
                 ];
               } : undefined}
               onPick={(c) => {

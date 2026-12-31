@@ -355,6 +355,7 @@ export async function buildSnapshot(
       timezone: config?.timezone ?? "Asia/Jakarta",
       currencyCode: config?.currencyCode ?? "IDR",
       currencyDecimals: config?.currencyDecimals ?? 0,
+      allowNegativeStock: config?.allowNegativeStock ?? false,
     },
     tax: tax ? { mode: tax.mode, rateBps: tax.rate.rateBps } : null,
     items: itemRows.map((item) => ({

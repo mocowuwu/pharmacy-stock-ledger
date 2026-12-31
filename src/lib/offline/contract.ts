@@ -171,6 +171,8 @@ export type SnapshotResponse = {
     timezone: string;
     currencyCode: string;
     currencyDecimals: number;
+    /** The till may sell past what the copy holds. Absent from older servers. */
+    allowNegativeStock?: boolean;
   };
   /** The rate in force today, or null when the pharmacy charges no PPN. */
   tax: { mode: "inclusive" | "exclusive"; rateBps: number } | null;

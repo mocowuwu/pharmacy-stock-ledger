@@ -373,7 +373,8 @@
     "transfer_clinic": "Pilih lokasi yang masih dipakai.",
     "branch_not_found": "Lokasi tidak ditemukan.",
     "branch_not_yours": "Anda tidak ditugaskan di lokasi itu.",
-    "branch_not_chosen": "Pilih lokasi dulu."
+    "branch_not_chosen": "Pilih lokasi dulu.",
+    "sale_still_owed": "{item} terjual sebelum stoknya datang. Retur bisa dilakukan setelah stok diterima."
   },
   "itemsImport": {
     "title": "Impor Katalog",
@@ -601,7 +602,8 @@
     "expiresToday": "hari ini",
     "legacyLot": "bets tidak diketahui",
     "totalUnits": "{count} {unit}",
-    "valuation": "Nilai stok"
+    "valuation": "Nilai stok",
+    "owed": "{qty} {unit} sudah terjual sebelum barang datang. Stok berikutnya yang diterima melunasi ini lebih dulu."
   },
   "sell": {
     "title": "Kasir",
@@ -648,7 +650,9 @@
     "scanNoCamera": "Tidak ada kamera pada perangkat ini.",
     "scanInsecure": "Kamera diblokir karena halaman ini bukan https. Buka kasir lewat https, atau lewat localhost di komputer ini.",
     "scanDiagnosis": "https: {secure} · kamera: {camera} · pembaca barcode: {decoder}",
-    "scanFailed": "Kamera tidak bisa dijalankan."
+    "scanFailed": "Kamera tidak bisa dijalankan.",
+    "willOwe": "{qty} {unit} melebihi stok. Akan tercatat minus sampai stok masuk.",
+    "noBatch": "Terjual sebelum stok datang"
   },
   "sales": {
     "title": "Riwayat Penjualan",
@@ -1272,7 +1276,10 @@
     "panelApprovalHint": "Pesanan dari siapa pun selain pemilik menunggu keputusan akun yang punya hak menyetujui. Selama menunggu, pesanan belum dihitung di laporan, dashboard, maupun ringkasan harian.",
     "panelTaxNeedsTax": "PPN apotek sedang mati, jadi pesanan Panel tidak membawa PPN. Nyalakan \"Tarik PPN\" di bagian PPN agar pengaturan ini berlaku.",
     "alertsMoved": "Kapan obat dianggap segera kedaluwarsa, stok menipis, atau tidak bergerak sekarang diatur di layarnya sendiri. Pemilik bisa memberi izin itu kepada staf lewat menu Akun.",
-    "alertsOpen": "Buka aturan peringatan"
+    "alertsOpen": "Buka aturan peringatan",
+    "stockSection": "Penjualan",
+    "allowNegative": "Boleh menjual barang yang stoknya habis",
+    "allowNegativeHint": "Jumlah stok menjadi minus, dan stok berikutnya yang masuk melunasinya. Tidak berlaku untuk psikotropika dan narkotika, atau selama unit kedaluwarsa barang itu masih di rak."
   },
   "permission": {
     "items": {
@@ -1925,7 +1932,7 @@
               "2": "Jumlah dihitung dalam satuan terkecil: tablet, kapsul, botol.",
               "3": "Untuk menjual beberapa obat, cari lagi dan tambahkan satu per satu. Tekan Hapus pada baris yang salah pilih."
             },
-            "warn": "Kalau jumlahnya melebihi stok, kasir memberi tahu dan penjualan tidak bisa diselesaikan. Obat yang habis atau kedaluwarsa sama sekali tidak bisa ditambahkan."
+            "warn": "Jika jumlahnya melebihi stok, kasir memberi tahu dan penjualan tidak bisa diselesaikan, kecuali pemilik mengizinkan menjual barang yang stoknya habis: stok akan tercatat minus sampai kiriman berikutnya melunasinya. Obat kedaluwarsa tidak pernah bisa dijual."
           },
           "batch": {
             "title": "3. Cek bets-nya",
@@ -2118,7 +2125,8 @@
               "1": "Tekan Simpan penerimaan. Stok langsung bertambah dan kasir bisa menjualnya.",
               "2": "Penerimaan itu muncul di daftar Diterima hari ini.",
               "3": "Ulangi untuk setiap bets di faktur.",
-              "4": "Taruh kotak baru di belakang kotak lama di rak, supaya yang paling cepat kedaluwarsa keluar lebih dulu."
+              "4": "Taruh kotak baru di belakang kotak lama di rak, supaya yang paling cepat kedaluwarsa keluar lebih dulu.",
+              "5": "Jika ada barang yang sudah terjual sebelum datang, kiriman ini melunasinya lebih dulu, jadi yang masuk rak lebih sedikit."
             }
           },
           "wrong": {
