@@ -6,11 +6,12 @@ import { after } from "next/server";
 import { getDb, type Database } from "@/db";
 import { recordAudit } from "@/lib/audit";
 import type { ActiveSession } from "@/lib/auth/session";
-import { can, type Permission } from "@/lib/auth/permissions";
+import { can, canAny, type Permission } from "@/lib/auth/permissions";
 import { clinicRound } from "@/lib/clinic/clock";
 import { ClinicError } from "@/lib/clinic/errors";
 import { isMine, mine } from "../branches";
-import { assertPermission, PermissionError } from "../session";
+import { myClock } from "../clock";
+import { assertPermission, assertSession, PermissionError } from "../session";
 import { getSettings } from "../settings";
 
 /**
@@ -24,11 +25,12 @@ import { getSettings } from "../settings";
  * that repeats a diagnosis is a second place the diagnosis lives.
  */
 export async function clinicWrite<T>(
-  permission: Permission,
+  /** What it takes, or the check itself where that is more than one permission. */
+  permission: Permission | (() => Promise<ActiveSession>),
   run: (tx: Database, session: ActiveSession) => Promise<T>,
   audit: (result: T) => { action: string; entityType: string; entityId?: string | null; after?: unknown },
 ): Promise<T> {
-  const session = await assertPermission(permission);
+  const session = await (typeof permission === "function" ? permission() : assertPermission(permission));
   await getSettings();
   const db = await getDb();
   return db.transaction(async (raw) => {
@@ -51,10 +53,24 @@ export async function clinicWrite<T>(
 }
 
 /** A permitted read, with the pharmacy's timezone in force. */
-export async function clinicRead(permission: Permission) {
-  const session = await assertPermission(permission);
+export async function clinicRead(permission: Permission | (() => Promise<ActiveSession>)) {
+  const session = await (typeof permission === "function" ? permission() : assertPermission(permission));
   await getSettings();
   return { session, db: await getDb() };
+}
+
+/** Any one of these is enough. */
+export const anyOf = (...permissions: [Permission, ...Permission[]]) => async (): Promise<ActiveSession> => {
+  const session = await assertSession({ allowAttendee: true });
+  if (session.user.kind === "attendee" || !canAny(session.grant, permissions)) throw new PermissionError(permissions[0]);
+  return session;
+};
+
+/** The clock is for everybody on the staff list, whatever else they may do here. */
+export async function onStaff(): Promise<ActiveSession> {
+  const session = await assertSession({ allowAttendee: true });
+  if (session.user.kind !== "attendee" && (canAny(session.grant, ["clinic.view", "clinic.manage"]) || (await myClock(session)))) return session;
+  throw new PermissionError("clinic.view");
 }
 
 /** Sends what a change has just written, once the answer has gone back to the screen. */

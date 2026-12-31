@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useTranslations } from "next-intl";
 import { useClinicSwitch, type ClinicChoice } from "@/components/ClinicSwitch";
+import { MAKER } from "@/lib/brand";
 import { punchAction } from "../clinic/actions";
 import { Icon, type IconName } from "./icons";
 import { GOING, visited } from "./trail";
@@ -51,9 +52,13 @@ function useGoing(here: string) {
  * The row of icons across the top, and on a phone along the bottom where a
  * thumb is. What does not fit is behind More, which opens as a grid.
  */
-export function TopBar({ main, more, brand, logo, places, userName, notices, messages, onClock, signOut }: {
+export function TopBar({ main, more, home, demo, brand, logo, places, userName, notices, messages, onClock, staff, signOut }: {
   main: ClinicNavItem[];
   more: ClinicNavItem[];
+  /** Where this person starts, which is where the logo leads. */
+  home: string;
+  /** Samples, on a page anybody may try: said on every screen. */
+  demo: boolean;
   brand: string;
   logo: string | null;
   /** The clinic that is open, and those to choose from; none when there is only one. */
@@ -64,6 +69,8 @@ export function TopBar({ main, more, brand, logo, places, userName, notices, mes
   messages: number | null;
   /** Whether this person is clocked in, or null when they are not on the staff list. */
   onClock: boolean | null;
+  /** False for an attendance account, which has one page and no menu. */
+  staff: boolean;
   signOut: () => Promise<void>;
 }) {
   const t = useTranslations();
@@ -138,15 +145,16 @@ export function TopBar({ main, more, brand, logo, places, userName, notices, mes
     <div ref={root} className="contents print:hidden">
       <header className="sticky top-0 z-30 border-b border-rule bg-surface shadow-[0_1px_4px_rgba(0,0,0,0.12)] print:hidden">
         <div className="flex h-12 items-center px-3 sm:px-5 md:h-14">
-          <Link href="/clinic" className="min-h-11 mr-3 flex min-w-0 items-center gap-2.5 md:mr-5">
+          <Link href={home} className="min-h-11 mr-3 flex min-w-0 items-center gap-2.5 md:mr-5">
             {logo ? (
               // eslint-disable-next-line @next/next/no-img-element -- the clinic's own upload, served by this app
               <img src={logo} alt={brand} className="h-9 max-w-28 object-contain" />
             ) : (
               <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-accent text-base font-bold text-accent-contrast">{brand.trim().charAt(0).toUpperCase()}</span>
             )}
-            <span className="truncate text-sm font-medium md:hidden">{placeName ?? brand}</span>
+            <span className={`truncate text-sm font-medium ${staff ? "md:hidden" : ""}`}>{placeName ?? brand}</span>
           </Link>
+          {demo && <span title={t("app.demoHint")} className="mr-3 shrink-0 rounded-sm bg-warning-soft px-1.5 py-0.5 text-[0.625rem] font-bold tracking-wide text-warning-ink uppercase">{t("app.demoBadge")}</span>}
           <nav aria-label={t("clinic.nav.menu")} className="hidden h-full items-stretch md:flex">
             {main.map(entry)}
             {more.length > 0 && (
@@ -162,7 +170,7 @@ export function TopBar({ main, more, brand, logo, places, userName, notices, mes
                 <Icon name="chat" size={21} />{messages > 0 && dot(messages)}
               </Link>
             )}
-            <div className="relative">
+            {staff && <div className="relative">
               <button type="button" className={round} aria-expanded={shown === "bell"} aria-label={t("clinic.nav.notices")} title={t("clinic.nav.notices")} onClick={() => toggle("bell")}>
                 <Icon name="bell" size={21} />{notices.length > 0 && dot(notices.length)}
               </button>
@@ -172,7 +180,7 @@ export function TopBar({ main, more, brand, logo, places, userName, notices, mes
                   {notices.map((n) => <Link key={n.key} href={n.href} onClick={() => setOpen(null)} className={`${row} py-2`}>{n.text}</Link>)}
                 </div>
               )}
-            </div>
+            </div>}
             <div className="relative">
               <button type="button" aria-expanded={shown === "user"} aria-label={[userName, placeName].filter(Boolean).join(", ")} onClick={() => toggle("user")} className="flex min-h-11 items-center gap-1 rounded px-2 text-sm hover:bg-surface-2">
                 <span className="flex max-w-24 flex-col text-left leading-tight max-sm:hidden sm:max-w-44">
@@ -200,9 +208,10 @@ export function TopBar({ main, more, brand, logo, places, userName, notices, mes
                       <Icon name="time" size={18} /> {t(onClock ? "clinic.clock.clockOut" : "clinic.clock.clockIn")}
                     </button>
                   )}
-                  <Link href="/tutorials" className={row}><Icon name="help" size={18} /> {t("clinic.nav.guides")}</Link>
-                  <Link href="/" className={row}><Icon name="pharmacy" size={18} /> {t("clinic.nav.pharmacy")}</Link>
+                  {staff && <Link href="/clinic/guides" className={row}><Icon name="help" size={18} /> {t("clinic.nav.guides")}</Link>}
+                  <Link href="/change-password" className={row}><Icon name="key" size={18} /> {t("auth.changePasswordTitle")}</Link>
                   <form action={signOut}><button type="submit" className={row}><Icon name="out" size={18} /> {t("nav.signOut")}</button></form>
+                  <p className="border-t border-rule px-4 py-2 text-[0.6875rem] tracking-[0.16em] text-faint">{MAKER}</p>
                 </div>
               )}
             </div>
@@ -214,7 +223,7 @@ export function TopBar({ main, more, brand, logo, places, userName, notices, mes
           </div>
         )}
       </header>
-      <nav
+      {main.length > 0 && <nav
         aria-label={t("clinic.nav.menu")}
         className="fixed inset-x-0 bottom-0 z-30 border-t border-rule bg-surface px-1 pb-[env(safe-area-inset-bottom)] md:hidden print:hidden"
       >
@@ -223,7 +232,7 @@ export function TopBar({ main, more, brand, logo, places, userName, notices, mes
           {phoneMain.map(entry)}
           {phoneMore.length > 0 && moreButton(inMore(phoneMore))}
         </div>
-      </nav>
+      </nav>}
     </div>
   );
 }

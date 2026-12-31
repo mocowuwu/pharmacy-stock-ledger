@@ -3,71 +3,79 @@ import { and, eq } from "drizzle-orm";
 import { ClinicGuard } from "@/components/ClinicSwitch";
 import { getDb } from "@/db";
 import { tickets } from "@/db/schema";
-import { canAny } from "@/lib/auth/permissions";
-import { readOptions } from "@/lib/clinic/options";
-import { loadSettings } from "@/lib/clinic/book";
+import { can } from "@/lib/auth/permissions";
+import { isDemo } from "@/lib/demo";
+import { reviewCount } from "@/lib/dal/attendance";
 import { countToSend } from "@/lib/dal/clinic/messages";
 import { alertBadge } from "@/lib/dal/alerts";
 import { clinicChoices } from "@/lib/dal/branches";
 import { clinicLook } from "@/lib/dal/clinic/site";
-import { myClock } from "@/lib/dal/clinic/staff";
-import { requirePermission } from "@/lib/dal/session";
-import { getSettings } from "@/lib/dal/settings";
+import { openOfflineReviewCount } from "@/lib/dal/offline";
+import { panelPending } from "@/lib/dal/panel";
+import { requireSession } from "@/lib/dal/session";
 import { clinicFont } from "../fonts/clinic";
 import { signOut } from "../actions";
-import { NAV, splitNav, type NavEntry } from "./_ui/nav";
+import { myMenu } from "./_ui/my-menu";
+import type { NavEntry } from "./_ui/nav";
 import { RequestAlert } from "./_ui/RequestAlert";
 import { ReorderReminder } from "./_ui/ReorderReminder";
 import { TopBar, type ClinicNavItem, type Notice } from "./_ui/TopBar";
 
 /**
- * The clinic's own frame: a row of icons across the top instead of the
- * pharmacy's sidebar. Like that menu it lists only what the account may open,
- * and like that menu it is a courtesy -- each screen asks for itself.
+ * The frame of the whole program: a row of icons across the top. It lists only
+ * what the account may open, which is a courtesy -- each screen asks for
+ * itself. An attendance account has a frame too, for the one page it may read.
  */
 export default async function ClinicLayout({ children }: LayoutProps<"/">) {
-  const session = await requirePermission("clinic.view");
+  const session = await requireSession({ allowAttendee: true });
   const t = await getTranslations();
-  const settings = await getSettings();
-  const allowed = (entry: NavEntry) => canAny(session.grant, entry.permissions);
+  const { main, more, settings, flags, clock, home } = await myMenu(session);
+  const staff = session.user.kind !== "attendee";
+  const may = (permission: Parameters<typeof can>[1]) => staff && can(session.grant, permission);
   const db = await getDb();
-  const [waiting, own, unsent, look, clock, stock, places] = await Promise.all([
-    canAny(session.grant, ["clinic.requests"]) ? db.$count(tickets, and(eq(tickets.status, "requested"), eq(tickets.branchId, session.branch.id))) : 0,
-    loadSettings(db),
-    canAny(session.grant, ["clinic.book"]) ? countToSend() : null,
+  const [waiting, unsent, look, stock, places, attendance, offline, orders] = await Promise.all([
+    flags.clinic && may("clinic.requests") ? db.$count(tickets, and(eq(tickets.status, "requested"), eq(tickets.branchId, session.branch.id))) : 0,
+    flags.clinic && may("clinic.book") ? countToSend() : null,
     clinicLook(),
-    myClock(),
-    canAny(session.grant, ["alerts.view"]) ? alertBadge() : null,
-    clinicChoices(),
+    may("alerts.view") ? alertBadge() : null,
+    staff ? clinicChoices() : { open: session.branch.id, clinics: [] },
+    may("attendance.approve") ? reviewCount() : 0,
+    may("sales.view_all") ? openOfflineReviewCount() : 0,
+    flags.panel && may("panel.approve") ? panelPending() : 0,
   ]);
   const notices: Notice[] = [
     ...(waiting > 0 ? [{ key: "requests", href: "/clinic/requests", text: t("clinic.request.alert", { n: waiting }) }] : []),
     ...(unsent ? [{ key: "messages", href: "/clinic/messages", text: t("clinic.nav.toSend", { n: unsent }) }] : []),
+    ...(attendance > 0 ? [{ key: "attendance", href: "/clinic/attendance/review", text: t("clinic.nav.toReview", { n: attendance }) }] : []),
+    ...(orders > 0 ? [{ key: "panel", href: "/clinic/products/panel?status=pending", text: t("dashboard.panelPending", { count: orders }) }] : []),
+    ...(offline > 0 ? [{ key: "offline", href: "/clinic/products/offline", text: t("clinic.nav.offline", { n: offline }) }] : []),
     ...(stock && stock.total > 0 ? [{ key: "stock", href: "/clinic/products/alerts", text: t("clinic.stock.bell", stock) }] : []),
   ];
-  const { main, more } = splitNav(NAV.filter(allowed), readOptions(own.options).navigation.bar);
+  const badges: Record<string, number> = { requests: waiting, attendance };
   const item = (entry: NavEntry): ClinicNavItem => ({
-    key: entry.key, href: entry.href, icon: entry.icon, label: t(`clinic.nav.${entry.key}`), also: entry.also,
-    badge: entry.key === "requests" ? waiting : undefined,
+    key: entry.key, href: entry.href, icon: entry.icon, label: t(`clinic.nav.${entry.key}`), also: entry.also, badge: badges[entry.key],
   });
   return (
     <div className={`clinic flex min-h-dvh flex-col ${clinicFont.variable}`}>
       <TopBar
         main={main.map(item)}
         more={more.map(item)}
+        home={home}
+        demo={isDemo()}
         brand={settings.businessName || t("app.name")}
         logo={look.logo}
         places={places}
         notices={notices}
         messages={unsent}
         onClock={clock && clock.since != null}
+        staff={staff}
         userName={session.user.fullName}
         signOut={signOut}
       />
       <main className="flex min-w-0 flex-1 flex-col pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0 print:pb-0">{children}</main>
       {places.clinics.length > 0 && <ClinicGuard {...places} />}
-      {canAny(session.grant, ["clinic.requests"]) && <RequestAlert clinic={session.branch.id} />}
-      {canAny(session.grant, ["clinic.manage"]) && <ReorderReminder />}
+      {flags.clinic && may("clinic.requests") && <RequestAlert clinic={session.branch.id} />}
+      {may("clinic.manage") && <ReorderReminder />}
     </div>
   );
 }

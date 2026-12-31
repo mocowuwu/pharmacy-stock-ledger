@@ -5,7 +5,7 @@ import { moduleFlags } from "@/lib/catalogue/modules";
 import { alertBadge } from "@/lib/dal/alerts";
 import { openOfflineReviewCount } from "@/lib/dal/offline";
 import { panelPending } from "@/lib/dal/panel";
-import { requirePermission } from "@/lib/dal/session";
+import { requireSession } from "@/lib/dal/session";
 import { getSettings } from "@/lib/dal/settings";
 import { hasOtherShelves, incomingTransfers } from "@/lib/dal/transfers";
 import { TitleBar } from "../../_ui/parts";
@@ -18,7 +18,7 @@ import { stockMenu } from "../../_ui/stock-menu";
  * count sheet is a record and opens over the whole page, outside this frame.
  */
 export default async function StockLayout({ children }: { children: ReactNode }) {
-  const session = await requirePermission("clinic.view");
+  const session = await requireSession();
   const [t, settings] = [await getTranslations(), await getSettings()];
   const flags = moduleFlags(settings);
   const moves = can(session.grant, "stock.transfer");

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { getTranslations } from "next-intl/server";
+import { can } from "@/lib/auth/permissions";
 import { listAccess } from "@/lib/dal/clinic/staff";
 import { requirePermission } from "@/lib/dal/session";
 import { Icon } from "../../../_ui/icons";
@@ -16,11 +17,11 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function AccessPage() {
-  await requirePermission("users.manage");
+  const session = await requirePermission("users.manage");
   const [t, { levels, people }] = await Promise.all([getTranslations(), listAccess()]);
   return (
     <>
-      <TitleBar title={t("clinic.nav.employees")} tabs={staffTabs(t, true)}>
+      <TitleBar title={t("clinic.nav.employees")} tabs={staffTabs(t, { manage: can(session.grant, "clinic.manage"), access: true })}>
         <Link href="/clinic/employees/access/new" className={create}><Icon name="plus" size={18} /> {t("clinic.level.new")}</Link>
         <span className="text-sm text-muted">{t("clinic.level.hint")}</span>
       </TitleBar>

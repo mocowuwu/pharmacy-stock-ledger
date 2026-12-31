@@ -1,37 +1,23 @@
+import { redirect } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 import { signOut } from "@/app/actions";
-import { can, canAny } from "@/lib/auth/permissions";
-import { requirePermission } from "@/lib/dal/session";
+import { canAny } from "@/lib/auth/permissions";
+import { requireSession } from "@/lib/dal/session";
+import { myMenu } from "../../_ui/my-menu";
 import { TitleBar } from "../../_ui/parts";
+import { SETTINGS_PERMISSIONS, settingsMenu } from "../../_ui/settings-menu";
 import { SideMenu, type MenuGroup } from "../../_ui/SideMenu";
 import { column } from "../../_ui/styles";
 
-const at = "/clinic/settings";
-/** Each group and what is in it, by the last part of the address. */
-const MENU = {
-  management: ["", "/look", "/lists", "/taxes", "/receipts", "/loyalty", "/locations", "/menu"],
-  messaging: ["/company", "/messages", "/reviews"],
-  payments: ["/payments", "/tickets"],
-  addOns: ["/website", "/gift-cards", "/kiosk", "/import"],
-} as const;
-
 /** Settings: a menu down the left, and one subject at a time beside it. */
 export default async function SettingsLayout({ children }: LayoutProps<"/clinic/settings">) {
-  const session = await requirePermission("clinic.manage");
-  const t = await getTranslations();
-  const groups: MenuGroup[] = Object.entries(MENU).map(([key, items]) => ({
-    key, label: t(`clinic.settings.group.${key}`),
-    items: items.map((path) => ({ href: at + path, label: t(`clinic.settings.item.${path.slice(1).replace("-", "") || "book"}`) })),
+  const session = await requireSession();
+  if (!canAny(session.grant, SETTINGS_PERMISSIONS)) redirect("/");
+  const [t, { flags }] = [await getTranslations(), await myMenu(session)];
+  const groups: MenuGroup[] = settingsMenu(session.grant, flags).map((g) => ({
+    key: g.key, label: t(`clinic.settings.group.${g.key}`), items: g.items.map((i) => ({ href: i.href, label: t(i.label) })),
   }));
-  groups.find((g) => g.key === "messaging")!.items.push({ href: "/clinic/messages", label: t("clinic.settings.item.log") });
-  groups.find((g) => g.key === "addOns")!.items.unshift({ href: "/clinic/online", label: t("clinic.nav.onlineBooking") });
-  // The pharmacy's own setup, for whoever may change it there.
-  const setup = [
-    ...(can(session.grant, "settings.manage") ? ["pharmacy", "ppn", "mail"] : []), ...(can(session.grant, "users.manage") ? ["phones"] : []), ...(session.user.isOwner ? ["sample"] : []),
-  ].map((key) => ({ href: `${at}/${key}`, label: t(`clinic.settings.item.${key}`) }));
-  if (canAny(session.grant, ["attendance.view", "attendance.manage", "attendance.approve"])) setup.push({ href: "/attendance", label: t("clinic.settings.item.attendance") });
-  if (setup.length > 0) groups.push({ key: "system", label: t("clinic.settings.group.system"), items: setup });
-  groups.push({ key: "support", label: t("clinic.settings.group.support"), items: [{ href: "/tutorials", label: t("clinic.nav.guides") }] });
+  groups.push({ key: "support", label: t("clinic.settings.group.support"), items: [{ href: "/clinic/guides", label: t("clinic.nav.guides") }] });
   return (
     <>
       <TitleBar title={t("clinic.nav.settings")} />

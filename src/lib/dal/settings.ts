@@ -261,8 +261,11 @@ export async function listTaxRates() {
  */
 export async function effectiveTaxRate(on: string = today()) {
   await assertPermission("settings.manage");
-  const db = await getDb();
+  return rateOn(on);
+}
 
+async function rateOn(on: string) {
+  const db = await getDb();
   const [rate] = await db
     .select()
     .from(taxRates)
@@ -276,6 +279,14 @@ export async function effectiveTaxRate(on: string = today()) {
     .limit(1);
 
   return rate ?? null;
+}
+
+/** The PPN a sale made now carries, for whoever is at a till; null when none is charged. */
+export async function taxNow(): Promise<{ mode: "inclusive" | "exclusive"; rateBps: number } | null> {
+  await assertPermission("sales.create");
+  const { taxEnabled, taxMode } = await getSettings();
+  const rate = taxEnabled ? await rateOn(today()) : null;
+  return rate && { mode: taxMode, rateBps: rate.rateBps };
 }
 
 /**

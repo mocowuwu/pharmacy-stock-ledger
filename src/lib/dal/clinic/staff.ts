@@ -21,10 +21,10 @@ import {
   archivePayProfile, nextPeriod, recalculatePayroll, runPayroll, saveEmployeePay, savePayExceptions, savePayProfile, voidPayroll,
   type EmployeePayInput, type ExceptionInput, type PayrollInput, type PayRules,
 } from "@/lib/clinic/payroll";
-import { clockIn, clockOut, entryMinutes, openEntry, saveTimeEntry, voidTimeEntry, type EntryInput } from "@/lib/clinic/timeclock";
+import { clockIn, clockOut, entryMinutes, saveTimeEntry, voidTimeEntry, type EntryInput } from "@/lib/clinic/timeclock";
 import { addDays, pharmacyTimezone, today } from "@/lib/format/date";
 import { createUser, setUserStatus } from "../users";
-import { assertClinics, clinicRead, clinicWrite } from "./write";
+import { assertClinics, clinicRead, clinicWrite, onStaff } from "./write";
 
 /* ---------------------------------------------------------------- people */
 
@@ -197,17 +197,9 @@ export async function addLogin(input: { fullName: string; username: string; acce
 
 /* --------------------------------------------------------------- time clock */
 
-/** Whether the person signed in is on the clock; null for somebody not on staff here. */
-export async function myClock() {
-  const { session, db } = await clinicRead("clinic.view");
-  const [me] = await db.select({ active: clinicEmployees.active }).from(clinicEmployees).where(eq(clinicEmployees.userId, session.user.id));
-  if (!me?.active) return null;
-  return { since: (await openEntry(db, session.user.id))?.inAt ?? null };
-}
-
 export async function punchClock(input: { on: boolean; comment?: string | null }) {
   return clinicWrite(
-    "clinic.view",
+    onStaff,
     (tx, session) => (input.on ? clockIn(tx, session.user.id) : clockOut(tx, session.user.id, input.comment)),
     (e) => ({ action: input.on ? "clocked_in" : "clocked_out", entityType: "time_entries", entityId: e.id }),
   );
@@ -217,7 +209,7 @@ const localDay = (column: unknown, zone: string) => sql<string>`(${column} at ti
 
 /** Hours worked: everybody's for a manager, one's own for anybody else. */
 export async function listTime(filter: { from: string; to: string; employeeId?: string | null }) {
-  const { session, db } = await clinicRead("clinic.view");
+  const { session, db } = await clinicRead(onStaff);
   const all = can(session.grant, "clinic.manage");
   const zone = pharmacyTimezone();
   const only = all ? filter.employeeId : session.user.id;

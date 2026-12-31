@@ -48,5 +48,5 @@ export async function GET(request: Request) {
   });
 
   if (user.mustChangePassword) redirect("/change-password");
-  redirect(isSafeNextPath(next) ? next : device.role === "till" ? "/sell" : "/");
+  redirect(isSafeNextPath(next) ? next : device.role === "till" ? "/clinic/till" : "/");
 }

@@ -39,8 +39,8 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  // The sidebar colour, so the browser chrome and the app agree at the edges.
-  themeColor: "#221c33",
+  // The bar across the top is white, so the browser's own edges are too.
+  themeColor: "#ffffff",
 };
 
 export async function generateMetadata(): Promise<Metadata> {

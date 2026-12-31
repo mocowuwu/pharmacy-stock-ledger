@@ -1,5 +1,8 @@
 /** The clinic's icons: one weight, one grid, drawn here so nothing is fetched. */
 const PATHS = {
+  till: "M4 11h16l-1 9H5zM7 11V5h6v6M13 7h4v4M8 14.5h.01M12 14.5h.01M16 14.5h.01M8 17.2h8",
+  attendance: "M10 11.2a3.4 3.4 0 1 0 0-6.8 3.4 3.4 0 0 0 0 6.8M3.5 19.5c.3-3.4 2.9-5.1 6.5-5.1 1 0 2 .1 2.8.4M14.5 17.5l2.2 2.2 4-4.4",
+  key: "M8 11.5a4 4 0 1 0 0 .1M12 11.5h8.5v3.5M17 11.5v2.5",
   dashboard: "M4 4h7v9H4zM13 4h7v5h-7zM13 11h7v9h-7zM4 15h7v5H4z",
   book: "M5 5.5h14v14H5zM5 9.5h14M8.5 3.5v4M15.5 3.5v4M13 13h3v3h-3z",
   checkout: "M3 4h2.5l2 10.5h10L20 7.5H6.3M9 19.5a1 1 0 1 0 0-.1M16 19.5a1 1 0 1 0 0-.1",
@@ -22,6 +25,7 @@ const PATHS = {
   right: "M9.5 6l6 6-6 6",
   down: "M6 9.5l6 6 6-6",
   plus: "M12 5v14M5 12h14",
+  minus: "M5 12h14",
   copy: "M9 9h11v11H9zM15 9V4H4v11h5",
   print: "M7 9V4h10v5M7 17H4V9h16v8h-3M7 14h10v6H7z",
   search: "M11 4.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M16 16l4.5 4.5",

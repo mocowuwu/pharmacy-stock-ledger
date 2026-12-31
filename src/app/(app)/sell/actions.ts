@@ -21,6 +21,8 @@ export type Candidate = {
   onHand: number;
   /** Units present but unsellable because they have expired. */
   expiredUnits: number;
+  /** Sold without PPN whatever the rate, so the total on screen is the one on the receipt. */
+  taxExempt: boolean;
   earliestExpiry: string | null;
   batches: Array<{ id: string; lotNumber: string | null; expiryDate: string; qty: number }>;
 };
@@ -64,6 +66,7 @@ export async function findForSale(query: string): Promise<Candidate[]> {
       unit: items.unit,
       drugClass: items.drugClass,
       price: items.defaultPrice,
+      taxExempt: items.isTaxExempt,
     })
     .from(items)
     .where(
@@ -111,6 +114,7 @@ export async function findForSale(query: string): Promise<Candidate[]> {
       price: item.price,
       onHand,
       expiredUnits: probe.blockedByExpiry,
+      taxExempt: item.taxExempt,
       earliestExpiry: probe.allocations[0]?.expiryDate ?? null,
       batches: probe.allocations.map((a) => ({
         id: a.batchId,
@@ -143,9 +147,8 @@ export async function checkout(input: {
       discount: input.discount,
       tendered: input.tendered,
     });
-    revalidatePath("/sell");
-    revalidatePath("/items");
-    revalidatePath("/sales");
+    revalidatePath("/clinic/products", "layout");
+    revalidatePath("/clinic/dashboard");
     return {
       done: {
         saleId: result.saleId,

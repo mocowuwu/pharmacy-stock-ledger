@@ -6,7 +6,7 @@ import { can } from "@/lib/auth/permissions";
 import { moduleFlags } from "@/lib/catalogue/modules";
 import { listCategories } from "@/lib/dal/catalogue";
 import { listProducts } from "@/lib/dal/clinic/orders";
-import { requirePermission } from "@/lib/dal/session";
+import { requireSession } from "@/lib/dal/session";
 import { getSettings } from "@/lib/dal/settings";
 import { isUuid } from "@/lib/format/ids";
 import { formatMoney } from "@/lib/format/money";
@@ -23,7 +23,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
 /** The one catalogue the clinic and the pharmacy share: both sell from the same shelf, so there is no second list to keep. */
 export default async function ProductsPage({ searchParams }: PageProps<"/clinic/products">) {
-  const session = await requirePermission("clinic.view");
+  const session = await requireSession();
   // Somebody who only counts stock, or only sells, still has a Products of their own.
   if (!can(session.grant, "items.view")) redirect(stockHome(session.grant, moduleFlags(await getSettings())));
   const t = await getTranslations();

@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { movedTo } from "@/lib/ui/moved";
 import { SESSION_COOKIE, STALE_SESSION_PARAM } from "@/lib/auth/session";
 
 /**
@@ -57,6 +58,11 @@ export function proxy(request: NextRequest) {
     const target = pathname !== "/" ? `/login?next=${encodeURIComponent(pathname)}` : "/login";
     return redirectTo(request, target);
   }
+
+  // The old interface's addresses. Only a page being opened moves; a form sent
+  // by a tab that was open before the update is answered where it was sent.
+  const moved = request.method === "GET" || request.method === "HEAD" ? movedTo(pathname) : null;
+  if (moved) return redirectTo(request, moved + request.nextUrl.search);
 
   // A page already looked the session up and found it dead: drop the cookie
   // and show the sign-in form, instead of sending it back to the page that

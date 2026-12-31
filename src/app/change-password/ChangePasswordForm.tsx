@@ -1,13 +1,17 @@
 "use client";
 
+import Link from "next/link";
 import { useActionState } from "react";
 import { useTranslations } from "next-intl";
 import { changePassword, type ChangePasswordState } from "./actions";
 import { MIN_PASSWORD_LENGTH } from "@/lib/auth/password-policy";
-import { buttonPrimaryLarge } from "@/components/ui";
+import { Field, inputClass } from "@/app/(clinic)/_ui/form";
+import { neutral, primary } from "@/app/(clinic)/_ui/styles";
 
-export function ChangePasswordForm() {
+/** `mayLeave` is false while a temporary password still has to be replaced. */
+export function ChangePasswordForm({ mayLeave }: { mayLeave: boolean }) {
   const t = useTranslations("auth");
+  const common = useTranslations("common");
   const [state, formAction, pending] = useActionState<ChangePasswordState, FormData>(
     changePassword,
     {},
@@ -22,15 +26,12 @@ export function ChangePasswordForm() {
     same_as_current: t("passwordSameAsCurrent"),
   };
 
-  const field =
-    "w-full rounded-lg border border-rule bg-surface px-3 py-2 text-base outline-none focus:border-accent";
-
   return (
-    <form action={formAction} className="flex flex-col gap-5">
+    <form action={formAction} className="flex flex-col gap-4">
       {state.problems && state.problems.length > 0 && (
         <ul
           role="alert"
-          className="flex list-disc flex-col gap-1 rounded-lg border border-critical/30 bg-critical-soft px-3 py-2 pl-6 text-sm text-critical"
+          className="flex list-disc flex-col gap-1 rounded-sm bg-critical-soft px-3 py-2 pl-7 text-sm text-critical"
         >
           {state.problems.map((p) => (
             <li key={p}>{label[p] ?? p}</li>
@@ -38,49 +39,43 @@ export function ChangePasswordForm() {
         </ul>
       )}
 
-      <label className="flex flex-col gap-1.5">
-        <span className="text-sm font-medium text-muted">{t("currentPassword")}</span>
+      <Field label={t("currentPassword")}>
         <input
           name="currentPassword"
           type="password"
           autoComplete="current-password"
           required
           autoFocus
-          className={field}
+          className={inputClass}
         />
-      </label>
+      </Field>
 
-      <label className="flex flex-col gap-1.5">
-        <span className="text-sm font-medium text-muted">{t("newPassword")}</span>
+      <Field label={t("newPassword")}>
         <input
           name="newPassword"
           type="password"
           autoComplete="new-password"
           minLength={MIN_PASSWORD_LENGTH}
           required
-          className={field}
+          className={inputClass}
         />
-      </label>
+      </Field>
 
-      <label className="flex flex-col gap-1.5">
-        <span className="text-sm font-medium text-muted">{t("confirmPassword")}</span>
+      <Field label={t("confirmPassword")}>
         <input
           name="confirmPassword"
           type="password"
           autoComplete="new-password"
           minLength={MIN_PASSWORD_LENGTH}
           required
-          className={field}
+          className={inputClass}
         />
-      </label>
+      </Field>
 
-      <button
-        type="submit"
-        disabled={pending}
-        className={`mt-1 ${buttonPrimaryLarge}`}
-      >
-        {t("changePasswordTitle")}
-      </button>
+      <div className="mt-1 flex flex-wrap gap-2.5">
+        <button type="submit" disabled={pending} className={`${primary} flex-1`}>{t("changePasswordTitle")}</button>
+        {mayLeave && <Link href="/" className={neutral}>{common("cancel")}</Link>}
+      </div>
     </form>
   );
 }

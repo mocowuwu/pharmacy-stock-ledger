@@ -4150,7 +4150,12 @@
       "noNotices": "Nothing new",
       "toSend": "{n} messages to send",
       "guides": "Guides",
-      "onlineBooking": "Online Booking"
+      "onlineBooking": "Online Booking",
+      "till": "Pharmacy Till",
+      "attendance": "Attendance",
+      "app": "Android App",
+      "toReview": "{n} attendance requests to review",
+      "offline": "{n} offline sales to look at"
     },
     "tab": {
       "calendar": "Calendar",
@@ -4632,7 +4637,7 @@
         "on": "Yes, automatically"
       },
       "menu": "Menu Bar",
-      "menuHint": "These icons stand in the bar, in this order. On a phone the first four show. Everybody sees only the screens they may open.",
+      "menuHint": "These icons stand in the bar across the top. The first one is also where people start when they sign in; somebody who may not open it starts at the next one they may.",
       "underMore": "Under More",
       "toMore": "Move {name} under More",
       "usualMenu": "Use the usual menu",
@@ -4678,7 +4683,8 @@
         "mail": "Email Server",
         "phones": "Phones & App",
         "sample": "Sample Data",
-        "attendance": "Confi-D Attendance"
+        "attendance": "Attendance Locations",
+        "dashboards": "Dashboards"
       },
       "typeNumber": "Appointment type {n}",
       "addType": "Add New Type",
@@ -5474,7 +5480,8 @@
       "statusTitle": "Employee Status and Display Options",
       "addDay": "Add Day",
       "working": "Working",
-      "usualHours": "Back to usual hours"
+      "usualHours": "Back to usual hours",
+      "loginOnly": "Account Only"
     },
     "info": {
       "name": "Name",
@@ -5757,7 +5764,8 @@
         "giftCards": "Gift Cards",
         "online": "Online Booking",
         "accounting": "Accounting",
-        "marketing": "Marketing"
+        "marketing": "Marketing",
+        "pharmacy": "Pharmacy"
       },
       "noFavorites": "No favorites yet. Press the star next to a report to keep it here.",
       "star": "Add {name} to favorites",
@@ -8180,6 +8188,9 @@
       "onlyProduct": "Only {name}.",
       "allProducts": "Show all products",
       "allMovements": "See the full report"
+    },
+    "till": {
+      "short": "{amount} short"
     }
   },
   "transfers": {

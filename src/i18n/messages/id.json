@@ -4150,7 +4150,12 @@
       "noNotices": "Tidak ada yang baru",
       "toSend": "{n} pesan perlu dikirim",
       "guides": "Panduan",
-      "onlineBooking": "Booking Online"
+      "onlineBooking": "Booking Online",
+      "till": "Kasir Apotek",
+      "attendance": "Kehadiran",
+      "app": "Aplikasi Android",
+      "toReview": "{n} permintaan kehadiran menunggu keputusan",
+      "offline": "{n} penjualan offline perlu diperiksa"
     },
     "tab": {
       "calendar": "Kalender",
@@ -4632,7 +4637,7 @@
         "on": "Ya, otomatis"
       },
       "menu": "Bilah Menu",
-      "menuHint": "Ikon ini tampil di bilah menu dengan urutan ini. Di ponsel hanya empat pertama. Setiap orang hanya melihat layar yang boleh dibukanya.",
+      "menuHint": "Ikon-ikon ini tampil di bilah atas. Yang pertama juga menjadi halaman awal setelah masuk; orang yang tidak boleh membukanya mulai dari ikon berikutnya yang boleh dibuka.",
       "underMore": "Di bawah Lainnya",
       "toMore": "Pindahkan {name} ke Lainnya",
       "usualMenu": "Pakai menu biasa",
@@ -4678,7 +4683,8 @@
         "mail": "Server Email",
         "phones": "HP & Aplikasi",
         "sample": "Data Contoh",
-        "attendance": "Absensi Confi-D"
+        "attendance": "Lokasi Kehadiran",
+        "dashboards": "Dasbor"
       },
       "typeNumber": "Jenis janji temu {n}",
       "addType": "Tambah Jenis",
@@ -5474,7 +5480,8 @@
       "statusTitle": "Status Staf dan Pilihan Tampilan",
       "addDay": "Tambah Hari",
       "working": "Masuk",
-      "usualHours": "Kembali ke jam biasa"
+      "usualHours": "Kembali ke jam biasa",
+      "loginOnly": "Hanya Akun"
     },
     "info": {
       "name": "Nama",
@@ -5757,7 +5764,8 @@
         "giftCards": "Voucher",
         "online": "Booking Online",
         "accounting": "Akuntansi",
-        "marketing": "Pemasaran"
+        "marketing": "Pemasaran",
+        "pharmacy": "Apotek"
       },
       "noFavorites": "Belum ada favorit. Tekan bintang di samping laporan untuk menyimpannya di sini.",
       "star": "Tambahkan {name} ke favorit",
@@ -8180,6 +8188,9 @@
       "onlyProduct": "Hanya {name}.",
       "allProducts": "Tampilkan semua produk",
       "allMovements": "Lihat laporan lengkap"
+    },
+    "till": {
+      "short": "Kurang {amount}"
     }
   },
   "transfers": {

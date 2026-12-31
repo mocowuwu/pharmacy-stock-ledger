@@ -1,7 +1,10 @@
 import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
 import { readClinicSettings } from "@/lib/dal/clinic/catalogue";
-import { requirePermission } from "@/lib/dal/session";
+import { requireSession } from "@/lib/dal/session";
+import { redirect } from "next/navigation";
+import { myMenu } from "../../_ui/my-menu";
+import { settingsHome } from "../../_ui/settings-menu";
 import { SettingsForm } from "./SettingsForm";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -10,6 +13,9 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function ClinicSettingsPage() {
-  await requirePermission("clinic.manage");
+  const session = await requireSession();
+  // Whoever sets up only the pharmacy's part, or only the phones, starts there.
+  const first = settingsHome(session.grant, (await myMenu(session)).flags);
+  if (first !== "/clinic/settings") redirect(first ?? "/");
   return <SettingsForm initial={await readClinicSettings()} />;
 }

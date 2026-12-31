@@ -3,7 +3,8 @@
 import { useActionState } from "react";
 import { useTranslations } from "next-intl";
 import { signIn, type SignInState } from "./actions";
-import { Alert, buttonPrimaryLarge, inputClass } from "@/components/ui";
+import { Alert, Field, inputClass } from "@/app/(clinic)/_ui/form";
+import { primary } from "@/app/(clinic)/_ui/styles";
 
 export function LoginForm({ next }: { next: string }) {
   const t = useTranslations("auth");
@@ -22,13 +23,12 @@ export function LoginForm({ next }: { next: string }) {
           : null;
 
   return (
-    <form action={formAction} className="flex flex-col gap-5">
+    <form action={formAction} className="flex flex-col gap-4">
       <input type="hidden" name="next" value={next} />
 
       {message && <Alert tone="critical">{message}</Alert>}
 
-      <label className="flex flex-col gap-1.5">
-        <span className="text-sm font-medium text-muted">{t("username")}</span>
+      <Field label={t("username")}>
         <input
           name="username"
           type="text"
@@ -39,10 +39,9 @@ export function LoginForm({ next }: { next: string }) {
           autoFocus
           className={inputClass}
         />
-      </label>
+      </Field>
 
-      <label className="flex flex-col gap-1.5">
-        <span className="text-sm font-medium text-muted">{t("password")}</span>
+      <Field label={t("password")}>
         <input
           name="password"
           type="password"
@@ -50,12 +49,12 @@ export function LoginForm({ next }: { next: string }) {
           required
           className={inputClass}
         />
-      </label>
+      </Field>
 
       <button
         type="submit"
         disabled={pending}
-        className={`mt-1 ${buttonPrimaryLarge}`}
+        className={`${primary} mt-1 w-full`}
       >
         {pending ? t("signingIn") : t("signIn")}
       </button>

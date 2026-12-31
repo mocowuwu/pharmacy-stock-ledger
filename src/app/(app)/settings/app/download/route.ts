@@ -14,7 +14,7 @@ export async function GET() {
   if (!session) redirect("/login");
 
   const apk = await findApk();
-  if (!apk.ok) redirect(`/settings/app?error=${apk.reason}`);
+  if (!apk.ok) redirect(`/clinic/app?error=${apk.reason}`);
 
   const body = Readable.toWeb(createReadStream(apk.path)) as ReadableStream;
   return new Response(body, {

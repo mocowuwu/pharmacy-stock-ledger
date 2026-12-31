@@ -56,7 +56,7 @@ type RequireOptions = {
 };
 
 /** Where an attendee who opens the website lands. */
-export const ATTENDEE_HOME = "/settings/app";
+export const ATTENDEE_HOME = "/clinic/app";
 
 /** For pages: redirects rather than throwing, so the user lands somewhere useful. */
 export async function requireSession(

@@ -7,7 +7,7 @@ import type { ModuleFlags, ModuleKey } from "@/lib/catalogue/modules";
  * each screen and each action asks for itself. A module the owner switched off
  * leaves this menu too, and its screen still answers at its address.
  */
-export type StockEntry = { key: string; href: string; permissions: Permission[]; module?: ModuleKey; /** Only where there is another shelf to send to. */ several?: boolean };
+export type StockEntry = { key: string; href: string; permissions: Permission[]; module?: ModuleKey; /** Only where there is another shelf to send to. */ several?: boolean; /** One of the pharmacy's reports, by the name its words are under. */ report?: string };
 
 const at = "/clinic/products";
 export const STOCK_MENU: Array<{ key: string; items: StockEntry[] }> = [
@@ -39,12 +39,12 @@ export const STOCK_MENU: Array<{ key: string; items: StockEntry[] }> = [
   },
   {
     key: "reports", items: [
-      { key: "reportSales", href: `${at}/reports/sales`, permissions: ["reports.sales"] },
-      { key: "reportMovements", href: `${at}/reports/movements`, permissions: ["reports.sales"] },
-      { key: "reportMargin", href: `${at}/reports/margin`, permissions: ["reports.financial"] },
-      { key: "reportValuation", href: `${at}/reports/valuation`, permissions: ["reports.financial"] },
-      { key: "reportExpiry", href: `${at}/reports/expiry`, permissions: ["reports.financial"] },
-      { key: "reportSuppliers", href: `${at}/reports/suppliers`, permissions: ["reports.financial"] },
+      { key: "reportSales", href: `${at}/reports/sales`, report: "sales", permissions: ["reports.sales"] },
+      { key: "reportMovements", href: `${at}/reports/movements`, report: "movements", permissions: ["reports.sales"] },
+      { key: "reportMargin", href: `${at}/reports/margin`, report: "margin", permissions: ["reports.financial"] },
+      { key: "reportValuation", href: `${at}/reports/valuation`, report: "valuation", permissions: ["reports.financial"] },
+      { key: "reportExpiry", href: `${at}/reports/expiry`, report: "expiry", permissions: ["reports.financial"] },
+      { key: "reportSuppliers", href: `${at}/reports/suppliers`, report: "suppliers", permissions: ["reports.financial"] },
       { key: "history", href: `${at}/reports/import`, permissions: ["sales.import_history"] },
     ],
   },
@@ -69,5 +69,5 @@ export function stockMenu(grant: Grant, flags: ModuleFlags, several = false) {
 
 /** Where Products opens for somebody who may not see the catalogue itself. */
 export function stockHome(grant: Grant, flags: ModuleFlags) {
-  return can(grant, "items.view") ? at : stockMenu(grant, flags)[0]?.items[0].href ?? "/clinic";
+  return can(grant, "items.view") ? at : stockMenu(grant, flags)[0]?.items[0].href ?? "/";
 }

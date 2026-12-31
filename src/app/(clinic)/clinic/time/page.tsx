@@ -1,7 +1,10 @@
 import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
-import { listTime, myClock } from "@/lib/dal/clinic/staff";
-import { requirePermission } from "@/lib/dal/session";
+import { redirect } from "next/navigation";
+import { canAny } from "@/lib/auth/permissions";
+import { listTime } from "@/lib/dal/clinic/staff";
+import { myClock } from "@/lib/dal/clock";
+import { requireSession } from "@/lib/dal/session";
 import { clockIn } from "@/lib/attendance/schedule";
 import { getSettings } from "@/lib/dal/settings";
 import { pharmacyTimezone, today } from "@/lib/format/date";
@@ -17,14 +20,16 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function TimePage({ searchParams }: PageProps<"/clinic/time">) {
-  await requirePermission("clinic.view");
+  const session = await requireSession();
+  const clock = await myClock(session);
+  if (!clock && !canAny(session.grant, ["clinic.view", "clinic.manage"])) redirect("/");
   const t = await getTranslations();
   await getSettings();
   const query = await searchParams;
   const text = (key: string) => (typeof query[key] === "string" ? (query[key] as string) : undefined);
   const range = resolveRange({ preset: text("preset"), from: text("from"), to: text("to") });
   const employee = isUuid(text("employee") ?? "") ? text("employee")! : "";
-  const [clock, { rows, people, mayEdit }] = await Promise.all([myClock(), listTime({ from: range.from, to: range.to, employeeId: employee || null })]);
+  const { rows, people, mayEdit } = await listTime({ from: range.from, to: range.to, employeeId: employee || null });
   const zone = pharmacyTimezone();
   const at = (d: Date) => clockIn(d, zone);
   return (

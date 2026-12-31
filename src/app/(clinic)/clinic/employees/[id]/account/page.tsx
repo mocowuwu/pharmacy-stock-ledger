@@ -17,7 +17,7 @@ export async function generateMetadata(): Promise<Metadata> {
 /** How somebody signs in: their name, a new password, and whether they still may. */
 export default async function EmployeeAccountPage({ params }: PageProps<"/clinic/employees/[id]/account">) {
   const session = await requirePermission("users.manage");
-  const [t, locale, data] = [await getTranslations(), (await getLocale()) as "id" | "en", await loadEmployee(params)];
+  const [t, locale, data] = [await getTranslations(), (await getLocale()) as "id" | "en", await loadEmployee(params, "account")];
   const user = await getUser(data.id);
   if (!user) notFound();
   const notes = [

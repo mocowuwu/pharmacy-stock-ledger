@@ -51,7 +51,7 @@ import {
 } from "@/lib/clinic/catalogue";
 import { ClinicError } from "@/lib/clinic/errors";
 import { isMine, mine } from "../branches";
-import { assertClinics, assertMine, clinicRead, clinicWrite, need } from "./write";
+import { anyOf, assertClinics, assertMine, clinicRead, clinicWrite, need } from "./write";
 
 /* ---------------------------------------------------------------- services */
 
@@ -294,7 +294,7 @@ export async function listResources({ anywhere = false }: { anywhere?: boolean }
 /* ------------------------------------------------------------------ people */
 
 export async function listEmployees() {
-  const { db } = await clinicRead("clinic.manage");
+  const { db } = await clinicRead(anyOf("clinic.manage", "users.manage"));
   const [people, week, accounts, places] = await Promise.all([
     db
       .select({
@@ -310,8 +310,10 @@ export async function listEmployees() {
       .orderBy(asc(clinicEmployees.sortOrder), asc(clinicEmployees.displayName)),
     db.select().from(clinicShifts),
     db
-      .select({ id: users.id, name: users.fullName, username: users.username })
+      .select({ id: users.id, name: users.fullName, username: users.username, level: accessLevels.name })
       .from(users)
+      .leftJoin(accessLevelUsers, eq(accessLevelUsers.userId, users.id))
+      .leftJoin(accessLevels, eq(accessLevels.id, accessLevelUsers.levelId))
       .where(and(eq(users.status, "active"), ne(users.kind, "attendee")))
       .orderBy(asc(users.fullName)),
     allBranches(db),
@@ -327,7 +329,7 @@ export async function listEmployees() {
 }
 
 export async function readEmployee(userId: string) {
-  const { session, db } = await clinicRead("clinic.manage");
+  const { session, db } = await clinicRead(anyOf("clinic.manage", "users.manage"));
   const [[employee], [account], week, days, offered, places] = await Promise.all([
     db.select().from(clinicEmployees).where(eq(clinicEmployees.userId, userId)),
     db.select({ id: users.id, name: users.fullName, username: users.username, kind: users.kind, isOwner: users.isOwner }).from(users).where(eq(users.id, userId)),
@@ -346,7 +348,7 @@ export async function readEmployee(userId: string) {
     branches: places.filter((p) => isMine(session, p.id) || p.id === employee?.branchId || week.some((w) => w.branchId === p.id)).map(({ id, name }) => ({ id, name })),
     /** All of them, for who may open which; empty while there is one. */
     places: places.length > 1 ? places.map(({ id, name }) => ({ id, name })) : [], home: employee?.branchId ?? session.branch.id, access, yours: session.branches.map((b) => b.id),
-    mayPay: can(session.grant, "clinic.payroll"), mayAccess: can(session.grant, "users.manage"),
+    mayManage: can(session.grant, "clinic.manage"), mayPay: can(session.grant, "clinic.payroll"), mayAccess: can(session.grant, "users.manage"),
   };
 }
 

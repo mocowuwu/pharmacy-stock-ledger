@@ -62,7 +62,7 @@ export function AccessForm({ userId, levelId, permissions, levels, reports, grou
           </div>
         </Panel>
       )}
-      <ReportList value={list} groups={groups} onChange={(next) => { setList(next); setDirty({ ...dirty, reports: true }); }} />
+      {groups.length > 0 && <ReportList value={list} groups={groups} onChange={(next) => { setList(next); setDirty({ ...dirty, reports: true }); }} />}
       <SaveLine dirty={dirty.access || dirty.reports || dirty.places} disabled={at.length === 0} save={save} onSaved={() => setDirty({ access: false, reports: false, places: false })} />
     </>
   );
