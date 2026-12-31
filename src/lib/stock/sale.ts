@@ -35,6 +35,13 @@ export type SaleLineRequest = {
 export type CommitSaleRequest = {
   actorId: string;
   actorIsPharmacist?: boolean;
+  /**
+   * `false` refuses a line that would take a batch ahead of the first to
+   * expire. Decided by the caller, who knows the account, and applied here,
+   * where the batches are locked and "first to expire" cannot move. Callers
+   * that never name a batch leave it out.
+   */
+  mayOverrideBatch?: boolean;
   lines: SaleLineRequest[];
   paymentMethod: "tunai" | "kartu_debit" | "kartu_kredit" | "qris" | "transfer" | "lainnya";
   discount?: number;
@@ -182,6 +189,9 @@ export async function commitSale(tx: Database, request: CommitSaleRequest) {
     }
 
     const overrode = isOverride(available, result.allocations);
+    if (overrode && request.mayOverrideBatch === false) {
+      throw new SaleError("batch_override_not_allowed", { item: item.genericName });
+    }
     if (overrode && !line.overrideReason?.trim()) {
       throw new SaleError("override_reason_required", { item: item.genericName });
     }

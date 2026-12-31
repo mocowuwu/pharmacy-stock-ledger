@@ -289,6 +289,8 @@
     "item_not_found": "Item not found.",
     "item_archived": "That item is archived.",
     "override_reason_required": "Give a reason for skipping the earliest-expiring batch.",
+    "batch_override_not_allowed": "Your account can only sell the batch that expires first. Set the batch of {item} back to automatic.",
+    "price_changed": "The price has changed: {items}. The basket now shows the new price. Tell the customer the new total, then complete the sale again.",
     "sale_not_found": "Sale not found.",
     "already_voided": "That entry is already voided.",
     "not_enough": "{item} is short by {short}.",
@@ -1902,8 +1904,9 @@
             "title": "5. Complete the sale",
             "steps": {
               "1": "Press Complete sale. The stock comes off the shelf and the receipt number appears.",
-              "2": "Press View receipt and print it for the customer.",
-              "3": "Press New sale, or just start typing, to serve the next customer."
+              "2": "If the till says a price has changed, nothing has been sold yet and the basket already shows the new price. Tell the customer the new total, then press Complete sale again.",
+              "3": "Press View receipt and print it for the customer.",
+              "4": "Press New sale, or just start typing, to serve the next customer."
             },
             "tip": "The receipt shows the batch of every medicine. If there is ever a recall, that is how the pharmacy finds who received it."
           },

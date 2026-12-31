@@ -34,6 +34,11 @@ type Line = {
   overrideReason: string;
 };
 
+type ChangedPrice = { itemId: string; name: string; price: number };
+
+/** What `createSale` lists when it refuses a basket as `price_changed`. */
+const changedPrices = (state: CheckoutState) => (state.detail?.items ?? []) as ChangedPrice[];
+
 /** The search field's id, so its label can point at it without wrapping it. */
 const SEARCH_FIELD_ID = "till-search";
 
@@ -159,6 +164,42 @@ export function Till({
   const overStocked = lines.some((l) => l.qty > l.onHand);
   const canCheckout = sellableLines.length > 0 && !overStocked && !isPending;
 
+  /**
+   * Puts the prices the server charges into the basket. A cashier who may not
+   * change prices has a locked price box, so nobody else can do it for them. A
+   * new key redraws the row: the price box keeps what it first showed.
+   */
+  function reprice(changed: ChangedPrice[]) {
+    const prices = new Map(changed.map((c) => [c.itemId, c.price]));
+    setLines((current) =>
+      current.map((l) => {
+        const price = prices.get(l.itemId);
+        return price == null ? l : { ...l, key: `${l.itemId}-${Date.now()}`, unitPrice: price };
+      }),
+    );
+  }
+
+  function refusalText(refused: CheckoutState): string {
+    const detail = refused.detail;
+    // The ledger's own refusals share codes with the sale's and carry no detail.
+    if (!detail) return t(`errors.${refused.error}`);
+    switch (refused.error) {
+      case "insufficient_stock":
+        return t("errors.not_enough", {
+          item: String(detail.item ?? ""),
+          short: String(detail.short ?? ""),
+        });
+      case "price_changed":
+        return t("errors.price_changed", {
+          items: changedPrices(refused).map((c) => c.name).join(", "),
+        });
+      case "batch_override_not_allowed":
+        return t("errors.batch_override_not_allowed", { item: String(detail.item ?? "") });
+      default:
+        return t(`errors.${refused.error}`);
+    }
+  }
+
   function complete() {
     setState({});
     startTransition(async () => {
@@ -175,6 +216,7 @@ export function Till({
         tendered: method === "tunai" ? tendered : null,
       });
       setState(result);
+      if (result.error === "price_changed") reprice(changedPrices(result));
       if (result.done) {
         setLines([]);
         setDiscountText("");
@@ -560,14 +602,7 @@ export function Till({
           )}
 
           {state.error && (
-            <Alert>
-              {state.error === "insufficient_stock" && state.detail
-                ? t("errors.not_enough", {
-                    item: String(state.detail.item ?? ""),
-                    short: String(state.detail.short ?? ""),
-                  })
-                : t(`errors.${state.error}`)}
-            </Alert>
+            <Alert>{refusalText(state)}</Alert>
           )}
 
           <button

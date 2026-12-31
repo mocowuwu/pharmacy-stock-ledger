@@ -4,6 +4,7 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { batches, items, returns, returnLines, sales, saleLines, users } from "@/db/schema";
 import { assertPermission } from "./session";
+import { can } from "@/lib/auth/permissions";
 import { addDays, today } from "@/lib/format/date";
 import { panelTakingsByDay } from "@/lib/panel/amounts";
 import { tillTakingsOn } from "@/lib/dashboard/queries";
@@ -31,7 +32,10 @@ export type CreateReturnRequest = Omit<
   "actorId" | "actorIsPharmacist"
 >;
 
-export type CreateSaleRequest = Omit<CommitSaleRequest, "actorId" | "actorIsPharmacist">;
+export type CreateSaleRequest = Omit<
+  CommitSaleRequest,
+  "actorId" | "actorIsPharmacist" | "mayOverrideBatch"
+>;
 
 /** Sellable stock for one item, in the order it should leave the shelf. */
 export async function sellableStock(itemId: string): Promise<AvailableBatch[]> {
@@ -51,6 +55,34 @@ export async function sellableStock(itemId: string): Promise<AvailableBatch[]> {
     .orderBy(batches.expiryDate);
 }
 
+/**
+ * Refuses lines whose price is not the item's own, for an account that may not
+ * change prices.
+ *
+ * Reported as a price that changed, as the Android till's sales are, because
+ * from here an old screen and an edited request look the same -- and the
+ * cashier with the old screen is the one who needs to be told what to do.
+ *
+ * Looked up line by line, the way `commitSale` finds the item: matching ids in
+ * JavaScript would miss one spelled in capitals, which Postgres accepts.
+ */
+async function refuseOtherPrices(
+  tx: Awaited<ReturnType<typeof getDb>>,
+  lines: readonly SaleLineRequest[],
+) {
+  const changed: Array<{ itemId: string; name: string; price: number }> = [];
+  for (const line of lines) {
+    const [item] = await tx
+      .select({ itemId: items.id, name: items.genericName, price: items.defaultPrice })
+      .from(items)
+      .where(eq(items.id, line.itemId))
+      .limit(1);
+    // An item that is not there is `commitSale`'s to refuse, by its own name.
+    if (item && item.price !== line.unitPrice) changed.push(item);
+  }
+  if (changed.length > 0) throw new SaleError("price_changed", { items: changed });
+}
+
 export async function createSale(request: CreateSaleRequest) {
   const session = await assertPermission("sales.create");
   const db = await getDb();
@@ -59,13 +91,17 @@ export async function createSale(request: CreateSaleRequest) {
     await assertPermission("sales.discount");
   }
 
-  const result = await db.transaction(async (tx) =>
-    commitSale(tx as unknown as typeof db, {
+  const result = await db.transaction(async (tx) => {
+    if (!can(session.grant, "sales.price_override")) {
+      await refuseOtherPrices(tx as unknown as typeof db, request.lines);
+    }
+    return commitSale(tx as unknown as typeof db, {
       ...request,
       actorId: session.user.id,
       actorIsPharmacist: session.user.isPharmacist,
-    }),
-  );
+      mayOverrideBatch: can(session.grant, "sales.batch_override"),
+    });
+  });
 
   await recordAudit({
     userId: session.user.id,
