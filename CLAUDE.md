@@ -402,8 +402,9 @@ relax one without saying so explicitly.
   the SQL Server pages in the zip itself (verified against Orchid 9.0.2 only; a
   table whose rows do not add up is refused). Settings → Import brings clients,
   services, products, staff and past *product* sales; running it again adds
-  nothing. It creates no stock, writes no balance or prepaid visit (those are a
-  list to check), never asks for password or card columns, and brings products in
+  nothing. It creates no stock. A balance comes in as a correction on the client
+  (never onto one somebody already corrected by hand) and prepaid visits as a
+  package with no ticket, so neither is a sale anywhere. It never asks for password or card columns, and brings products in
   as `consumable` because Orchid records no drug class. A real backup is patient
   data: never commit one; `ORCHID_BACKUP=<zip> npm test` tests against it.
 - **Checkout takes its locks in one order**: tickets (sorted), clients (sorted),

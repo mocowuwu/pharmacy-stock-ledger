@@ -390,14 +390,14 @@ const patient = (id: number, firstName: string): OrchidClient => ({
 });
 /** Two clinics' own backups: the same program numbered both, so the numbers, codes and some of the names are the same. */
 const backup = (who: string): OrchidData => ({
-  clients: [patient(1, `Pasien ${who}`), patient(2, `Lain ${who}`)],
+  clients: [{ ...patient(1, `Pasien ${who}`), balance: 50_000 }, patient(2, `Lain ${who}`)],
   items: [
     { code: "ORC1", name: `Krim Malam ${who}`, product: true, category: "Wajah", price: 70_000, minutes: 0, pack: "TUBE" },
     { code: "ORF1", name: `Facial ${who}`, product: false, category: "Terapis", price: 150_000, minutes: 30, pack: "" },
   ],
   employees: [{ firstName: "Sari", lastName: "", title: "Terapis", phone: "" }],
   sales: [{ day: "2021-03-02", ticket: 7, code: "ORC1", name: `Krim Malam ${who}`, qty: 2, price: 70_000, total: 140_000, cost: 40_000, payment: "Cash", cashier: "Sari" }],
-  prepaid: [],
+  prepaid: [{ clientId: 2, code: "ORF1", name: `Facial ${who}`, left: 3, price: 100_000 }],
 });
 const account = async (inner: Executor, { username, fullName }: { username: string; fullName: string }) => {
   const [u] = await inner.insert(users).values({ username, fullName, passwordHash: "x" }).returning({ id: users.id });
@@ -410,7 +410,7 @@ describe("an Orchid backup for each clinic", () => {
   it("goes in whole at the clinic that is open, even when the other brought in the same numbers and codes", async () => {
     for (const [who, at] of [["SBY", MAIN_BRANCH_ID], ["Aotik", north]] as const) {
       const done = await orchid(backup(who), at);
-      expect([who, done.left, done.parts.map((p) => [p.part, p.added])]).toEqual([who, [], [["clients", 2], ["services", 1], ["products", 1], ["employees", 1], ["sales", 1]]]);
+      expect([who, done.left, done.parts.map((p) => [p.part, p.added])]).toEqual([who, [], [["clients", 2], ["services", 1], ["products", 1], ["employees", 1], ["balances", 1], ["prepaid", 1], ["sales", 1]]]);
     }
     for (const table of [clients, services, items] as Listed[]) {
       const code = table === clients ? sql`client_number = 'ORC-1'` : table === services ? sql`code = 'ORF1'` : sql`code = 'ORC1'`;
@@ -428,7 +428,7 @@ describe("an Orchid backup for each clinic", () => {
     const count = () => Promise.all([clients, services, items, clinicEmployees, historyImports].map((t) => db.$count(t as typeof items)));
     const before = await count();
     const again = await orchid(backup("Aotik"), north);
-    expect(again.parts.map((p) => p.added)).toEqual([0, 0, 0, 0, 0]);
+    expect(again.parts.map((p) => p.added)).toEqual([0, 0, 0, 0, 0, 0, 0]);
     expect(await count()).toEqual(before);
     expect((await db.select({ n: clients.firstName }).from(clients).where(and(eq(clients.clientNumber, "ORC-1"), eq(clients.branchId, MAIN_BRANCH_ID))))[0].n).toBe("Pasien SBY");
   });

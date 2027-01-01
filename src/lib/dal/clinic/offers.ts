@@ -427,7 +427,7 @@ export async function readSessionHistory(itemId: string) {
     .select({ name: clientPackageItems.serviceName, qty: clientPackageItems.qty, boughtAt: clientPackages.createdAt, packageName: clientPackages.name, ticketId: tickets.id, ticket: tickets.ticketNumber })
     .from(clientPackageItems)
     .innerJoin(clientPackages, eq(clientPackages.id, clientPackageItems.clientPackageId))
-    .innerJoin(tickets, eq(tickets.id, clientPackages.ticketId))
+    .leftJoin(tickets, eq(tickets.id, clientPackages.ticketId))
     .innerJoin(clients, eq(clients.id, clientPackages.clientId))
     .where(and(eq(clientPackageItems.id, itemId), known(session, clients)));
   if (!item) throw new ClinicError("package_not_found");

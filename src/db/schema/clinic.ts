@@ -1070,9 +1070,8 @@ export const clientPackages = clinic.table(
       .references(() => clients.id),
     /** Null for prepaid visits of one service. */
     packageId: uuid("package_id").references(() => packages.id),
-    ticketId: uuid("ticket_id")
-      .notNull()
-      .references(() => tickets.id),
+    /** Null only for visits brought over from another system: nothing was sold here. */
+    ticketId: uuid("ticket_id").references(() => tickets.id),
     name: text("name").notNull(),
     price: money("price").notNull(),
     createdAt: ts("created_at").notNull().defaultNow(),
