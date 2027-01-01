@@ -732,6 +732,12 @@ show. A blank mail password means "keep it" here too. The Sign-In tab on an
 employee changes who the account is (`updateAccount`), never what it may do.
 Attendance stays an area of its own and is linked, not rebuilt.
 
+**A clinic screen is remembered as it was left.** Keep a filter, view or
+picker in the address (`useFilter`, or `history.replaceState`) and the top bar,
+side menu and tabs lead back to it (`src/lib/ui/remember.ts`), per account and
+clinic in that browser. A new parameter that asks for something once goes in
+`ONCE`; one that is only where somebody had got to goes in `PASSING`.
+
 **Clinic options are one JSON column with a default for every field**
 (`src/lib/clinic/options.ts`): a section that does not parse falls back alone.
 There is a row of them per clinic, read through `settingsOf`.

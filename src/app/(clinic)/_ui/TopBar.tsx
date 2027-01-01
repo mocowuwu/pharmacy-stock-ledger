@@ -8,6 +8,7 @@ import { useClinicSwitch, type ClinicChoice } from "@/components/ClinicSwitch";
 import { MAKER } from "@/lib/brand";
 import { punchAction } from "../clinic/actions";
 import { Icon, type IconName } from "./icons";
+import { arrived, useRecalled } from "./remembered";
 import { GOING, visited } from "./trail";
 
 export type ClinicNavItem = { key: string; href: string; icon: IconName; label: string; badge?: number; also?: string[] };
@@ -52,7 +53,9 @@ function useGoing(here: string) {
  * The row of icons across the top, and on a phone along the bottom where a
  * thumb is. What does not fit is behind More, which opens as a grid.
  */
-export function TopBar({ main, more, home, demo, brand, logo, places, userName, notices, messages, onClock, staff, signOut }: {
+export function TopBar({ who, main, more, home, demo, brand, logo, places, userName, notices, messages, onClock, staff, signOut }: {
+  /** The account and clinic, under which this browser remembers how screens were left. */
+  who: string;
   main: ClinicNavItem[];
   more: ClinicNavItem[];
   /** Where this person starts, which is where the logo leads. */
@@ -87,7 +90,8 @@ export function TopBar({ main, more, home, demo, brand, logo, places, userName, 
   const shown = open?.at === url ? open.what : null;
   const toggle = (what: "more" | "user" | "bell") => setOpen(shown === what ? null : { what, at: url });
 
-  useEffect(() => visited(url), [url]);
+  useEffect(() => { visited(url); arrived(who, url); }, [who, url]);
+  const recalled = useRecalled();
   useEffect(() => {
     if (!open) return;
     const close = (event: Event) => {
@@ -110,7 +114,7 @@ export function TopBar({ main, more, home, demo, brand, logo, places, userName, 
   const cell = "relative flex min-w-0 flex-1 flex-col items-center justify-center gap-1 px-1 text-[0.6875rem] leading-none font-medium md:h-full md:min-w-[4.25rem] md:flex-none md:px-2 max-md:h-14";
 
   const entry = (item: ClinicNavItem) => (
-    <Link prefetch={false} key={item.key} href={item.href} aria-current={item.key === here ? "page" : undefined} className={`${cell} ${look(item.key === here)}`}>
+    <Link prefetch={false} key={item.key} href={recalled(item.href)} aria-current={item.key === here ? "page" : undefined} className={`${cell} ${look(item.key === here)}`}>
       <Icon name={item.icon} size={22} />
       <span className="max-w-full truncate leading-tight">{item.label}</span>
       {item.badge ? <span className="tabular absolute top-1 left-1/2 ml-1.5 rounded-full bg-critical px-1.5 text-[0.625rem] leading-4 font-bold text-white">{item.badge}</span> : null}
@@ -126,7 +130,7 @@ export function TopBar({ main, more, home, demo, brand, logo, places, userName, 
     <div className="grid grid-cols-3 p-1.5">
       {items.map((item) => (
         <Link prefetch={false}
-          key={item.key} href={item.href} onClick={() => setOpen(null)}
+          key={item.key} href={recalled(item.href)} onClick={() => setOpen(null)}
           className={`flex min-h-[4.25rem] flex-col items-center justify-center gap-1.5 rounded-sm p-1.5 text-center text-xs ${look(item.key === here)}`}
         >
           <Icon name={item.icon} size={22} />
@@ -144,7 +148,7 @@ export function TopBar({ main, more, home, demo, brand, logo, places, userName, 
     <div ref={root} className="contents print:hidden">
       <header className="sticky top-0 z-30 border-b border-rule bg-surface shadow-[0_1px_4px_rgba(0,0,0,0.12)] print:hidden">
         <div className="flex h-12 items-center px-3 sm:px-5 md:h-14">
-          <Link prefetch={false} href={home} className="min-h-11 mr-3 flex min-w-0 items-center gap-2.5 md:mr-5">
+          <Link prefetch={false} href={recalled(home)} className="min-h-11 mr-3 flex min-w-0 items-center gap-2.5 md:mr-5">
             {logo ? (
               // eslint-disable-next-line @next/next/no-img-element -- the clinic's own upload, served by this app
               <img src={logo} alt={brand} className="h-9 max-w-28 object-contain" />

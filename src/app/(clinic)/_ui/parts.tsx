@@ -7,6 +7,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { Alert } from "@/app/(clinic)/_ui/form";
 import type { Failure } from "../clinic/result";
 import { Icon } from "./icons";
+import { useRecalled } from "./remembered";
 import { shortDay } from "./time";
 import { going, leave } from "./trail";
 
@@ -15,6 +16,7 @@ export type Tab = { href: string; label: string; badge?: number; current?: boole
 /** Tabs along the top right of a page. `current` for tabs that share a path and differ in their query. */
 function Tabs({ tabs }: { tabs: Tab[] }) {
   const path = usePathname();
+  const recalled = useRecalled();
   const now = useRef<HTMLAnchorElement>(null);
   const at = tabs.find((tab) => tab.current ?? path === tab.href)?.href;
   // On a phone the row scrolls sideways: the tab somebody is on is never the one out of sight.
@@ -25,7 +27,7 @@ function Tabs({ tabs }: { tabs: Tab[] }) {
         const active = tab.href === at;
         return (
           <Link prefetch={false}
-            key={tab.href} href={tab.href} ref={active ? now : undefined} aria-current={active ? "page" : undefined}
+            key={tab.href} href={recalled(tab.href)} ref={active ? now : undefined} aria-current={active ? "page" : undefined}
             className={`flex min-h-11 min-w-20 shrink-0 items-center justify-center gap-1.5 border-b-2 px-3.5 text-sm whitespace-nowrap ${
               active ? "border-accent text-accent" : "border-transparent text-muted hover:text-foreground"
             }`}

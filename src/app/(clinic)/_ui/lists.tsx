@@ -7,6 +7,7 @@ import { useTranslations } from "next-intl";
 import { compareShown } from "@/lib/format/sort";
 import { filled } from "./form";
 import { Icon } from "./icons";
+import { useRemembered } from "./remembered";
 import { iconButton } from "./styles";
 
 /** Changes the address, which is what the list reads. No button to press: a list answers as it is asked. */
@@ -170,7 +171,11 @@ export function Records({ columns, rows, empty, foot, sortable = true, find = tr
   find?: boolean;
 }) {
   const t = useTranslations();
-  const [order, setOrder] = useState<{ column: number; direction: 1 | -1 } | null>(null);
+  // Each list of each screen keeps its own, by what its columns are called.
+  const [kept, keep] = useRemembered(`sort.${usePathname()}.${columns.map((c) => c.label).join("|")}`);
+  const [column, direction] = (kept ?? "").split(":").map(Number);
+  const order = kept ? { column: column!, direction: direction as 1 | -1 } : null;
+  const setOrder = (next: { column: number; direction: 1 | -1 } | null) => keep(next ? `${next.column}:${next.direction}` : "");
   const [sought, setSought] = useState("");
   const [body, texts] = useShownWords();
   if (rows.length === 0) return <p className="px-5 py-10 text-center text-sm text-muted italic">{empty}</p>;

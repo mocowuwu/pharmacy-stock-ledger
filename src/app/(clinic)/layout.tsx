@@ -58,6 +58,7 @@ export default async function ClinicLayout({ children }: LayoutProps<"/">) {
   return (
     <div className={`clinic flex min-h-dvh flex-col ${clinicFont.variable}`}>
       <TopBar
+        who={`${session.user.id}.${session.branch.id}`}
         main={main.map(item)}
         more={more.map(item)}
         home={home}
