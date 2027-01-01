@@ -1,0 +1,77 @@
+name: Upgrade test
+
+# Installs the last release on Linux with the real installer, then updates it to
+# this code the way `pharmacy update` does, and checks nothing was lost.
+on:
+  push:
+    branches: ["release-**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        # 20 is the oldest the installer accepts; 22 is what it downloads.
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Lay out the old and new versions as release downloads
+        run: |
+          new="v$(node -p 'require("./package.json").version')"
+          old="$(git tag -l 'v*' --sort=-v:refname | grep -vx "$new" | head -1)"
+          echo "Updating from $old to $new"
+          mkdir -p /tmp/old /tmp/new
+          git archive "$old" | tar -x -C /tmp/old
+          git archive HEAD | tar -x -C /tmp/new
+          cp .github/upgrade-test/check.mjs /tmp/check.mjs
+
+      - name: Allow a user service
+        run: |
+          sudo loginctl enable-linger "$USER"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+
+      - name: Install the last release
+        run: sh /tmp/old/install-linux.sh
+
+      - name: Fill it in
+        working-directory: /home/runner/pharmacy/app
+        run: |
+          npx tsx scripts/make-user.ts kasir.uji "Kasir Uji" cashier > /dev/null
+          node /tmp/check.mjs before
+
+      - name: Update it
+        run: |
+          port() { node -p "require('$HOME/pharmacy/pharmacy.json').$1"; }
+          ( while true; do free -m | awk '/^Mem:/{print $3}'; sleep 2; done > /tmp/mem.log ) &
+          sampler=$!
+          node /tmp/new/installer/main.mjs --dir "$HOME/pharmacy" --source /tmp/new \
+            --db-port "$(port pgPort)" --port "$(port appPort)"
+          kill "$sampler"
+          echo "Memory in use: $(head -1 /tmp/mem.log) MB at the start, $(sort -n /tmp/mem.log | tail -1) MB at the peak"
+
+      - name: Check the data and the screens
+        working-directory: /home/runner/pharmacy/app
+        run: |
+          test "$(node -p 'require("./package.json").version')" = "$(node -p 'require("/tmp/new/package.json").version')"
+          systemctl --user is-active pharmacy.service
+          for i in $(seq 30); do curl -fs -o /dev/null http://127.0.0.1:3000/login && break; sleep 2; done
+          node /tmp/check.mjs after
+          npx tsx scripts/check-ledger.ts
+
+      - name: Logs
+        if: failure()
+        run: |
+          tail -n 100 "$HOME"/pharmacy/logs/* || true
+          journalctl --user -u pharmacy.service -n 100 || true
