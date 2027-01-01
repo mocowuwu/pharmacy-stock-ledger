@@ -70,6 +70,9 @@ export const users = pgTable(
      */
     tutorialSeenAt: ts("tutorial_seen_at"),
 
+    /** The clinic they switched to last, which their next sign-in opens in. */
+    lastBranchId: uuid("last_branch_id").references(() => branches.id),
+
     createdBy: uuid("created_by"),
     createdAt: ts("created_at").notNull().defaultNow(),
     updatedAt: ts("updated_at").notNull().defaultNow(),

@@ -16,6 +16,7 @@ export const REPORTS = [
   "margin",
   "valuation",
   "expiry",
+  "counts",
   "suppliers",
 ] as const;
 
@@ -35,6 +36,7 @@ export const REPORT_PERMISSION = {
   margin: "reports.financial",
   valuation: "reports.financial",
   expiry: "reports.financial",
+  counts: "reports.financial",
   suppliers: "reports.financial",
 } as const satisfies Record<ReportSlug, Permission>;
 
@@ -45,6 +47,7 @@ export const REPORT_ICON: Record<ReportSlug, string> = {
   margin: "margin",
   valuation: "valuation",
   expiry: "expiry",
+  counts: "counts",
   suppliers: "suppliers",
 };
 
@@ -55,6 +58,7 @@ export const REPORT_GROUP: Record<ReportSlug, "selling" | "money"> = {
   margin: "money",
   valuation: "money",
   expiry: "money",
+  counts: "money",
   suppliers: "money",
 };
 

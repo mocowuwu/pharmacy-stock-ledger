@@ -96,13 +96,19 @@ export async function createSession(
   const token = randomBytes(32).toString("base64url");
   const expiresAt = new Date(Date.now() + ttlMs());
 
+  // Where they were last. Whether they may still open it is decided on every
+  // request, in `resolveSession`, which falls back to their own clinic.
+  const branchId =
+    meta.branchId ??
+    (await db.select({ last: users.lastBranchId }).from(users).where(eq(users.id, userId)))[0]?.last;
+
   await db.insert(sessions).values({
     tokenHash: hashToken(token),
     userId,
     expiresAt,
     ip: meta.ip ?? null,
     userAgent: meta.userAgent ?? null,
-    branchId: meta.branchId ?? null,
+    branchId: branchId ?? null,
   });
 
   return { token, expiresAt };
@@ -194,10 +200,20 @@ export async function resolveSession(token: string): Promise<ActiveSession | nul
   };
 }
 
-/** Opens another clinic for this sign-in. Whether they may is the caller's to have checked. */
+/**
+ * Opens another clinic for this sign-in, and remembers it for the next one.
+ * Whether they may is the caller's to have checked.
+ */
 export async function openBranch(sessionId: string, branchId: string): Promise<void> {
   const db = await getDb();
-  await db.update(sessions).set({ branchId }).where(eq(sessions.id, sessionId));
+  await db.transaction(async (tx) => {
+    const [session] = await tx
+      .update(sessions)
+      .set({ branchId })
+      .where(eq(sessions.id, sessionId))
+      .returning({ userId: sessions.userId });
+    if (session) await tx.update(users).set({ lastBranchId: branchId }).where(eq(users.id, session.userId));
+  });
 }
 
 export async function revokeSession(sessionId: string): Promise<void> {

@@ -2,6 +2,7 @@ import "server-only";
 
 import type { getTranslations } from "next-intl/server";
 import {
+  countDifferencesReport,
   expiryLossReport,
   marginReport,
   movementsReport,
@@ -491,6 +492,67 @@ export async function buildExportModel(
               { label: t("reports.expiry.total"), format: "money", width: 16 },
             ],
             rows: data.byReason.map((row) => [row.reason, row.events, row.value]),
+          },
+        ],
+      };
+    }
+
+    case "counts": {
+      const data = await countDifferencesReport(range, clinic);
+      const c = data.total;
+      return {
+        name: t("reports.nav.counts").toLowerCase(),
+        compares: false,
+        summary: [
+          { label: t("reports.counts.shortValue"), value: c.shortValue, format: "money" },
+          { label: t("reports.counts.overValue"), value: c.overValue, format: "money" },
+          { label: t("reports.counts.net"), value: c.net, format: "money" },
+          { label: t("reports.counts.shortUnits"), value: c.shortUnits, format: "int" },
+          { label: t("reports.counts.overUnits"), value: c.overUnits, format: "int" },
+        ],
+        notes: [t("reports.counts.note")],
+        tables: [
+          {
+            title: t("reports.counts.lines"),
+            columns: [
+              { label: t("reports.counts.date"), width: 12 },
+              { label: t("reports.counts.number"), width: 16 },
+              { label: t("reports.counts.count"), width: 24 },
+              { label: t("items.code"), width: 12 },
+              { label: t("sell.item"), width: 34 },
+              { label: t("receive.lot"), width: 14 },
+              { label: t("receive.expiry"), width: 12 },
+              { label: t("counts.variance"), format: "int" },
+              { label: t("reports.counts.unitCost"), format: "money", width: 14 },
+              { label: t("reports.counts.value"), format: "money", width: 16 },
+              { label: t("counts.reason"), width: 30 },
+              { label: t("reports.counts.by"), width: 22 },
+            ],
+            rows: data.lines.map((row) => [
+              row.date, row.countNumber, row.countName, row.code, product(row), row.lot, row.expiryDate,
+              row.difference, row.unitCost, row.value, row.reason, row.by,
+            ]),
+            totals: [
+              t("reports.table.total"), null, null, null, null, null, null,
+              c.overUnits - c.shortUnits, null, c.net, null, null,
+            ],
+          },
+          {
+            title: t("reports.counts.byCount"),
+            columns: [
+              { label: t("reports.counts.number"), width: 16 },
+              { label: t("reports.counts.count"), width: 24 },
+              { label: t("reports.counts.date"), width: 12 },
+              { label: t("reports.counts.shortUnits"), format: "int" },
+              { label: t("reports.counts.shortValue"), format: "money", width: 16 },
+              { label: t("reports.counts.overUnits"), format: "int" },
+              { label: t("reports.counts.overValue"), format: "money", width: 16 },
+              { label: t("reports.counts.net"), format: "money", width: 16 },
+            ],
+            rows: data.byCount.map((row) => [
+              row.countNumber, row.countName, row.date, row.shortUnits, row.shortValue, row.overUnits, row.overValue, row.net,
+            ]),
+            totals: [t("reports.table.total"), null, null, c.shortUnits, c.shortValue, c.overUnits, c.overValue, c.net],
           },
         ],
       };

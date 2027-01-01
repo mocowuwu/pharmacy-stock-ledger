@@ -44,6 +44,7 @@ export const STOCK_MENU: Array<{ key: string; items: StockEntry[] }> = [
       { key: "reportMargin", href: `${at}/reports/margin`, report: "margin", permissions: ["reports.financial"] },
       { key: "reportValuation", href: `${at}/reports/valuation`, report: "valuation", permissions: ["reports.financial"] },
       { key: "reportExpiry", href: `${at}/reports/expiry`, report: "expiry", permissions: ["reports.financial"] },
+      { key: "reportCounts", href: `${at}/reports/counts`, report: "counts", permissions: ["reports.financial"] },
       { key: "reportSuppliers", href: `${at}/reports/suppliers`, report: "suppliers", permissions: ["reports.financial"] },
       { key: "history", href: `${at}/reports/import`, permissions: ["sales.import_history"] },
     ],

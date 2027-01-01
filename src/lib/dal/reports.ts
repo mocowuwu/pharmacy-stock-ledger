@@ -233,6 +233,17 @@ export async function expiryLossReport(range: DateRange, clinic?: string | null)
   };
 }
 
+/* ------------------------------------------------------- count differences */
+
+export async function countDifferencesReport(range: DateRange, clinic?: string | null) {
+  const session = await assertPermission("reports.financial");
+  const db = await getDb();
+  const { options } = await withScope(session, range, clinic);
+
+  const lines = await reports.countDifferences(db, options);
+  return { lines, ...reports.summariseCountDifferences(lines) };
+}
+
 /* --------------------------------------------------------------- supplier */
 
 export async function supplierReport(range: DateRange, clinic?: string | null) {

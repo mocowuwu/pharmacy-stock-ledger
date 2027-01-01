@@ -13,6 +13,7 @@ import {
   returnLines,
   sales,
   saleLines,
+  stockAdjustments,
   stockCounts,
   stockTransfers,
   tickets,
@@ -1093,6 +1094,78 @@ export async function disposalReasons(tx: Database, options: ReportOptions) {
   return rows
     .map((r) => ({ ...r, value: Number(r.value) }))
     .sort((a, b) => b.value - a.value);
+}
+
+/* ------------------------------------------------------- count differences */
+
+/**
+ * Every correction a posted stock count made in the window, and what it was
+ * worth at the batch's cost. A batch's cost never changes after receiving, so
+ * last month's figure does not move. Kept apart from the write-offs: a
+ * difference is not always a loss, and mixing the two spoils the expiry report.
+ */
+export async function countDifferences(tx: Database, options: ReportOptions) {
+  const { from, to, timezone = DEFAULT_TIMEZONE, scope } = options;
+  const postedOn = localDate(sql`${stockAdjustments.createdAt}`, timezone);
+  const qty = sql`(${stockAdjustments.qtyAfter} - ${stockAdjustments.qtyBefore})`;
+
+  const rows = await tx
+    .select({
+      id: stockAdjustments.id,
+      date: sql<string>`to_char(${postedOn}, 'YYYY-MM-DD')`,
+      countId: stockCounts.id,
+      countNumber: stockCounts.countNumber,
+      countName: stockCounts.name,
+      itemId: items.id,
+      code: items.code,
+      name: items.genericName,
+      strength: items.strength,
+      unit: items.unit,
+      lot: batches.lotNumber,
+      expiryDate: batches.expiryDate,
+      difference: sql<number>`${qty}::int`,
+      unitCost: batches.unitCost,
+      value: sql<number>`(${qty} * ${batches.unitCost})::bigint`,
+      reason: stockAdjustments.reason,
+      by: users.fullName,
+    })
+    .from(stockAdjustments)
+    .innerJoin(stockCounts, eq(stockCounts.id, stockAdjustments.countId))
+    .innerJoin(batches, eq(batches.id, stockAdjustments.batchId))
+    .innerJoin(items, eq(items.id, batches.itemId))
+    .innerJoin(users, eq(users.id, stockAdjustments.performedBy))
+    .where(and(inScope(stockCounts.branchId, scope.shelves), sql`${postedOn} between ${from} and ${to}`))
+    .orderBy(sql`${stockAdjustments.createdAt} desc`, items.genericName, batches.expiryDate);
+
+  return rows.map((r) => ({ ...r, unitCost: Number(r.unitCost), value: Number(r.value) }));
+}
+
+export type CountDifference = Awaited<ReturnType<typeof countDifferences>>[number];
+
+/** Short and over are kept apart: a net of zero can hide two real problems. */
+export function summariseCountDifferences(lines: CountDifference[]) {
+  const empty = () => ({ shortUnits: 0, shortValue: 0, overUnits: 0, overValue: 0, net: 0 });
+  const add = (into: ReturnType<typeof empty>, line: CountDifference) => {
+    if (line.difference < 0) {
+      into.shortUnits -= line.difference;
+      into.shortValue -= line.value;
+    } else {
+      into.overUnits += line.difference;
+      into.overValue += line.value;
+    }
+    into.net += line.value;
+  };
+
+  const total = empty();
+  const counts = new Map<string, ReturnType<typeof empty> & { countId: string; countNumber: string; countName: string; date: string; lines: number }>();
+  for (const line of lines) {
+    add(total, line);
+    const count = counts.get(line.countId) ?? { ...empty(), countId: line.countId, countNumber: line.countNumber, countName: line.countName, date: line.date, lines: 0 };
+    add(count, line);
+    count.lines += 1;
+    counts.set(line.countId, count);
+  }
+  return { total, byCount: [...counts.values()] };
 }
 
 /* -------------------------------------------------------------- suppliers */

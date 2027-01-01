@@ -211,6 +211,13 @@
       "when": 1798826486549,
       "tag": "0029_google_calendar",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1798830075649,
+      "tag": "0030_daffy_warhawk",
+      "breakpoints": true
     }
   ]
 }
