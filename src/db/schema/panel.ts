@@ -12,6 +12,7 @@ import {
 import { money, qty, ts } from "./columns";
 import { panelStatus, taxMode } from "./enums";
 import { users } from "./users";
+import { branchId } from "./branches";
 
 /**
  * Panel entries: medicine the pharmacy orders on a doctor's behalf.
@@ -36,6 +37,8 @@ export const panelEntries = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     /** Sequential per day, allocated under `lockNumberSeries`. Never reused. */
     entryNumber: text("entry_number").notNull(),
+    /** The clinic that placed the order, for whose figures it counts. */
+    branchId: branchId(),
     /**
      * The calendar day of the order. A plain date, not an instant: a report day
      * is the day the pharmacist chose, and a timestamp cast through a timezone
@@ -119,7 +122,7 @@ export const panelEntries = pgTable(
       "panel_entries_void_complete",
       sql`(${t.voidedAt} is null) = (${t.voidedBy} is null) and (${t.voidedAt} is null) = (${t.voidReason} is null)`,
     ),
-    uniqueIndex("panel_entries_number_idx").on(t.entryNumber),
+    uniqueIndex("panel_entries_number_idx").on(t.entryNumber, t.branchId),
     index("panel_entries_entry_date_idx").on(t.entryDate),
     index("panel_entries_recorded_by_idx").on(t.recordedBy),
     index("panel_entries_status_idx").on(t.status),

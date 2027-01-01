@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, isNull, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import {
   batches,
@@ -7,14 +7,19 @@ import {
   sales,
   saleLines,
   settings,
+  stockDebtFills,
+  stockDebts,
   taxRates,
 } from "@/db/schema";
+import { lockDebts } from "./debt";
 import { applyMovement } from "./ledger";
 import { lockNumberSeries } from "./numbering";
 import { allocateFefo, isOverride } from "./fefo";
 import { dayOf, today } from "@/lib/format/date";
 import { saleTotals } from "./totals";
-import { RESTRICTED_DRUG_CLASSES } from "@/lib/catalogue/enums";
+import { NEGATIVE_RESTRICTED_CLASSES, RESTRICTED_DRUG_CLASSES } from "@/lib/catalogue/enums";
+import { shelfOf } from "@/lib/branches/branches";
+import { listedAt, seriesAt } from "@/lib/branches/separate";
 
 /**
  * The sale transaction.
@@ -33,6 +38,8 @@ export type SaleLineRequest = {
 };
 
 export type CommitSaleRequest = {
+  /** Where it is rung up. Only that clinic's shelf is sold from. */
+  branchId: string;
   actorId: string;
   actorIsPharmacist?: boolean;
   lines: SaleLineRequest[];
@@ -99,13 +106,13 @@ export async function activeTax(tx: Database, on: string) {
  * the same number and the unique index refuses one of them, which reaches the
  * cashier as a failed sale rather than as a queue.
  */
-export async function nextSaleNumber(tx: Database, on: string): Promise<string> {
+export async function nextSaleNumber(tx: Database, on: string, branchId: string): Promise<string> {
   await lockNumberSeries(tx, "sale", on);
   const prefix = on.replaceAll("-", "").slice(2); // YYMMDD
   const [last] = await tx
     .select({ number: sales.saleNumber })
     .from(sales)
-    .where(sql`${sales.saleNumber} like ${`${prefix}-%`}`)
+    .where(and(sql`${sales.saleNumber} like ${`${prefix}-%`}`, seriesAt(sales.branchId, branchId)))
     .orderBy(desc(sales.saleNumber))
     .limit(1);
 
@@ -127,13 +134,23 @@ export async function commitSale(tx: Database, request: CommitSaleRequest) {
 
   const saleDate = request.offline ? dayOf(request.offline.soldAt) : today();
   const tax = await activeTax(tx, saleDate);
+  const shelfId = await shelfOf(tx, request.branchId);
   let needsPharmacist = false;
+  const [config] = await tx
+    .select({ allowNegativeStock: settings.allowNegativeStock })
+    .from(settings)
+    .where(eq(settings.id, 1));
+  /** Units earlier lines of this basket already hold, by batch. */
+  const taken = new Map<string, number>();
 
   const planned: Array<{
     line: SaleLineRequest;
     item: { isTaxExempt: boolean; name: string };
     allocations: ReturnType<typeof allocateFefo>["allocations"];
     overrode: boolean;
+    /** Units no batch holds, sold as a debt, and what one is taken to cost. */
+    owed: number;
+    owedCost: number;
   }> = [];
 
   for (const line of request.lines) {
@@ -151,34 +168,68 @@ export async function commitSale(tx: Database, request: CommitSaleRequest) {
         status: items.status,
       })
       .from(items)
-      .where(eq(items.id, line.itemId))
+      .where(and(eq(items.id, line.itemId), listedAt(items, request.branchId)))
       .limit(1);
     if (!item) throw new SaleError("item_not_found");
     if (item.status !== "active") throw new SaleError("item_archived");
 
-    const available = await tx
-      .select({
-        id: batches.id,
-        lotNumber: batches.lotNumber,
-        expiryDate: batches.expiryDate,
-        qtyRemaining: batches.qtyRemaining,
-        unitCost: batches.unitCost,
-        status: batches.status,
-      })
-      .from(batches)
-      .where(and(eq(batches.itemId, line.itemId), eq(batches.status, "active")))
-      .for("update");
+    const readShelf = async () => {
+      const rows = await tx
+        .select({
+          id: batches.id,
+          lotNumber: batches.lotNumber,
+          expiryDate: batches.expiryDate,
+          qtyRemaining: batches.qtyRemaining,
+          unitCost: batches.unitCost,
+          status: batches.status,
+        })
+        .from(batches)
+        .where(
+          and(eq(batches.itemId, line.itemId), eq(batches.branchId, shelfId), eq(batches.status, "active")),
+        )
+        .for("update");
+      return rows.map((b) => ({ ...b, qtyRemaining: b.qtyRemaining - (taken.get(b.id) ?? 0) }));
+    };
+    const allocate = (rows: Awaited<ReturnType<typeof readShelf>>) =>
+      allocateFefo(rows, line.qty, { preferBatchId: line.preferBatchId ?? undefined });
 
-    const result = allocateFefo(available, line.qty, {
-      preferBatchId: line.preferBatchId ?? undefined,
-    });
+    let available = await readShelf();
+    let result = allocate(available);
 
-    if (result.shortfall > 0) {
+    // Selling ahead of the books is the pharmacy's choice -- but never for the
+    // controlled classes, whose register cannot run below zero, and never while
+    // expired units of it are on the shelf, which is what would be handed over.
+    const mayOwe = () =>
+      config?.allowNegativeStock === true &&
+      result.blockedByExpiry === 0 &&
+      !(NEGATIVE_RESTRICTED_CLASSES as readonly string[]).includes(item.drugClass);
+
+    if (result.shortfall > 0 && mayOwe()) {
+      // Looked at again under the lock: a delivery may have just landed.
+      await lockDebts(tx, line.itemId, shelfId);
+      available = await readShelf();
+      result = allocate(available);
+    }
+
+    if (result.shortfall > 0 && !mayOwe()) {
       throw new SaleError("insufficient_stock", {
         item: item.genericName,
         short: result.shortfall,
         blockedByExpiry: result.blockedByExpiry,
       });
+    }
+    for (const a of result.allocations) taken.set(a.batchId, (taken.get(a.batchId) ?? 0) + a.qty);
+
+    let owedCost = 0;
+    if (result.shortfall > 0) {
+      // No batch to copy a cost from, so the last one paid for this item.
+      const [last] = await tx
+        .select({ unitCost: batches.unitCost })
+        .from(batches)
+        .where(and(eq(batches.itemId, line.itemId), isNull(batches.parentBatchId)))
+        .orderBy(desc(batches.receivedDate), desc(batches.createdAt))
+        .limit(1);
+      owedCost = last?.unitCost ?? 0;
     }
 
     const overrode = isOverride(available, result.allocations);
@@ -198,6 +249,8 @@ export async function commitSale(tx: Database, request: CommitSaleRequest) {
       },
       allocations: result.allocations,
       overrode,
+      owed: result.shortfall,
+      owedCost,
     });
   }
 
@@ -213,12 +266,13 @@ export async function commitSale(tx: Database, request: CommitSaleRequest) {
 
   // Numbered here rather than at the top: everything above can run
   // concurrently, and only this moment needs to be single-file.
-  const saleNumber = await nextSaleNumber(tx, saleDate);
+  const saleNumber = await nextSaleNumber(tx, saleDate, request.branchId);
 
   const [sale] = await tx
     .insert(sales)
     .values({
       saleNumber,
+      branchId: request.branchId,
       cashierId: request.actorId,
       pharmacistId:
         needsPharmacist && request.actorIsPharmacist ? request.actorId : null,
@@ -275,6 +329,28 @@ export async function commitSale(tx: Database, request: CommitSaleRequest) {
         reason: plan.overrode ? plan.line.overrideReason ?? null : null,
       });
     }
+
+    if (plan.owed > 0) {
+      const [owedLine] = await tx
+        .insert(saleLines)
+        .values({
+          saleId: sale.id,
+          itemId: plan.line.itemId,
+          batchId: null,
+          qty: plan.owed,
+          unitPrice: plan.line.unitPrice,
+          lineTotal: plan.owed * plan.line.unitPrice,
+          unitCostSnapshot: plan.owedCost,
+          taxExempt: plan.item.isTaxExempt,
+        })
+        .returning({ id: saleLines.id });
+      await tx.insert(stockDebts).values({
+        saleLineId: owedLine.id,
+        itemId: plan.line.itemId,
+        branchId: shelfId,
+        qty: plan.owed,
+      });
+    }
   }
 
   return {
@@ -323,7 +399,25 @@ export async function reverseSale(
     .from(saleLines)
     .where(eq(saleLines.saleId, input.saleId));
 
-  for (const line of lines) {
+  // Debts first: once cancelled, the units coming back cannot pay their own
+  // sale, only somebody else's.
+  const debts = await tx
+    .update(stockDebts)
+    .set({ cancelledAt: new Date() })
+    .where(inArray(stockDebts.saleLineId, lines.map((l) => l.id)))
+    .returning({ id: stockDebts.id });
+  const fills = debts.length
+    ? await tx
+        .select({ batchId: stockDebtFills.batchId, qty: stockDebtFills.qty })
+        .from(stockDebtFills)
+        .where(inArray(stockDebtFills.debtId, debts.map((d) => d.id)))
+    : [];
+
+  const out = [
+    ...lines.flatMap((l) => (l.batchId ? [{ batchId: l.batchId, qty: l.qty }] : [])),
+    ...fills,
+  ];
+  for (const line of out) {
     await applyMovement(tx, {
       batchId: line.batchId,
       type: "sale_void",

@@ -1,7 +1,7 @@
 import "server-only";
 
 import { getDb } from "@/db";
-import { assertPermission } from "./session";
+import { assertPermission, assertSession } from "./session";
 import { getSettings } from "./settings";
 import { today } from "@/lib/format/date";
 import * as reports from "@/lib/reports/queries";
@@ -9,6 +9,8 @@ import type { DateRange } from "@/lib/reports/queries";
 import { previousRange, type Preset } from "@/lib/reports/catalogue";
 import { abcClasses } from "@/lib/reports/analysis";
 import { isUuid } from "@/lib/format/ids";
+import type { ActiveSession } from "@/lib/auth/session";
+import { reportScope } from "./branches";
 
 // The catalogue is plain data in its own module, so the nav, the export route
 // and the tests can read it without pulling the database in behind it.
@@ -33,9 +35,13 @@ export type { DateRange };
  * the CSV export and any future digest all agree about what "this month" means.
  */
 
-async function withTimezone(range: DateRange) {
-  const settings = await getSettings();
-  return { ...range, timezone: settings.timezone };
+/**
+ * `clinic` is what the address asked for. What it is allowed to mean is decided
+ * by `reportScope`: one clinic this person may open, or all of theirs.
+ */
+async function withScope(session: ActiveSession, range: DateRange, clinic?: string | null) {
+  const { timezone } = await getSettings();
+  return { options: { ...range, timezone, scope: reportScope(session, clinic) } };
 }
 
 /* ------------------------------------------------------------ sales report */
@@ -46,11 +52,11 @@ async function withTimezone(range: DateRange) {
  * The per-product rows are fetched once and folded into categories here, so
  * the category table cannot disagree with the product table above it.
  */
-export async function salesReport(range: DateRange & { preset?: Preset | "custom" }) {
-  await assertPermission("reports.sales");
+export async function salesReport(range: DateRange & { preset?: Preset | "custom" }, clinic?: string | null) {
+  const session = await assertPermission("reports.sales");
   const db = await getDb();
-  const options = await withTimezone(range);
-  const previous = { ...previousRange(range), timezone: options.timezone };
+  const { options } = await withScope(session, range, clinic);
+  const previous = { ...options, ...previousRange(range) };
 
   const byItem = await reports.itemSales(db, options);
   const classes = abcClasses(byItem);
@@ -77,10 +83,12 @@ export async function salesReport(range: DateRange & { preset?: Preset | "custom
 export async function reportsOverview(
   range: DateRange & { preset?: Preset | "custom" },
   access: { sales: boolean; financial: boolean },
+  clinic?: string | null,
 ) {
+  const session = await assertSession();
   const db = await getDb();
-  const options = await withTimezone(range);
-  const previous = { ...previousRange(range), timezone: options.timezone };
+  const { options } = await withScope(session, range, clinic);
+  const previous = { ...options, ...previousRange(range) };
 
   let sales = null;
   if (access.sales) {
@@ -96,7 +104,7 @@ export async function reportsOverview(
   let financial = null;
   if (access.financial) {
     await assertPermission("reports.financial");
-    const byCategory = await reports.valuationByCategory(db);
+    const byCategory = await reports.valuationByCategory(db, options.scope);
     financial = {
       margin: await reports.marginSummary(db, options),
       previousMargin: await reports.marginSummary(db, previous),
@@ -122,10 +130,11 @@ export async function movementsReport(
   itemId?: string,
   /** `null` lifts the row cap; the CSV export passes it, the screen does not. */
   limit?: number | null,
+  clinic?: string | null,
 ) {
-  await assertPermission("reports.sales");
+  const session = await assertPermission("reports.sales");
   const db = await getDb();
-  const options = await withTimezone(range);
+  const { options } = await withScope(session, range, clinic);
 
   // The product comes from a URL; a malformed one is no filter, not a crash.
   if (!isUuid(itemId)) itemId = undefined;
@@ -156,11 +165,11 @@ export async function movementsReport(
 
 /* ----------------------------------------------------------------- margin */
 
-export async function marginReport(range: DateRange & { preset?: Preset | "custom" }) {
-  await assertPermission("reports.financial");
+export async function marginReport(range: DateRange & { preset?: Preset | "custom" }, clinic?: string | null) {
+  const session = await assertPermission("reports.financial");
   const db = await getDb();
-  const options = await withTimezone(range);
-  const previous = { ...previousRange(range), timezone: options.timezone };
+  const { options } = await withScope(session, range, clinic);
+  const previous = { ...options, ...previousRange(range) };
 
   const itemRows = await reports.itemSales(db, options);
   const byItem = reports.toMarginRows(itemRows);
@@ -191,14 +200,15 @@ export async function marginReport(range: DateRange & { preset?: Preset | "custo
 
 /* -------------------------------------------------------------- valuation */
 
-export async function valuationReport() {
-  await assertPermission("reports.financial");
+export async function valuationReport(clinic?: string | null) {
+  const session = await assertPermission("reports.financial");
   const db = await getDb();
+  const { options } = await withScope(session, { from: today(), to: today() }, clinic);
 
-  const byCategory = await reports.valuationByCategory(db);
+  const byCategory = await reports.valuationByCategory(db, options.scope);
   return {
     byCategory,
-    byExpiry: await reports.valuationByExpiry(db, today()),
+    byExpiry: await reports.valuationByExpiry(db, options.scope, today()),
     total: byCategory.reduce((sum, row) => sum + row.value, 0),
     units: byCategory.reduce((sum, row) => sum + row.units, 0),
     /** The valuation is "now"; the screen says so rather than implying a range. */
@@ -208,10 +218,10 @@ export async function valuationReport() {
 
 /* ------------------------------------------------------------ expiry loss */
 
-export async function expiryLossReport(range: DateRange) {
-  await assertPermission("reports.financial");
+export async function expiryLossReport(range: DateRange, clinic?: string | null) {
+  const session = await assertPermission("reports.financial");
   const db = await getDb();
-  const options = await withTimezone(range);
+  const { options } = await withScope(session, range, clinic);
 
   const byItem = await reports.expiryLoss(db, options);
   return {
@@ -225,10 +235,10 @@ export async function expiryLossReport(range: DateRange) {
 
 /* --------------------------------------------------------------- supplier */
 
-export async function supplierReport(range: DateRange) {
-  await assertPermission("reports.financial");
+export async function supplierReport(range: DateRange, clinic?: string | null) {
+  const session = await assertPermission("reports.financial");
   const db = await getDb();
-  const options = await withTimezone(range);
+  const { options } = await withScope(session, range, clinic);
 
   const rows = await reports.supplierHistory(db, options);
   return {

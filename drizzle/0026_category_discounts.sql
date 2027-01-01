@@ -1,0 +1,1 @@
+ALTER TABLE "clinic"."clients" ADD COLUMN "category_discounts" jsonb DEFAULT '[]'::jsonb NOT NULL;

@@ -23,17 +23,19 @@ import type { Locale } from "@/i18n/config";
 export async function MovementsReport({
   range,
   locale,
+  clinic,
   itemId,
   query,
 }: {
   range: DateRange;
   locale: Locale;
+  clinic?: string | null;
   itemId?: string;
   /** The period, as query parameters, so the filter form keeps it. */
   query: { preset?: string; from?: string; to?: string };
 }) {
   const t = await getTranslations();
-  const data = await movementsReport(range, itemId);
+  const data = await movementsReport(range, itemId, undefined, clinic);
 
   // One ledger query serves every open row; the rows are bucketed here rather
   // than fetched per item, which would be one query per product on the page.

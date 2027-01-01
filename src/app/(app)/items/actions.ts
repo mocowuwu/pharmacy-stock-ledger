@@ -11,6 +11,7 @@ import {
   updateItem,
 } from "@/lib/dal/catalogue";
 import { PermissionError } from "@/lib/dal/session";
+import { ClinicError } from "@/lib/clinic/errors";
 import { barcodeInput, itemInput } from "@/lib/catalogue/validation";
 
 export type ItemFormState = {
@@ -54,6 +55,7 @@ export async function saveItem(
       : await createItem(parsed.data);
   } catch (error) {
     if (error instanceof PermissionError) return { formError: "not_allowed" };
+    if (error instanceof ClinicError) return { formError: error.code };
     console.error(error);
     return { formError: "unknown" };
   }
@@ -108,6 +110,7 @@ export async function addItemBarcode(
     });
   } catch (error) {
     if (error instanceof PermissionError) return { formError: "not_allowed" };
+    if (error instanceof ClinicError) return { formError: error.code };
     // A duplicate barcode is a unique-index violation, and the useful thing to
     // say is that it already belongs to something.
     return { fieldErrors: { barcode: "code_taken" } };

@@ -3,6 +3,7 @@ import type { Database } from "@/db/client";
 import { devicePasses, items, offlineSaleReviews, sales, users } from "@/db/schema";
 import { commitSale, SaleError } from "@/lib/stock/sale";
 import { LedgerError } from "@/lib/stock/ledger";
+import { mayOpen } from "@/lib/branches/branches";
 import { permissionsOf, type DeviceRow } from "./devices";
 import type { OfflineSale, SyncResult } from "./contract";
 
@@ -38,13 +39,15 @@ function saleErrorCode(error: unknown): string | null {
 
 async function postSale(
   db: Database,
-  device: { id: string },
+  /** The phone, and the clinic the sale was made at. */
+  device: { id: string; branchId: string },
   sale: OfflineSale,
   soldAt: Date,
   cashier: { id: string; isPharmacist: boolean },
 ) {
   return db.transaction(async (tx) =>
     commitSale(tx as unknown as Database, {
+      branchId: device.branchId,
       actorId: cashier.id,
       actorIsPharmacist: cashier.isPharmacist,
       lines: sale.lines.map((l) => ({ itemId: l.itemId, qty: l.qty, unitPrice: l.unitPrice })),
@@ -93,6 +96,9 @@ export async function replayOfflineSale(
     .where(and(eq(devicePasses.id, sale.passId), eq(devicePasses.deviceId, device.id)))
     .limit(1);
 
+  // The stock came off the shelf the phone was selling from at the time, even if it has moved since.
+  const at = { id: device.id, branchId: pass?.branchId ?? device.branchId };
+
   let soldAt: Date;
   if (!pass) {
     flags.push("unknown_pass");
@@ -133,7 +139,9 @@ export async function replayOfflineSale(
   if (cashier) {
     if (cashier.status !== "active") flags.push("cashier_inactive");
     const granted = new Set(await permissionsOf(db, cashier));
-    if (!granted.has("sales.create")) flags.push("cashier_cannot_sell");
+    if (!granted.has("sales.create") || !(await mayOpen(db, cashier, at.branchId))) {
+      flags.push("cashier_cannot_sell");
+    }
     if (sale.discount > 0 && !granted.has("sales.discount")) {
       flags.push("discount_without_permission");
     }
@@ -156,6 +164,7 @@ export async function replayOfflineSale(
     db.insert(offlineSaleReviews).values({
       kind,
       deviceId: device.id,
+      branchId: at.branchId,
       clientId: sale.clientId,
       offlineNumber: sale.offlineNumber,
       cashierId: actor.id,
@@ -166,7 +175,7 @@ export async function replayOfflineSale(
     });
 
   try {
-    const result = await postSale(db, device, sale, soldAt, actor);
+    const result = await postSale(db, at, sale, soldAt, actor);
     if (result.total !== sale.total) flags.push("total_differs");
     if (flags.length > 0) await review("flagged", flags, result.saleId);
     return {
@@ -207,7 +216,7 @@ export async function retryOfflineReview(
   const sale = row.payload as OfflineSale;
 
   try {
-    const result = await postSale(db, { id: row.deviceId }, sale, row.soldAt, cashier);
+    const result = await postSale(db, { id: row.deviceId, branchId: row.branchId }, sale, row.soldAt, cashier);
     await db
       .update(offlineSaleReviews)
       .set({

@@ -1,5 +1,6 @@
 import { relations, sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   boolean,
   check,
   date,
@@ -13,6 +14,7 @@ import { batchStatus, countStatus, movementType } from "./enums";
 import { money, qty, ts } from "./columns";
 import { items, suppliers } from "./catalog";
 import { users } from "./users";
+import { branches, branchId } from "./branches";
 
 /**
  * Where stock actually lives. One row per physical lot received.
@@ -24,6 +26,12 @@ export const batches = pgTable(
     itemId: uuid("item_id")
       .notNull()
       .references(() => items.id),
+
+    /**
+     * Whose shelf it is on. Always a clinic that keeps stock of its own; one that
+     * shares somebody else's storeroom never appears here.
+     */
+    branchId: branchId(),
 
     /** As printed on the box. Null only for legacy opening stock -- see below. */
     lotNumber: text("lot_number"),
@@ -60,12 +68,14 @@ export const batches = pgTable(
     isLegacy: boolean("is_legacy").notNull().default(false),
 
     /**
-     * Set when this batch was derived from another rather than received --
-     * currently only returned stock, which becomes a quarantined child of the
-     * lot it came back from. Keeping it a separate batch is what stops returned
-     * medicine from silently re-entering sellable stock.
+     * Set when this batch was derived from another rather than received:
+     * returned stock, which becomes a quarantined child of the lot it came back
+     * from, and stock sent over by another clinic. Keeping returns a separate
+     * batch is what stops them from silently re-entering sellable stock.
      */
     parentBatchId: uuid("parent_batch_id"),
+    /** The transfer that brought it here. It tells the two kinds of child apart. */
+    transferId: uuid("transfer_id").references((): AnyPgColumn => stockTransfers.id),
 
     notes: text("notes"),
     receivedBy: uuid("received_by")
@@ -80,13 +90,14 @@ export const batches = pgTable(
     // recording negative stock.
     check("batches_qty_remaining_non_negative", sql`${t.qtyRemaining} >= 0`),
     check("batches_qty_received_positive", sql`${t.qtyReceived} > 0`),
-    // The same lot from the same supplier is one received batch. Derived
+    // The same lot from the same supplier is one received batch per shelf. Derived
     // batches (quarantined returns) share the lot number by design and are
     // excluded, as is legacy opening stock with no lot number to key on.
     uniqueIndex("batches_item_lot_supplier_idx")
-      .on(t.itemId, t.lotNumber, t.supplierId)
+      .on(t.itemId, t.lotNumber, t.supplierId, t.branchId)
       .where(sql`${t.lotNumber} is not null and ${t.parentBatchId} is null`),
     index("batches_item_idx").on(t.itemId),
+    index("batches_branch_idx").on(t.branchId),
     index("batches_expiry_idx").on(t.expiryDate),
     index("batches_status_idx").on(t.status),
     // Drives FEFO allocation: earliest expiry with stock, for a given item.
@@ -158,6 +169,8 @@ export const disposals = pgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     disposalNumber: text("disposal_number").notNull(),
+    /** The batch's clinic, here because the number is that clinic's. */
+    branchId: branchId(),
     batchId: uuid("batch_id")
       .notNull()
       .references(() => batches.id),
@@ -177,7 +190,7 @@ export const disposals = pgTable(
   },
   (t) => [
     check("disposals_qty_positive", sql`${t.qty} > 0`),
-    uniqueIndex("disposals_number_idx").on(t.disposalNumber),
+    uniqueIndex("disposals_number_idx").on(t.disposalNumber, t.branchId),
     index("disposals_batch_idx").on(t.batchId),
     index("disposals_disposed_at_idx").on(t.disposedAt),
   ],
@@ -189,6 +202,8 @@ export const stockCounts = pgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     countNumber: text("count_number").notNull(),
+    /** Whose shelf is being counted. */
+    branchId: branchId(),
     name: text("name").notNull(),
     /** Optional scope: counting one category at a time is less disruptive than closing. */
     categoryId: uuid("category_id"),
@@ -202,7 +217,7 @@ export const stockCounts = pgTable(
     notes: text("notes"),
   },
   (t) => [
-    uniqueIndex("stock_counts_number_idx").on(t.countNumber),
+    uniqueIndex("stock_counts_number_idx").on(t.countNumber, t.branchId),
     index("stock_counts_status_idx").on(t.status),
   ],
 );
@@ -256,6 +271,73 @@ export const stockAdjustments = pgTable(
     check("stock_adjustments_changes_something", sql`${t.qtyBefore} <> ${t.qtyAfter}`),
     index("stock_adjustments_batch_idx").on(t.batchId),
     index("stock_adjustments_count_idx").on(t.countId),
+  ],
+);
+
+/**
+ * Stock on its way from one clinic's shelf to another's.
+ *
+ * Two steps, because it is two moments and two people: sending takes it off the
+ * first shelf at once, so nobody can sell what is in a van, and receiving puts
+ * it on the second as a child of the batch it left, with the same lot, expiry
+ * date and cost. One that never arrived is cancelled, which puts it back.
+ */
+export const stockTransfers = pgTable(
+  "stock_transfers",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    transferNumber: text("transfer_number").notNull(),
+    fromBranchId: uuid("from_branch_id")
+      .notNull()
+      .references(() => branches.id),
+    toBranchId: uuid("to_branch_id")
+      .notNull()
+      .references(() => branches.id),
+    notes: text("notes"),
+    sentBy: uuid("sent_by")
+      .notNull()
+      .references(() => users.id),
+    sentAt: ts("sent_at").notNull().defaultNow(),
+    receivedBy: uuid("received_by").references(() => users.id),
+    receivedAt: ts("received_at"),
+    cancelledBy: uuid("cancelled_by").references(() => users.id),
+    cancelledAt: ts("cancelled_at"),
+    cancelReason: text("cancel_reason"),
+  },
+  (t) => [
+    uniqueIndex("stock_transfers_number_idx").on(t.transferNumber),
+    index("stock_transfers_sent_idx").on(t.sentAt),
+    check("stock_transfers_two_clinics", sql`${t.fromBranchId} <> ${t.toBranchId}`),
+    check("stock_transfers_one_end", sql`${t.receivedAt} is null or ${t.cancelledAt} is null`),
+    check("stock_transfers_received_by", sql`(${t.receivedAt} is null) = (${t.receivedBy} is null)`),
+    check(
+      "stock_transfers_cancel_is_explained",
+      sql`(${t.cancelledAt} is null) = (${t.cancelledBy} is null) and (${t.cancelledAt} is null or length(trim(${t.cancelReason})) > 0)`,
+    ),
+  ],
+);
+
+export const stockTransferLines = pgTable(
+  "stock_transfer_lines",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    transferId: uuid("transfer_id")
+      .notNull()
+      .references(() => stockTransfers.id),
+    itemId: uuid("item_id")
+      .notNull()
+      .references(() => items.id),
+    /** Where it left. */
+    batchId: uuid("batch_id")
+      .notNull()
+      .references(() => batches.id),
+    qty: qty("qty").notNull(),
+    /** Where it arrived; null until it does. */
+    targetBatchId: uuid("target_batch_id").references(() => batches.id),
+  },
+  (t) => [
+    uniqueIndex("stock_transfer_lines_batch_idx").on(t.transferId, t.batchId),
+    check("stock_transfer_lines_qty", sql`${t.qty} > 0`),
   ],
 );
 

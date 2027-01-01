@@ -22,6 +22,8 @@ export const PERMISSION_GROUPS = {
     "stock.adjust",
     "stock.dispose",
     "stock.count",
+    // Sends stock to another of the business's clinics, and receives what arrives.
+    "stock.transfer",
     "suppliers.manage",
     "panel.view",
     "panel.create",
@@ -42,6 +44,31 @@ export const PERMISSION_GROUPS = {
   // Staff attendance (the Confi-D app). Seeing who is in; setting up clinics,
   // shifts and attendee accounts; deciding phones, overtime and flags.
   attendance: ["attendance.view", "attendance.manage", "attendance.approve"],
+  // The clinic. Seeing the book is seeing your own column; everybody's needs
+  // `view_all`. Records hold health data, so they are apart from the contact
+  // details the front desk works with. Selling a pharmacy item at the clinic's
+  // checkout still needs `sales.create`, undoing one `sales.void`, and giving
+  // one back `sales.return`.
+  clinic: [
+    "clinic.view",
+    "clinic.view_all",
+    "clinic.book",
+    "clinic.requests",
+    "clinic.clients",
+    "clinic.records",
+    "clinic.checkout",
+    "clinic.price",
+    "clinic.void",
+    "clinic.refund",
+    "clinic.edit_closed",
+    "clinic.balance",
+    "clinic.drawer",
+    "clinic.expenses",
+    "clinic.payroll",
+    "clinic.marketing",
+    "clinic.reports",
+    "clinic.manage",
+  ],
   administration: [
     "reports.sales",
     "reports.financial",
@@ -96,6 +123,12 @@ export const SENSITIVE_PERMISSIONS: readonly Permission[] = [
   "attendance.manage",
   // Lets a phone check in for someone, and decides whose overtime is paid.
   "attendance.approve",
+  // Patients' diagnoses, photos and signed consents.
+  "clinic.records",
+  // Puts money on a client's account with no sale behind it.
+  "clinic.balance",
+  // Everybody's wages, hours and commission.
+  "clinic.payroll",
 ];
 
 /**
@@ -119,6 +152,7 @@ export const PERMISSION_TEMPLATES = {
     "stock.adjust",
     "stock.dispose",
     "stock.count",
+    "stock.transfer",
     "suppliers.manage",
     "alerts.view",
     "alerts.manage",
@@ -134,6 +168,7 @@ export const PERMISSION_TEMPLATES = {
     "stock.adjust",
     "stock.dispose",
     "stock.count",
+    "stock.transfer",
     "suppliers.manage",
     "sales.create",
     "sales.discount",
@@ -145,6 +180,41 @@ export const PERMISSION_TEMPLATES = {
     "alerts.view",
     "alerts.manage",
     "reports.sales",
+  ],
+  front_desk: [
+    "clinic.view",
+    "clinic.view_all",
+    "clinic.book",
+    "clinic.requests",
+    "clinic.clients",
+    "clinic.checkout",
+    "clinic.drawer",
+    "items.view",
+    "sales.create",
+  ],
+  // A doctor or therapist: their own day, their clients, what they did.
+  provider: ["clinic.view", "clinic.clients", "clinic.records"],
+  clinic_manager: [
+    "clinic.view",
+    "clinic.view_all",
+    "clinic.book",
+    "clinic.requests",
+    "clinic.clients",
+    "clinic.checkout",
+    "clinic.price",
+    "clinic.void",
+    "clinic.refund",
+    "clinic.edit_closed",
+    "clinic.drawer",
+    "clinic.expenses",
+    "clinic.marketing",
+    "clinic.reports",
+    "clinic.manage",
+    "items.view",
+    "sales.create",
+    "sales.void",
+    "sales.return",
+    "sales.view_all",
   ],
 } as const satisfies Record<string, readonly Permission[]>;
 

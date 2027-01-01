@@ -1,5 +1,5 @@
 import { getTranslations } from "next-intl/server";
-import { batchesForItem, movementsForItem } from "@/lib/dal/stock";
+import { owedForItem, batchesForItem, movementsForItem, onHandElsewhere } from "@/lib/dal/stock";
 import { Card, Chip } from "@/components/ui";
 import { daysUntilExpiry, formatDateTime, formatExpiry } from "@/lib/format/date";
 import { formatMoney } from "@/lib/format/money";
@@ -29,14 +29,15 @@ export async function StockPanel({
   canSeeCost: boolean;
 }) {
   const t = await getTranslations();
-  const [batches, movements] = await Promise.all([
+  const [batches, movements, elsewhere, owed] = await Promise.all([
     batchesForItem(itemId),
     movementsForItem(itemId, 50),
+    onHandElsewhere(itemId),
+    owedForItem(itemId),
   ]);
 
-  const onHand = batches
-    .filter((b) => b.status === "active")
-    .reduce((sum, b) => sum + b.qtyRemaining, 0);
+  const onHand =
+    batches.filter((b) => b.status === "active").reduce((sum, b) => sum + b.qtyRemaining, 0) - owed;
 
   return (
     <div className="flex flex-col gap-6">
@@ -47,6 +48,12 @@ export async function StockPanel({
             {t("stock.totalUnits", { count: onHand, unit })}
           </span>
         </div>
+
+        {owed > 0 && <p className="mb-3 text-sm text-critical">{t("stock.owed", { qty: owed, unit })}</p>}
+
+        {elsewhere.length > 0 && (
+          <p className="mb-3 text-sm text-muted">{t("transfers.elsewhere", { list: elsewhere.map((e) => `${e.clinic} ${e.qty}`).join(" · ") })}</p>
+        )}
 
         {batches.length === 0 ? (
           <p className="text-sm text-muted">{t("stock.noBatches")}</p>

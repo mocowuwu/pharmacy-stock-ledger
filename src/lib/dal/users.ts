@@ -5,6 +5,9 @@ import { getDb } from "@/db";
 import { sessions, userPermissions, users } from "@/db/schema";
 import { assertPermission } from "./session";
 import { recordAudit } from "@/lib/audit";
+import { letIn } from "@/lib/branches/access";
+import type { Database } from "@/db/client";
+import { leaveLevelIfDifferent } from "@/lib/clinic/access";
 import { generateTemporaryPassword, hashPassword } from "@/lib/auth/password";
 import {
   PERMISSION_TEMPLATES,
@@ -179,6 +182,8 @@ export async function createUser(input: NewUserInput) {
         })),
       );
     }
+    // They start at the clinic they were added in.
+    await letIn(tx as unknown as Database, user.id, session.branch.id, true);
     return user;
   });
 
@@ -249,6 +254,7 @@ export async function updateUser(id: string, input: EditUserInput) {
           })),
         );
       }
+      await leaveLevelIfDifferent(tx as never, id, permissions);
     }
   });
 
@@ -271,6 +277,13 @@ export async function updateUser(id: string, input: EditUserInput) {
   });
 
   return { userId: id };
+}
+
+/** Who somebody is, without touching what they may do: that is a screen of its own in the clinic. */
+export async function updateAccount(id: string, input: Omit<EditUserInput, "permissions">) {
+  const now = await getUser(id);
+  if (!now) throw new UserError("user_not_found");
+  return updateUser(id, { ...input, permissions: now.permissions });
 }
 
 /**

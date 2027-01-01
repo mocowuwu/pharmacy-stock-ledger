@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { createTestDb, violatedConstraint, type TestDb } from "./helpers/db";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import {
   batches,
   deviceHandoffs,
@@ -54,6 +55,7 @@ async function makeItem(code: string, price = 1_000) {
 
 async function stock(itemId: string, lot: string, qty: number, days: number) {
   const { batchId } = await receiveStock(ex(), {
+    branchId: MAIN_BRANCH_ID,
     itemId,
     lotNumber: lot,
     expiryDate: addDays(today(), days),
@@ -130,6 +132,7 @@ beforeAll(async () => {
   [{ id: supplierId }] = await db.insert(suppliers).values({ name: "PT Sumber" }).returning({ id: suppliers.id });
 
   const registered = await registerDevice(d(), {
+    branchId: MAIN_BRANCH_ID,
     deviceId: randomUUID(),
     name: "HP Kasir",
     role: "till",
@@ -148,32 +151,32 @@ afterAll(async () => {
 describe("devices", () => {
   it("registers on first sign-in with a short code and a token only the phone holds", async () => {
     const id = randomUUID();
-    const first = await registerDevice(d(), { deviceId: id, name: "Tablet", role: "management", appVersion: "1", presentedToken: null, userId: managerId });
+    const first = await registerDevice(d(), { branchId: MAIN_BRANCH_ID, deviceId: id, name: "Tablet", role: "management", appVersion: "1", presentedToken: null, userId: managerId });
     expect(first.ok && first.created).toBe(true);
     if (!first.ok || !first.token) throw new Error("expected a token");
     expect(first.device.code).toMatch(/^[A-Z2-9]{3}$/u);
     expect(first.device.tokenHash).not.toContain(first.token);
 
     // Signing in again with the token keeps it.
-    const again = await registerDevice(d(), { deviceId: id, name: "Tablet Manajer", role: "management", appVersion: "1", presentedToken: first.token, userId: managerId });
+    const again = await registerDevice(d(), { branchId: MAIN_BRANCH_ID, deviceId: id, name: "Tablet Manajer", role: "management", appVersion: "1", presentedToken: first.token, userId: managerId });
     expect(again.ok && again.token).toBe(null);
     expect((await deviceForToken(d(), first.token)).ok).toBe(true);
 
     // A phone that lost its token gets a new one, and the old one stops working.
-    const rotated = await registerDevice(d(), { deviceId: id, name: "Tablet", role: "management", appVersion: "1", presentedToken: null, userId: managerId });
+    const rotated = await registerDevice(d(), { branchId: MAIN_BRANCH_ID, deviceId: id, name: "Tablet", role: "management", appVersion: "1", presentedToken: null, userId: managerId });
     expect(rotated.ok && rotated.token).toBeTruthy();
     expect(await deviceForToken(d(), first.token)).toEqual({ ok: false, error: "unauthorized" });
   });
 
   it("refuses a revoked device everything", async () => {
     const id = randomUUID();
-    const reg = await registerDevice(d(), { deviceId: id, name: "Hilang", role: "till", appVersion: "1", presentedToken: null, userId: managerId });
+    const reg = await registerDevice(d(), { branchId: MAIN_BRANCH_ID, deviceId: id, name: "Hilang", role: "till", appVersion: "1", presentedToken: null, userId: managerId });
     if (!reg.ok || !reg.token) throw new Error("setup");
     await db.update(devices).set({ revokedAt: new Date(), revokedBy: managerId }).where(eq(devices.id, id));
 
     expect(await deviceForToken(d(), reg.token)).toEqual({ ok: false, error: "device_revoked" });
     expect(
-      await registerDevice(d(), { deviceId: id, name: "Hilang", role: "till", appVersion: "1", presentedToken: reg.token, userId: managerId }),
+      await registerDevice(d(), { branchId: MAIN_BRANCH_ID, deviceId: id, name: "Hilang", role: "till", appVersion: "1", presentedToken: reg.token, userId: managerId }),
     ).toEqual({ ok: false, error: "device_revoked" });
   });
 
@@ -565,7 +568,7 @@ describe("online till sales", () => {
     const itemId = await makeItem("ON7", 1_000);
     await stock(itemId, "ON7-A", 10, 300);
     // A phone of its own, so no other test's sales fall under this pass.
-    const reg = await registerDevice(d(), { deviceId: randomUUID(), name: "HP Kasir 2", role: "till", appVersion: "1", presentedToken: null, userId: cashierId });
+    const reg = await registerDevice(d(), { branchId: MAIN_BRANCH_ID, deviceId: randomUUID(), name: "HP Kasir 2", role: "till", appVersion: "1", presentedToken: null, userId: cashierId });
     if (!reg.ok) throw new Error("setup");
     const phone = reg.device;
     const [tight] = await db

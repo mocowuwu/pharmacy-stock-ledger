@@ -19,7 +19,7 @@ export default async function GuidePage({ params }: PageProps<"/tutorials/[guide
   const t = await getTranslations();
   const { guide: key } = await params;
 
-  const guides = guidesFor({ grant: session.grant, flags: moduleFlags(await getSettings()) });
+  const guides = guidesFor({ grant: session.grant, flags: moduleFlags(await getSettings()), several: session.branches.length > 1 });
   const index = guides.findIndex((g) => g.key === key);
   if (index === -1) notFound();
   const guide = guides[index];
@@ -47,12 +47,18 @@ export default async function GuidePage({ params }: PageProps<"/tutorials/[guide
           <p className="mt-1.5 max-w-2xl text-sm text-muted">{t(`${base}.summary`)}</p>
         </div>
         <div className="flex flex-col items-start gap-1">
-          <StartTourButton
-            keys={guide.tour}
-            label={t("guides.showMe")}
-            className={buttonPrimary}
-          />
-          <span className="max-w-60 text-xs text-faint">{t("guides.showMeHint")}</span>
+          {guide.opens ? (
+            <Link href={guide.opens} className={buttonPrimary}>{t("guides.open")}</Link>
+          ) : (
+            <>
+              <StartTourButton
+                keys={guide.tour}
+                label={t("guides.showMe")}
+                className={buttonPrimary}
+              />
+              <span className="max-w-60 text-xs text-faint">{t("guides.showMeHint")}</span>
+            </>
+          )}
         </div>
       </header>
 

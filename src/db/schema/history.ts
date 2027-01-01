@@ -13,6 +13,7 @@ import { historyImportStatus, paymentMethod } from "./enums";
 import { money, qty, ts } from "./columns";
 import { items } from "./catalog";
 import { users } from "./users";
+import { branchId } from "./branches";
 
 /**
  * Sales from before this system, imported from a spreadsheet so the reports
@@ -36,6 +37,8 @@ export const historyImports = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     /** `R` + date + sequence, allocated under the number-series lock. */
     importNumber: text("import_number").notNull(),
+    /** The clinic these sales were made at. */
+    branchId: branchId(),
     fileName: text("file_name"),
     /**
      * SHA-256 of the file's content as validated. The same file imported
@@ -60,11 +63,11 @@ export const historyImports = pgTable(
     withdrawReason: text("withdraw_reason"),
   },
   (t) => [
-    uniqueIndex("history_imports_number_idx").on(t.importNumber),
+    uniqueIndex("history_imports_number_idx").on(t.importNumber, t.branchId),
     // The last line of defence under the check in the importer: one active
-    // copy of any file.
+    // copy of any file at a clinic.
     uniqueIndex("history_imports_active_hash_idx")
-      .on(t.fileHash)
+      .on(t.branchId, t.fileHash)
       .where(sql`${t.status} = 'active'`),
     check("history_imports_line_count_positive", sql`${t.lineCount} > 0`),
     check("history_imports_days_ordered", sql`${t.firstDay} <= ${t.lastDay}`),

@@ -120,6 +120,76 @@
       "when": 1796666432483,
       "tag": "0016_attendance_optional_notes",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798619927332,
+      "tag": "0017_clinic",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798636449221,
+      "tag": "0018_clinic_full",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798688549018,
+      "tag": "0019_clinic_batch_choice",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798691490514,
+      "tag": "0020_multi_clinic",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798701243428,
+      "tag": "0021_clinic_main",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798703711112,
+      "tag": "0022_attendees_on_staff",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798779127836,
+      "tag": "0023_clinic_speed",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798813469356,
+      "tag": "0024_clinics_separate",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798818545428,
+      "tag": "0025_negative_stock",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798818559666,
+      "tag": "0026_category_discounts",
+      "breakpoints": true
     }
   ]
 }

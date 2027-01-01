@@ -29,6 +29,7 @@ export async function GET(request: Request) {
   const { token, expiresAt } = await createSession(user.id, {
     ip: await clientIp(),
     userAgent: (await headers()).get("user-agent"),
+    branchId: device.branchId,
   });
   await setSessionCookie(token, expiresAt);
   (await cookies()).set(LOCALE_COOKIE, user.locale, {
@@ -47,5 +48,5 @@ export async function GET(request: Request) {
   });
 
   if (user.mustChangePassword) redirect("/change-password");
-  redirect(isSafeNextPath(next) ? next : device.role === "till" ? "/sell" : "/");
+  redirect(isSafeNextPath(next) ? next : device.role === "till" ? "/clinic/till" : "/");
 }

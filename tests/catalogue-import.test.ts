@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "./helpers/db";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import { categories, items, suppliers, users } from "@/db/schema";
 import { hashPassword } from "@/lib/auth/password";
 import { onHand, type Executor } from "@/lib/stock/ledger";
@@ -161,13 +162,13 @@ describe("commitImportRows", () => {
     const { validRows, errors } = await validateImportRows(ex(), rows);
     expect(errors).toEqual([]);
 
-    const { itemIds, batchIds } = await commitImportRows(ex(), userId, validRows);
+    const { itemIds, batchIds } = await commitImportRows(ex(), userId, MAIN_BRANCH_ID, validRows);
     expect(itemIds).toHaveLength(1);
     expect(batchIds).toHaveLength(1);
 
     const [created] = await db.select().from(items).where(eq(items.id, itemIds[0]));
     expect(created.genericName).toBe("Paracetamol Impor");
-    expect(await onHand(ex(), itemIds[0])).toBe(50);
+    expect(await onHand(ex(), itemIds[0], MAIN_BRANCH_ID)).toBe(50);
   });
 
   it("leaves an item with no batch data holding zero stock", async () => {
@@ -175,8 +176,8 @@ describe("commitImportRows", () => {
       csvOf(["PARA008,Paracetamol Katalog Saja,,tablet,,tablet,,,bebas,,,,,,,,,,,,,"]),
     );
     const { validRows } = await validateImportRows(ex(), rows);
-    const { itemIds, batchIds } = await commitImportRows(ex(), userId, validRows);
+    const { itemIds, batchIds } = await commitImportRows(ex(), userId, MAIN_BRANCH_ID, validRows);
     expect(batchIds).toHaveLength(0);
-    expect(await onHand(ex(), itemIds[0])).toBe(0);
+    expect(await onHand(ex(), itemIds[0], MAIN_BRANCH_ID)).toBe(0);
   });
 });

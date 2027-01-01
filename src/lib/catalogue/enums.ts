@@ -60,6 +60,15 @@ export const MOVEMENT_TYPES = [
   "return",
   "adjust",
   "dispose",
+  // Used up during a clinic treatment, and put back when that ticket is voided
+  // because the treatment did not happen. Neither a sale nor a loss: filed
+  // under either, the sales or the expiry-loss report would be wrong.
+  "treatment",
+  "treatment_void",
+  // Between two clinics' shelves. Neither a delivery nor a loss: the business
+  // holds exactly what it held before.
+  "transfer_out",
+  "transfer_in",
 ] as const;
 
 export const BATCH_STATUSES = [
@@ -171,3 +180,9 @@ export const ATTENDANCE_FLAG_KINDS = [
   "sent_late",
   "no_checkout",
 ] as const;
+
+/**
+ * Never sold below zero: their registers account for every unit, and a unit the
+ * books have never held cannot be accounted for.
+ */
+export const NEGATIVE_RESTRICTED_CLASSES = ["psikotropika", "narkotika"] as const;

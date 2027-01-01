@@ -22,7 +22,8 @@ import type {
   SessionInfo,
 } from "./contract";
 import { judge, type Fix } from "./geo";
-import { resolveWeek, shiftFor, type Week } from "./schedule";
+import { clinicSchedule } from "./link";
+import { addDay, localDay, resolveWeek, shiftFor, type DayWeek, type Week } from "./schedule";
 import { summariseSession, type OvertimeFacts } from "./summary";
 
 /**
@@ -296,11 +297,17 @@ export async function weekFor(db: Database, clinicId: string, userId: string): P
 export type Placement = {
   clinic: ClinicRow;
   graceMinutes: number;
-  week: Week;
+  week: Week | DayWeek;
 };
 
-/** The clinic an attendee works at, their grace period and their week. */
-export async function placementOf(db: Database, userId: string): Promise<Placement | null> {
+/**
+ * The place an attendee checks in at, their grace period and their hours.
+ *
+ * Somebody linked to a staff member works the clinic's schedule for that
+ * person, at the place of whichever location the running (or next) shift is
+ * at; anybody else keeps their own week at their own place.
+ */
+export async function placementOf(db: Database, userId: string, now: Date = new Date()): Promise<Placement | null> {
   const [row] = await db
     .select({ profile: attendanceProfiles, clinic: attendanceClinics })
     .from(attendanceProfiles)
@@ -308,11 +315,19 @@ export async function placementOf(db: Database, userId: string): Promise<Placeme
     .where(eq(attendanceProfiles.userId, userId))
     .limit(1);
   if (!row || row.clinic.archivedAt) return null;
-  return {
-    clinic: row.clinic,
-    graceMinutes: row.profile.graceMinutes ?? row.clinic.graceMinutes,
-    week: await weekFor(db, row.clinic.id, userId),
-  };
+  const graceOf = (clinic: ClinicRow) => row.profile.graceMinutes ?? clinic.graceMinutes;
+  const { employeeId } = row.profile;
+  if (!employeeId) {
+    return { clinic: row.clinic, graceMinutes: graceOf(row.clinic), week: await weekFor(db, row.clinic.id, userId) };
+  }
+  // A reading may be a day old when it arrives, and a night shift began the day before that.
+  const on = localDay(now, row.clinic.timezone);
+  const schedule = await clinicSchedule(db, [-2, -1, 0, 1].map((n) => addDay(on, n)));
+  const week = schedule.week(employeeId);
+  const { workDate } = shiftFor(week, now, row.clinic.timezone);
+  const branchId = schedule.day(employeeId, workDate)?.branchId;
+  const clinic = (branchId && schedule.placeOf.get(branchId)) || row.clinic;
+  return { clinic, graceMinutes: graceOf(clinic), week };
 }
 
 export function clinicInfo(clinic: ClinicRow, graceMinutes: number): ClinicInfo {

@@ -1,12 +1,17 @@
 import "server-only";
 
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, ne, sql } from "drizzle-orm";
 import { getDb } from "@/db";
-import { batches, itemBarcodes, items, stockMovements, suppliers, users } from "@/db/schema";
-import { assertPermission } from "./session";
+import { batches, items, stockMovements, suppliers, users } from "@/db/schema";
+import { addBarcode } from "./catalogue";
+import { assertPermission, assertSession } from "./session";
+import { shelvesOf } from "@/lib/branches/branches";
+import { clinicsSeparate } from "@/lib/branches/separate";
 import { recordAudit } from "@/lib/audit";
+import { owedByItem } from "@/lib/stock/debt";
 import { receiveStock, type LedgerError } from "@/lib/stock/ledger";
-import { gtinVariants, parseScan, type ScanResult } from "@/lib/stock/gs1";
+import { parseScan, type ScanResult } from "@/lib/stock/gs1";
+import { itemByBarcode } from "@/lib/stock/item-search";
 import { today } from "@/lib/format/date";
 
 export type { LedgerError };
@@ -40,6 +45,7 @@ export async function receiveDelivery(line: ReceiveLine) {
 
   const result = await db.transaction(async (tx) => {
     return receiveStock(tx as unknown as typeof db, {
+      branchId: session.branch.id,
       itemId: line.itemId,
       lotNumber: line.lotNumber,
       expiryDate: line.expiryDate,
@@ -68,7 +74,7 @@ export async function receiveDelivery(line: ReceiveLine) {
 
 /** What has been booked in today, so the operator can see their own progress. */
 export async function listTodaysReceipts() {
-  await assertPermission("batches.receive");
+  const { branch } = await assertPermission("batches.receive");
   const db = await getDb();
 
   return db
@@ -89,7 +95,14 @@ export async function listTodaysReceipts() {
     .from(batches)
     .innerJoin(items, eq(items.id, batches.itemId))
     .innerJoin(suppliers, eq(suppliers.id, batches.supplierId))
-    .where(eq(batches.receivedDate, today()))
+    .where(
+      and(
+        eq(batches.branchId, branch.shelfId),
+        eq(batches.receivedDate, today()),
+        // Received, not sent over from another clinic or taken back from a client.
+        isNull(batches.parentBatchId),
+      ),
+    )
     .orderBy(desc(batches.createdAt))
     .limit(100);
 }
@@ -102,6 +115,7 @@ export async function listTodaysReceipts() {
  */
 export async function onHandByItem(itemIds: string[]): Promise<Map<string, number>> {
   if (itemIds.length === 0) return new Map();
+  const { branch } = await assertSession();
   const db = await getDb();
 
   const rows = await db
@@ -110,15 +124,48 @@ export async function onHandByItem(itemIds: string[]): Promise<Map<string, numbe
       total: sql<number>`coalesce(sum(${batches.qtyRemaining}), 0)::int`,
     })
     .from(batches)
-    .where(and(inArray(batches.itemId, itemIds), eq(batches.status, "active")))
+    .where(and(eq(batches.branchId, branch.shelfId), inArray(batches.itemId, itemIds), eq(batches.status, "active")))
     .groupBy(batches.itemId);
 
-  return new Map(rows.map((r) => [r.itemId, r.total]));
+  // What was sold ahead of the books comes off, which is how a shelf reads minus.
+  const total = new Map(rows.map((r) => [r.itemId, r.total]));
+  for (const [itemId, owed] of await owedByItem(db, branch.shelfId, itemIds)) {
+    total.set(itemId, (total.get(itemId) ?? 0) - owed);
+  }
+  return total;
+}
+
+/**
+ * What is left of an item at the clinics this person may open, besides the one
+ * they are in: the first question when the shelf here is empty. Nobody asks it of
+ * a clinic that is kept separate: nothing can be sent over from there.
+ */
+export async function onHandElsewhere(itemId: string): Promise<Array<{ clinic: string; qty: number }>> {
+  const session = await assertPermission("items.view");
+  const others = shelvesOf(session.branches).filter((shelf) => shelf !== session.branch.shelfId);
+  if (others.length === 0) return [];
+  const db = await getDb();
+  if (await clinicsSeparate(db)) return [];
+  const rows = await db
+    .select({ shelf: batches.branchId, qty: sql<number>`sum(${batches.qtyRemaining})::int` })
+    .from(batches)
+    .where(and(inArray(batches.branchId, others), eq(batches.itemId, itemId), eq(batches.status, "active"), gt(batches.expiryDate, today()), ne(batches.qtyRemaining, 0)))
+    .groupBy(batches.branchId);
+  return rows
+    .map((row) => ({ clinic: session.branches.find((b) => b.id === row.shelf)?.name ?? session.branches.find((b) => b.shelfId === row.shelf)?.name ?? "", qty: row.qty }))
+    .sort((a, b) => a.clinic.localeCompare(b.clinic));
+}
+
+/** Units of one item sold here ahead of the books and not yet paid for by stock. */
+export async function owedForItem(itemId: string): Promise<number> {
+  const { branch } = await assertPermission("items.view");
+  const db = await getDb();
+  return (await owedByItem(db, branch.shelfId, [itemId])).get(itemId) ?? 0;
 }
 
 /** Batches for one item, earliest expiry first -- the order stock should leave in. */
 export async function batchesForItem(itemId: string) {
-  await assertPermission("items.view");
+  const { branch } = await assertPermission("items.view");
   const db = await getDb();
 
   return db
@@ -136,13 +183,13 @@ export async function batchesForItem(itemId: string) {
     })
     .from(batches)
     .innerJoin(suppliers, eq(suppliers.id, batches.supplierId))
-    .where(eq(batches.itemId, itemId))
+    .where(and(eq(batches.branchId, branch.shelfId), eq(batches.itemId, itemId)))
     .orderBy(batches.expiryDate, batches.receivedDate);
 }
 
 /** The ledger for one item: every reason its stock has ever changed. */
 export async function movementsForItem(itemId: string, limit = 100) {
-  await assertPermission("items.view");
+  const { branch } = await assertPermission("items.view");
   const db = await getDb();
 
   return db
@@ -159,14 +206,14 @@ export async function movementsForItem(itemId: string, limit = 100) {
     .from(stockMovements)
     .innerJoin(batches, eq(batches.id, stockMovements.batchId))
     .innerJoin(users, eq(users.id, stockMovements.performedBy))
-    .where(eq(stockMovements.itemId, itemId))
+    .where(and(eq(batches.branchId, branch.shelfId), eq(stockMovements.itemId, itemId)))
     .orderBy(desc(stockMovements.createdAt))
     .limit(limit);
 }
 
 /** Total value of stock on hand, at what it cost. Owner-facing. */
 export async function stockValuation() {
-  await assertPermission("reports.financial");
+  const { branch } = await assertPermission("reports.financial");
   const db = await getDb();
   const [row] = await db
     .select({
@@ -174,7 +221,7 @@ export async function stockValuation() {
       units: sql<number>`coalesce(sum(${batches.qtyRemaining}), 0)::int`,
     })
     .from(batches)
-    .where(eq(batches.status, "active"));
+    .where(and(eq(batches.branchId, branch.shelfId), eq(batches.status, "active")));
   return { value: Number(row?.value ?? 0), units: row?.units ?? 0 };
 }
 
@@ -194,7 +241,7 @@ export type ScanLookup = {
  * someone typing it.
  */
 export async function lookupScan(raw: string): Promise<ScanLookup> {
-  await assertPermission("items.view");
+  const { branch } = await assertPermission("items.view");
   const db = await getDb();
 
   const scan = parseScan(raw);
@@ -203,42 +250,12 @@ export async function lookupScan(raw: string): Promise<ScanLookup> {
 
   if (!code) return { scan, item: null, packSize: null };
 
-  const [row] = await db
-    .select({
-      id: items.id,
-      code: items.code,
-      genericName: items.genericName,
-      strength: items.strength,
-      unit: items.unit,
-      packSize: items.packSize,
-      barcodePackSize: itemBarcodes.packSize,
-    })
-    .from(itemBarcodes)
-    .innerJoin(items, eq(items.id, itemBarcodes.itemId))
-    .where(inArray(itemBarcodes.barcode, gtinVariants(code)))
-    .limit(1);
-
+  const row = await itemByBarcode(db, code, branch.id);
   if (!row) return { scan, item: null, packSize: null };
 
-  const { barcodePackSize, ...item } = row;
-  return { scan, item, packSize: barcodePackSize ?? item.packSize };
+  const { id, genericName, strength, unit, packSize } = row.item;
+  return { scan, item: { id, code: row.item.code, genericName, strength, unit, packSize }, packSize: row.packSize ?? packSize };
 }
 
 /** Attaches a scanned code to an item, which is how the barcode table fills up. */
-export async function attachBarcode(itemId: string, barcode: string, packSize: number | null) {
-  const session = await assertPermission("items.edit");
-  const db = await getDb();
-  const [created] = await db
-    .insert(itemBarcodes)
-    .values({ itemId, barcode, packSize })
-    .returning();
-  await recordAudit({
-    userId: session.user.id,
-    actorLabel: session.user.username,
-    action: "item.barcode_added",
-    entityType: "items",
-    entityId: itemId,
-    after: created,
-  });
-  return created;
-}
+export const attachBarcode = (itemId: string, barcode: string, packSize: number | null) => addBarcode(itemId, { barcode, packSize, note: null });

@@ -1,5 +1,6 @@
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
+import { seriesAt } from "@/lib/branches/separate";
 import {
   batches,
   items,
@@ -8,6 +9,8 @@ import {
   sales,
   saleLines,
   settings,
+  stockDebtFills,
+  stockDebts,
 } from "@/db/schema";
 import { applyMovement } from "./ledger";
 import { lockNumberSeries } from "./numbering";
@@ -50,16 +53,22 @@ export type CommitReturnRequest = {
     | "lainnya";
   reason: string;
   notes?: string | null;
+  /**
+   * What each sale line gives back, when the caller knows better than an
+   * average: a clinic ticket discounts line by line, and the sale it leaves
+   * behind only knows the total discount. Never more than the sale took.
+   */
+  refunds?: ReadonlyMap<string, number>;
 };
 
 /** Sequential per day and never reused, like the sale number it mirrors. */
-export async function nextReturnNumber(tx: Database, on: string): Promise<string> {
+export async function nextReturnNumber(tx: Database, on: string, branchId: string): Promise<string> {
   await lockNumberSeries(tx, "return", on);
   const prefix = `R${on.replaceAll("-", "").slice(2)}`; // RYYMMDD
   const [last] = await tx
     .select({ number: returns.returnNumber })
     .from(returns)
-    .where(sql`${returns.returnNumber} like ${`${prefix}-%`}`)
+    .where(and(sql`${returns.returnNumber} like ${`${prefix}-%`}`, seriesAt(returns.branchId, branchId)))
     .orderBy(desc(returns.returnNumber))
     .limit(1);
 
@@ -123,7 +132,10 @@ export async function commitReturn(tx: Database, request: CommitReturnRequest) {
     .select({
       id: saleLines.id,
       itemId: saleLines.itemId,
-      batchId: saleLines.batchId,
+      // A line sold ahead of the books came out of whatever paid for it.
+      batchId: batches.id,
+      owed: sql<number>`coalesce(${stockDebts.qty} - ${stockDebts.settledQty}, 0)::int`,
+      branchId: batches.branchId,
       qty: saleLines.qty,
       unitPrice: saleLines.unitPrice,
       lineTotal: saleLines.lineTotal,
@@ -138,7 +150,19 @@ export async function commitReturn(tx: Database, request: CommitReturnRequest) {
     })
     .from(saleLines)
     .innerJoin(items, eq(items.id, saleLines.itemId))
-    .innerJoin(batches, eq(batches.id, saleLines.batchId))
+    .leftJoin(stockDebts, eq(stockDebts.saleLineId, saleLines.id))
+    .leftJoin(
+      batches,
+      eq(
+        batches.id,
+        sql`coalesce(${saleLines.batchId}, (
+          select f.batch_id from ${stockDebtFills} f
+          join ${batches} b on b.id = f.batch_id
+          where f.debt_id = ${stockDebts.id}
+          order by b.expiry_date limit 1
+        ))`,
+      ),
+    )
     .where(inArray(saleLines.id, [...requested.keys()]));
 
   const byId = new Map(originals.map((o) => [o.id, o]));
@@ -150,6 +174,15 @@ export async function commitReturn(tx: Database, request: CommitReturnRequest) {
     const original = byId.get(saleLineId);
     if (!original || original.saleId !== request.saleId) {
       throw new SaleError("line_not_in_sale");
+    }
+
+    // Until it is paid there is no lot to take it back into.
+    const { batchId, branchId, expiryDate, supplierId, unitCost } = original;
+    if (
+      original.owed > 0 ||
+      batchId == null || branchId == null || expiryDate == null || supplierId == null || unitCost == null
+    ) {
+      throw new SaleError("sale_still_owed", { item: original.genericName });
     }
 
     const remaining = original.qty - (alreadyReturned.get(saleLineId) ?? 0);
@@ -172,19 +205,32 @@ export async function commitReturn(tx: Database, request: CommitReturnRequest) {
       restockAllowed &&
       !restricted &&
       original.batchStatus === "active" &&
-      !isExpired(original.expiryDate);
+      !isExpired(expiryDate);
 
-    return { original, qty, restock, refund: refundFor(original, qty) };
+    return {
+      original: { ...original, batchId, branchId, expiryDate, supplierId, unitCost }, qty, restock,
+      refund: request.refunds?.get(saleLineId) ?? refundFor(original, qty),
+    };
   });
 
   const refundTotal = planned.reduce((sum, p) => sum + p.refund, 0);
+  if (request.refunds) {
+    const [before] = await tx
+      .select({ sum: sql<string>`coalesce(sum(${returns.refundTotal}), 0)` })
+      .from(returns)
+      .where(eq(returns.saleId, request.saleId));
+    if (planned.some((p) => !Number.isInteger(p.refund) || p.refund < 0) || Number(before.sum) + refundTotal > sale.total) {
+      throw new SaleError("invalid_quantity");
+    }
+  }
   const returnDate = today();
-  const returnNumber = await nextReturnNumber(tx, returnDate);
+  const returnNumber = await nextReturnNumber(tx, returnDate, sale.branchId);
 
   const [record] = await tx
     .insert(returns)
     .values({
       returnNumber,
+      branchId: sale.branchId,
       saleId: request.saleId,
       processedBy: request.actorId,
       pharmacistId:
@@ -260,6 +306,7 @@ async function quarantineBatchFor(
   original: {
     itemId: string;
     batchId: string;
+    branchId: string;
     lotNumber: string | null;
     expiryDate: string;
     supplierId: string;
@@ -277,6 +324,8 @@ async function quarantineBatchFor(
       and(
         eq(batches.parentBatchId, original.batchId),
         eq(batches.status, "quarantined"),
+        // Not what another clinic was sent of this lot and set aside.
+        isNull(batches.transferId),
       ),
     )
     .limit(1);
@@ -296,6 +345,7 @@ async function quarantineBatchFor(
     .insert(batches)
     .values({
       itemId: original.itemId,
+      branchId: original.branchId,
       lotNumber: original.lotNumber,
       expiryDate: original.expiryDate,
       supplierId: original.supplierId,

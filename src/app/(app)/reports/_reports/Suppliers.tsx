@@ -11,9 +11,9 @@ import { tableLabels } from "../_ui/labels";
  * last column is the one that matters: stock that arrives close to expiry is
  * not cheap, whatever the invoice said.
  */
-export async function SuppliersReport({ range, locale }: { range: DateRange; locale: Locale }) {
+export async function SuppliersReport({ range, locale, clinic }: { range: DateRange; locale: Locale; clinic?: string | null }) {
   const t = await getTranslations();
-  const data = await supplierReport(range);
+  const data = await supplierReport(range, clinic);
   const deliveries = data.rows.reduce((sum, row) => sum + row.deliveries, 0);
   const overallBps = data.total > 0 ? Math.round((data.disposed / data.total) * 10_000) : 0;
 

@@ -21,6 +21,7 @@ import {
 import { saleTotals, type SaleTotals } from "@/lib/stock/totals";
 import { dayOf } from "@/lib/format/date";
 import { gtinVariants, parseScan } from "@/lib/stock/gs1";
+import { NEGATIVE_RESTRICTED_CLASSES } from "@/lib/catalogue/enums";
 import type {
   PassUsage,
   QueueEntry,
@@ -126,6 +127,19 @@ export function allocateItem(
   timezone: string,
 ): AllocationResult {
   return allocateFefo(batchesFor(item, used, today), qty, { timezone, asOf: today });
+}
+
+/**
+ * Whether the till may sell past what the copy holds, leaving the shelf owing.
+ * The server's rule, so that what the phone takes is what it will book: never
+ * the controlled classes, never with expired units of the item on the shelf.
+ */
+export function mayOversell(snapshot: SnapshotFile, item: SnapshotItem, stock: ItemStock): boolean {
+  return (
+    snapshot.data.settings.allowNegativeStock === true &&
+    stock.expired === 0 &&
+    !(NEGATIVE_RESTRICTED_CLASSES as readonly string[]).includes(item.drugClass)
+  );
 }
 
 /* ------------------------------------------------------------------ search */
@@ -328,8 +342,8 @@ export function buildSale(input: SaleInput): SaleOutcome {
       return { ok: false, refusal: { code: "bad_qty", itemId: line.itemId } };
     }
     const result = allocateItem(item, line.qty, used, today, tz);
-    if (result.shortfall > 0) {
-      const stock = stockOf(item, used, today, tz);
+    const stock = stockOf(item, used, today, tz);
+    if (result.shortfall > 0 && !mayOversell(snapshot, item, stock)) {
       return {
         ok: false,
         refusal: { code: "short", itemId: item.id, available: stock.sellable, expired: stock.expired },

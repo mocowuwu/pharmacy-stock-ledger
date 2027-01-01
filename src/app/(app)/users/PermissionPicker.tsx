@@ -15,6 +15,9 @@ const TEMPLATES: Array<{ key: PermissionTemplate | "blank"; label: string }> = [
   { key: "cashier", label: "templateCashier" },
   { key: "stock_clerk", label: "templateStockClerk" },
   { key: "manager", label: "templateManager" },
+  { key: "front_desk", label: "templateFrontDesk" },
+  { key: "provider", label: "templateProvider" },
+  { key: "clinic_manager", label: "templateClinicManager" },
 ];
 
 /**

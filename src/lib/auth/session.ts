@@ -7,6 +7,7 @@ import { getDb } from "@/db";
 import { sessions, userPermissions, users } from "@/db/schema";
 import { hashToken } from "./password";
 import type { Grant } from "./permissions";
+import { branchesFor, type OpenBranch } from "@/lib/branches/branches";
 
 export const SESSION_COOKIE = "pharmacy_session";
 
@@ -69,6 +70,13 @@ export type ActiveSession = {
   sessionId: string;
   user: SessionUser;
   grant: Grant;
+  /**
+   * The clinic they have open, and the ones they may open. With one clinic it is
+   * always the main one. Read from the database on every request, so somebody
+   * taken off a clinic is out of it on their next click.
+   */
+  branch: OpenBranch;
+  branches: OpenBranch[];
 };
 
 /**
@@ -77,7 +85,12 @@ export type ActiveSession = {
  */
 export async function createSession(
   userId: string,
-  meta: { ip?: string | null; userAgent?: string | null } = {},
+  meta: {
+    ip?: string | null;
+    userAgent?: string | null;
+    /** Opens in this clinic rather than their own, if they may: the phone they are holding stands there. */
+    branchId?: string;
+  } = {},
 ): Promise<{ token: string; expiresAt: Date }> {
   const db = await getDb();
   const token = randomBytes(32).toString("base64url");
@@ -89,6 +102,7 @@ export async function createSession(
     expiresAt,
     ip: meta.ip ?? null,
     userAgent: meta.userAgent ?? null,
+    branchId: meta.branchId ?? null,
   });
 
   return { token, expiresAt };
@@ -108,6 +122,7 @@ export async function resolveSession(token: string): Promise<ActiveSession | nul
   const rows = await db
     .select({
       sessionId: sessions.id,
+      branchId: sessions.branchId,
       lastSeenAt: sessions.lastSeenAt,
       userId: users.id,
       username: users.username,
@@ -140,13 +155,15 @@ export async function resolveSession(token: string): Promise<ActiveSession | nul
 
   // An attendee holds nothing, whatever a row says: the DAL never writes one,
   // and this is the backstop if one was ever written by hand.
-  const granted =
+  const [granted, { branches, home }] = await Promise.all([
     row.kind === "attendee"
       ? []
-      : await db
+      : db
           .select({ permission: userPermissions.permission })
           .from(userPermissions)
-          .where(eq(userPermissions.userId, row.userId));
+          .where(eq(userPermissions.userId, row.userId)),
+    branchesFor(db, { id: row.userId, isOwner: row.isOwner }),
+  ]);
 
   if (now.getTime() - row.lastSeenAt.getTime() > TOUCH_INTERVAL_MS) {
     await db
@@ -157,6 +174,8 @@ export async function resolveSession(token: string): Promise<ActiveSession | nul
 
   return {
     sessionId: row.sessionId,
+    branch: branches.find((b) => b.id === row.branchId) ?? branches.find((b) => b.id === home)!,
+    branches,
     user: {
       id: row.userId,
       username: row.username,
@@ -173,6 +192,12 @@ export async function resolveSession(token: string): Promise<ActiveSession | nul
       permissions: new Set(granted.map((g) => g.permission)),
     },
   };
+}
+
+/** Opens another clinic for this sign-in. Whether they may is the caller's to have checked. */
+export async function openBranch(sessionId: string, branchId: string): Promise<void> {
+  const db = await getDb();
+  await db.update(sessions).set({ branchId }).where(eq(sessions.id, sessionId));
 }
 
 export async function revokeSession(sessionId: string): Promise<void> {

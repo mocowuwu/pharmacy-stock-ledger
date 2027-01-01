@@ -1,10 +1,11 @@
 import "server-only";
 
-import { asc, sql } from "drizzle-orm";
+import { asc, ne, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { userPermissions, users } from "@/db/schema";
 import { recordAudit } from "@/lib/audit";
 import { assertPermission, assertSession } from "./session";
+import { reportScope } from "./branches";
 import { getSettings } from "./settings";
 import { today } from "@/lib/format/date";
 import { readAlertConfig } from "@/lib/alerts/config";
@@ -63,6 +64,8 @@ export async function dashboardAccounts(): Promise<DashboardAccount[]> {
       status: users.status,
     })
     .from(users)
+    // An attendance account has no first screen to arrange.
+    .where(ne(users.kind, "attendee"))
     .orderBy(sql`${users.isOwner} desc`, asc(users.fullName));
 
   const granted = await db
@@ -139,10 +142,10 @@ export async function dashboardSales(want: {
   payments: boolean;
   cashiers: boolean;
 }) {
-  await assertPermission("reports.sales");
+  const session = await assertPermission("reports.sales");
   const db = await getDb();
   const { timezone } = await getSettings();
-  const options = { ...trailingRange(today(), DASHBOARD_DAYS), timezone };
+  const options = { ...trailingRange(today(), DASHBOARD_DAYS), timezone, scope: reportScope(session) };
 
   return {
     byHour: want.hours ? await reports.salesByHour(db, options) : [],
@@ -173,7 +176,7 @@ export async function dashboardSales(want: {
  * Batch counts and item counts only -- no cost price -- so `alerts.view`.
  */
 export async function dashboardStock(want: { calendar: boolean; health: boolean; rules: boolean }) {
-  await assertPermission("alerts.view");
+  const { branch } = await assertPermission("alerts.view");
   const db = await getDb();
   await getSettings(); // adopts the pharmacy's timezone before `today()` is read
 
@@ -181,9 +184,9 @@ export async function dashboardStock(want: { calendar: boolean; health: boolean;
   return {
     calendar:
       want.calendar && config
-        ? await expiryCalendar(db, { on: today(), thresholds: config.thresholds, rules: config.rules })
+        ? await expiryCalendar(db, { on: today(), shelfId: branch.shelfId, thresholds: config.thresholds, rules: config.rules })
         : null,
-    health: want.health ? await stockHealth(db) : null,
+    health: want.health ? await stockHealth(db, branch.shelfId) : null,
     rules: config?.rules ?? null,
   };
 }
@@ -193,19 +196,19 @@ export async function dashboardStock(want: { calendar: boolean; health: boolean;
  * fetched for nobody else.
  */
 export async function dashboardMoney() {
-  await assertPermission("reports.financial");
+  const session = await assertPermission("reports.financial");
   const db = await getDb();
   const { timezone } = await getSettings();
   const range = trailingRange(today(), DASHBOARD_DAYS);
-  const options = { ...range, timezone };
-  const previous = { ...previousRange(range), timezone };
+  const options = { ...range, timezone, scope: reportScope(session) };
+  const previous = { ...options, ...previousRange(range) };
 
-  const byCategory = await reports.valuationByCategory(db);
+  const byCategory = await reports.valuationByCategory(db, options.scope);
   return {
     margin: await reports.marginSummary(db, options),
     previousMargin: await reports.marginSummary(db, previous),
     stockValue: byCategory.reduce((sum, row) => sum + row.value, 0),
     expiryLoss: (await reports.expiryLoss(db, options)).reduce((sum, row) => sum + row.value, 0),
-    atRisk: await reports.valuationByExpiry(db, today()),
+    atRisk: await reports.valuationByExpiry(db, options.scope, today()),
   };
 }

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq, ne } from "drizzle-orm";
 import { createTestDb, type TestDb } from "./helpers/db";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import { alerts, batches, items, settings, suppliers, users } from "@/db/schema";
 import { hashPassword } from "@/lib/auth/password";
 import { runAlertJob } from "@/lib/alerts/job";
@@ -33,6 +34,7 @@ async function makeItem(code: string, reorderPoint = 100) {
 
 async function stock(itemId: string, lot: string, qty: number, days: number) {
   const { batchId } = await receiveStock(ex(), {
+    branchId: MAIN_BRANCH_ID,
     itemId, lotNumber: lot, expiryDate: addDays(today(), days),
     supplierId, receivedDate: today(), qty, unitCost: 1_000,
     performedBy: userId,

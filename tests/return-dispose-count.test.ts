@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { createTestDb, type TestDb } from "./helpers/db";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import {
   batches,
   categories,
@@ -56,6 +57,7 @@ async function makeItem(opts: {
 
 async function stock(itemId: string, lot: string, qty: number, days: number, cost = 500) {
   const { batchId } = await receiveStock(ex(), {
+    branchId: MAIN_BRANCH_ID,
     itemId,
     lotNumber: lot,
     expiryDate: addDays(today(), days),
@@ -116,6 +118,7 @@ describe("returns", () => {
     const batchId = await stock(itemId, "L-1", 100, 300);
 
     const sale = await commitSale(ex(), {
+      branchId: MAIN_BRANCH_ID,
       actorId,
       lines: [{ itemId, qty: 10, unitPrice: 2_000 }],
       paymentMethod: "tunai",
@@ -157,6 +160,7 @@ describe("returns", () => {
     const batchId = await stock(itemId, "L-2", 50, 200);
 
     const sale = await commitSale(ex(), {
+      branchId: MAIN_BRANCH_ID,
       actorId,
       lines: [{ itemId, qty: 20, unitPrice: 1_000 }],
       paymentMethod: "tunai",
@@ -197,6 +201,7 @@ describe("returns", () => {
     await stock(itemId, "L-3", 40, 200);
 
     const sale = await commitSale(ex(), {
+      branchId: MAIN_BRANCH_ID,
       actorId,
       lines: [{ itemId, qty: 5, unitPrice: 1_000 }],
       paymentMethod: "tunai",
@@ -230,6 +235,7 @@ describe("returns", () => {
     await stock(itemId, "L-4", 30, 200);
 
     const sale = await commitSale(ex(), {
+      branchId: MAIN_BRANCH_ID,
       actorId,
       lines: [{ itemId, qty: 4, unitPrice: 1_000 }],
       paymentMethod: "tunai",
@@ -260,6 +266,7 @@ describe("returns", () => {
 
     // Rp 10.000 of goods sold for Rp 8.000.
     const sale = await commitSale(ex(), {
+      branchId: MAIN_BRANCH_ID,
       actorId,
       lines: [{ itemId, qty: 10, unitPrice: 1_000 }],
       paymentMethod: "tunai",
@@ -289,6 +296,7 @@ describe("returns", () => {
     const batchId = await stock(itemId, "L-6", 60, 300);
 
     const sale = await commitSale(ex(), {
+      branchId: MAIN_BRANCH_ID,
       actorId,
       lines: [{ itemId, qty: 6, unitPrice: 1_000 }],
       paymentMethod: "tunai",
@@ -325,6 +333,7 @@ describe("returns", () => {
     const batchId = await stock(itemId, "L-7", 40, 300);
 
     const sale = await commitSale(ex(), {
+      branchId: MAIN_BRANCH_ID,
       actorId,
       actorIsPharmacist: true,
       lines: [{ itemId, qty: 8, unitPrice: 1_000 }],
@@ -362,6 +371,7 @@ describe("returns", () => {
     await stock(itemId, "L-8", 20, 200);
 
     const sale = await commitSale(ex(), {
+      branchId: MAIN_BRANCH_ID,
       actorId,
       lines: [{ itemId, qty: 2, unitPrice: 1_000 }],
       paymentMethod: "tunai",
@@ -389,6 +399,7 @@ describe("returns", () => {
     await stock(itemId, "L-9", 20, 200);
 
     const sale = await commitSale(ex(), {
+      branchId: MAIN_BRANCH_ID,
       actorId,
       lines: [{ itemId, qty: 4, unitPrice: 1_000 }],
       paymentMethod: "tunai",
@@ -419,6 +430,7 @@ describe("returns", () => {
     await stock(itemB, "L-11", 20, 200);
 
     const sale = await commitSale(ex(), {
+      branchId: MAIN_BRANCH_ID,
       actorId,
       lines: [
         { itemId: itemA, qty: 5, unitPrice: 1_000 },
@@ -559,7 +571,7 @@ describe("stock opname", () => {
     const itemId = await makeItem({ code: "SO-1", name: "Dexamethasone" });
     const batchId = await stock(itemId, "S-1", 100, 300);
 
-    const opened = await openCount(ex(), { name: "Opname Agustus", actorId });
+    const opened = await openCount(ex(), { branchId: MAIN_BRANCH_ID, name: "Opname Agustus", actorId });
     expect(opened.countNumber).toMatch(/^SO\d{6}-\d{4}$/u);
 
     const [line] = await db
@@ -604,7 +616,7 @@ describe("stock opname", () => {
     const itemId = await makeItem({ code: "SO-2", name: "Furosemide" });
     const batchId = await stock(itemId, "S-2", 40, 300);
 
-    const opened = await openCount(ex(), { name: "Opname tanpa alasan", actorId });
+    const opened = await openCount(ex(), { branchId: MAIN_BRANCH_ID, name: "Opname tanpa alasan", actorId });
     const [line] = await db
       .select()
       .from(stockCountLines)
@@ -624,7 +636,7 @@ describe("stock opname", () => {
     const itemId = await makeItem({ code: "SO-3", name: "Ranitidine 150" });
     const batchId = await stock(itemId, "S-3", 50, 300);
 
-    const opened = await openCount(ex(), { name: "Opname dengan penjualan", actorId });
+    const opened = await openCount(ex(), { branchId: MAIN_BRANCH_ID, name: "Opname dengan penjualan", actorId });
     const [line] = await db
       .select()
       .from(stockCountLines)
@@ -642,6 +654,7 @@ describe("stock opname", () => {
 
     // Meanwhile the till sells five. Stock should have been frozen; it wasn't.
     await commitSale(ex(), {
+      branchId: MAIN_BRANCH_ID,
       actorId,
       lines: [{ itemId, qty: 5, unitPrice: 1_000 }],
       paymentMethod: "tunai",
@@ -660,6 +673,7 @@ describe("stock opname", () => {
     const batchId = await stock(itemId, "S-4", 20, 300);
 
     const sale = await commitSale(ex(), {
+      branchId: MAIN_BRANCH_ID,
       actorId,
       lines: [{ itemId, qty: 5, unitPrice: 1_000 }],
       paymentMethod: "tunai",
@@ -681,7 +695,7 @@ describe("stock opname", () => {
       .from(batches)
       .where(eq(batches.parentBatchId, batchId));
 
-    const opened = await openCount(ex(), { name: "Opname karantina", actorId });
+    const opened = await openCount(ex(), { branchId: MAIN_BRANCH_ID, name: "Opname karantina", actorId });
     const lines = await db
       .select()
       .from(stockCountLines)
@@ -714,6 +728,7 @@ describe("stock opname", () => {
     await stock(outItem.id, "S-6", 10, 300);
 
     const opened = await openCount(ex(), {
+      branchId: MAIN_BRANCH_ID,
       name: "Opname Alkes",
       categoryId: other.id,
       actorId,
@@ -732,7 +747,7 @@ describe("stock opname", () => {
     const itemId = await makeItem({ code: "SO-7", name: "Captopril" });
     await stock(itemId, "S-7", 10, 300);
 
-    const opened = await openCount(ex(), { name: "Opname ganda", actorId });
+    const opened = await openCount(ex(), { branchId: MAIN_BRANCH_ID, name: "Opname ganda", actorId });
     await postCount(ex(), { countId: opened.countId, actorId });
 
     await expect(
@@ -744,7 +759,7 @@ describe("stock opname", () => {
     const itemId = await makeItem({ code: "SO-8", name: "Allopurinol" });
     const batchId = await stock(itemId, "S-8", 10, 300);
 
-    const opened = await openCount(ex(), { name: "Opname negatif", actorId });
+    const opened = await openCount(ex(), { branchId: MAIN_BRANCH_ID, name: "Opname negatif", actorId });
     const [line] = await db
       .select()
       .from(stockCountLines)
@@ -755,6 +770,7 @@ describe("stock opname", () => {
     await recordCount(ex(), { lineId: line.id, countedQty: 0, reason: "Hilang", actorId });
     // Everything sells before the count is posted, so the −10 no longer fits.
     await commitSale(ex(), {
+      branchId: MAIN_BRANCH_ID,
       actorId,
       lines: [{ itemId, qty: 10, unitPrice: 1_000 }],
       paymentMethod: "tunai",
@@ -770,7 +786,7 @@ describe("stock opname", () => {
     const itemId = await makeItem({ code: "SO-9", name: "Bisoprolol" });
     await stock(itemId, "S-9", 10, 300);
 
-    const opened = await openCount(ex(), { name: "Opname terkunci", actorId });
+    const opened = await openCount(ex(), { branchId: MAIN_BRANCH_ID, name: "Opname terkunci", actorId });
     const [line] = await db
       .select()
       .from(stockCountLines)

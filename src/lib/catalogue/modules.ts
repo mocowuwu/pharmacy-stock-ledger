@@ -28,6 +28,7 @@ export const MODULES = [
   "dispose",
   "import",
   "panel",
+  "clinic",
 ] as const;
 
 export type ModuleKey = (typeof MODULES)[number];
@@ -44,6 +45,7 @@ export const MODULE_SETTING = {
   dispose: "disposeEnabled",
   import: "importEnabled",
   panel: "panelEnabled",
+  clinic: "clinicEnabled",
 } as const satisfies Record<ModuleKey, string>;
 
 export type ModuleFlags = Record<ModuleKey, boolean>;
@@ -60,6 +62,7 @@ export function moduleFlags(settings: {
   disposeEnabled: boolean;
   importEnabled: boolean;
   panelEnabled: boolean;
+  clinicEnabled: boolean;
 }): ModuleFlags {
   return {
     returns: settings.returnsEnabled,
@@ -72,6 +75,7 @@ export function moduleFlags(settings: {
     dispose: settings.disposeEnabled,
     import: settings.importEnabled,
     panel: settings.panelEnabled,
+    clinic: settings.clinicEnabled,
   };
 }
 
@@ -88,6 +92,7 @@ export const MODULE_NAV: Partial<Record<ModuleKey, readonly string[]>> = {
   counts: ["counts"],
   dispose: ["dispose"],
   panel: ["panel"],
+  clinic: ["clinic"],
 };
 
 /**

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "./helpers/db";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import { settings, taxRates, users } from "@/db/schema";
 import type { Database } from "@/db/client";
 import { toCsv } from "@/lib/format/csv";
@@ -28,7 +29,7 @@ let clerk: string;
 let boss: string;
 
 const pdb = () => db as unknown as Database;
-const range = { from: "2026-05-01", to: "2026-05-31" };
+const range = { branches: null, from: "2026-05-01", to: "2026-05-31" };
 
 function translator(messages: unknown): Translate {
   return (key, values) => {
@@ -40,7 +41,8 @@ function translator(messages: unknown): Translate {
   };
 }
 
-const entry = (over: Partial<PanelInput>): PanelInput & { actorId: string } => ({
+const entry = (over: Partial<PanelInput>): PanelInput & { actorId: string; branchId: string } => ({
+  branchId: MAIN_BRANCH_ID,
   entryDate: "2026-05-10",
   orderRef: "SP/1",
   itemCode: "PARA500",
@@ -175,7 +177,7 @@ describe("the panel download with PPN and approval", () => {
   });
 
   it("omits the PPN columns for a pharmacy whose orders carry none", async () => {
-    const plain = { from: "2026-06-01", to: "2026-06-30" };
+    const plain = { branches: null, from: "2026-06-01", to: "2026-06-30" };
     await db.update(settings).set({ panelApprovalRequired: false }).where(eq(settings.id, 1));
     await recordPanelEntry(pdb(), entry({ entryDate: "2026-06-05", orderRef: "SP/NOTAX" }));
     const { rows } = await listPanelRows(pdb(), plain, null);

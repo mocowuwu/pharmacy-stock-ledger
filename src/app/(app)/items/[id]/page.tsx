@@ -24,7 +24,7 @@ export default async function ItemDetailPage({ params, searchParams }: PageProps
   const item = await getItem(id);
   if (!item) notFound();
 
-  const categories = await listCategories();
+  const categories = await listCategories(item);
 
   // Classes whose module is switched off are not offered on the form. Nothing
   // already saved is affected -- the form adds the item's own class back.

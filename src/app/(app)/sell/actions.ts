@@ -1,15 +1,19 @@
 "use server";
 
-import { and, eq, ilike, or, sql } from "drizzle-orm";
+import { and, eq, ilike, or } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { getDb } from "@/db";
-import { batches, itemBarcodes, items } from "@/db/schema";
+import { batches, items, settings } from "@/db/schema";
+import { listedAt } from "@/lib/branches/separate";
+import { NEGATIVE_RESTRICTED_CLASSES } from "@/lib/catalogue/enums";
+import { owedByItem } from "@/lib/stock/debt";
 import { assertPermission, PermissionError } from "@/lib/dal/session";
 import { createSale, type SaleLineRequest } from "@/lib/dal/sales";
 import { SaleError } from "@/lib/stock/sale";
 import { LedgerError } from "@/lib/stock/ledger";
 import { allocateFefo } from "@/lib/stock/fefo";
-import { parseScan, gtinVariants } from "@/lib/stock/gs1";
+import { parseScan } from "@/lib/stock/gs1";
+import { itemByBarcode } from "@/lib/stock/item-search";
 
 export type Candidate = {
   id: string;
@@ -18,9 +22,14 @@ export type Candidate = {
   unit: string;
   drugClass: string;
   price: number;
+  /** Below zero when more has been sold than the books have held. */
   onHand: number;
+  /** May be sold past `onHand`, leaving the shelf owing. */
+  canOversell: boolean;
   /** Units present but unsellable because they have expired. */
   expiredUnits: number;
+  /** Sold without PPN whatever the rate, so the total on screen is the one on the receipt. */
+  taxExempt: boolean;
   earliestExpiry: string | null;
   batches: Array<{ id: string; lotNumber: string | null; expiryDate: string; qty: number }>;
 };
@@ -33,7 +42,7 @@ export type Candidate = {
  * which is the point of showing it at all.
  */
 export async function findForSale(query: string): Promise<Candidate[]> {
-  await assertPermission("sales.create");
+  const { branch } = await assertPermission("sales.create");
   const db = await getDb();
 
   const raw = query.trim();
@@ -41,18 +50,8 @@ export async function findForSale(query: string): Promise<Candidate[]> {
 
   // A scan is a search too: resolve the barcode to its item first.
   const scan = parseScan(raw);
-  let barcodeItemId: string | null = null;
   const code = scan.kind === "gs1" ? scan.gtin : scan.kind === "plain" ? scan.code : null;
-  if (code) {
-    const [hit] = await db
-      .select({ itemId: itemBarcodes.itemId })
-      .from(itemBarcodes)
-      .where(
-        sql`${itemBarcodes.barcode} in ${gtinVariants(code)}`,
-      )
-      .limit(1);
-    barcodeItemId = hit?.itemId ?? null;
-  }
+  const barcodeItemId = code ? ((await itemByBarcode(db, code, branch.id))?.item.id ?? null) : null;
 
   const found = await db
     .select({
@@ -64,11 +63,13 @@ export async function findForSale(query: string): Promise<Candidate[]> {
       unit: items.unit,
       drugClass: items.drugClass,
       price: items.defaultPrice,
+      taxExempt: items.isTaxExempt,
     })
     .from(items)
     .where(
       and(
         eq(items.status, "active"),
+        listedAt(items, branch.id),
         barcodeItemId
           ? eq(items.id, barcodeItemId)
           : or(
@@ -79,6 +80,12 @@ export async function findForSale(query: string): Promise<Candidate[]> {
       ),
     )
     .limit(8);
+
+  const [config] = await db
+    .select({ allowNegativeStock: settings.allowNegativeStock })
+    .from(settings)
+    .where(eq(settings.id, 1));
+  const owed = await owedByItem(db, branch.shelfId, found.map((i) => i.id));
 
   const results: Candidate[] = [];
   for (const item of found) {
@@ -92,13 +99,13 @@ export async function findForSale(query: string): Promise<Candidate[]> {
         status: batches.status,
       })
       .from(batches)
-      .where(and(eq(batches.itemId, item.id), eq(batches.status, "active")))
+      .where(and(eq(batches.branchId, branch.shelfId), eq(batches.itemId, item.id), eq(batches.status, "active")))
       .orderBy(batches.expiryDate);
 
     // Asking for everything reveals both what is sellable and what is stuck
     // behind an expiry date, which are different problems at the counter.
     const probe = allocateFefo(stock, Number.MAX_SAFE_INTEGER);
-    const onHand = probe.allocations.reduce((sum, a) => sum + a.qty, 0);
+    const onHand = probe.allocations.reduce((sum, a) => sum + a.qty, 0) - (owed.get(item.id) ?? 0);
 
     results.push({
       id: item.id,
@@ -110,7 +117,12 @@ export async function findForSale(query: string): Promise<Candidate[]> {
       drugClass: item.drugClass,
       price: item.price,
       onHand,
+      canOversell:
+        config?.allowNegativeStock === true &&
+        probe.blockedByExpiry === 0 &&
+        !(NEGATIVE_RESTRICTED_CLASSES as readonly string[]).includes(item.drugClass),
       expiredUnits: probe.blockedByExpiry,
+      taxExempt: item.taxExempt,
       earliestExpiry: probe.allocations[0]?.expiryDate ?? null,
       batches: probe.allocations.map((a) => ({
         id: a.batchId,
@@ -143,9 +155,8 @@ export async function checkout(input: {
       discount: input.discount,
       tendered: input.tendered,
     });
-    revalidatePath("/sell");
-    revalidatePath("/items");
-    revalidatePath("/sales");
+    revalidatePath("/clinic/products", "layout");
+    revalidatePath("/clinic/dashboard");
     return {
       done: {
         saleId: result.saleId,

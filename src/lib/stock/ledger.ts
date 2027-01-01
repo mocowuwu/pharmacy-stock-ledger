@@ -1,8 +1,20 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, lt, sql } from "drizzle-orm";
 import type { Database } from "@/db";
-import { batches, items, stockMovements } from "@/db/schema";
+import {
+  batches,
+  items,
+  saleLines,
+  stockDebtFills,
+  stockDebts,
+  stockMovements,
+  suppliers,
+} from "@/db/schema";
+import { lockDebts } from "./debt";
 import { isExpired } from "@/lib/format/date";
-import { RESTRICTED_DRUG_CLASSES } from "@/lib/catalogue/enums";
+import { MOVEMENT_TYPES, RESTRICTED_DRUG_CLASSES } from "@/lib/catalogue/enums";
+import { shelfOf } from "@/lib/branches/branches";
+import { assertListed, suppliersAt } from "@/lib/branches/separate";
+import { ClinicError } from "@/lib/clinic/errors";
 
 /**
  * The ledger.
@@ -25,14 +37,7 @@ import { RESTRICTED_DRUG_CLASSES } from "@/lib/catalogue/enums";
 /** Accepts either the database or an open transaction. */
 export type Executor = Database;
 
-export type MovementType =
-  | "opening"
-  | "receive"
-  | "sale"
-  | "sale_void"
-  | "return"
-  | "adjust"
-  | "dispose";
+export type MovementType = (typeof MOVEMENT_TYPES)[number];
 
 export type MovementInput = {
   batchId: string;
@@ -79,8 +84,12 @@ export type LedgerErrorCode =
   | "reason_required"
   | "pharmacist_required";
 
-/** Movements that take stock out for a reason other than disposal. */
-const OUTWARD_REQUIRING_SELLABLE = new Set<MovementType>(["sale"]);
+/**
+ * Movements that take stock out for a reason other than disposal. What goes
+ * into a patient is held to the same rule as what is sold: never expired. So is
+ * what is sent to another clinic, which would otherwise arrive looking sellable.
+ */
+const OUTWARD_REQUIRING_SELLABLE = new Set<MovementType>(["sale", "treatment", "transfer_out"]);
 
 /** Movements whose reason is not self-evident from the type. */
 const REASON_REQUIRED = new Set<MovementType>(["adjust", "dispose"]);
@@ -106,6 +115,7 @@ export async function applyMovement(
     .select({
       id: batches.id,
       itemId: batches.itemId,
+      branchId: batches.branchId,
       qtyRemaining: batches.qtyRemaining,
       status: batches.status,
       expiryDate: batches.expiryDate,
@@ -192,19 +202,89 @@ export async function applyMovement(
     .set({ qtyRemaining: qtyAfter, status: nextStatus, updatedAt: new Date() })
     .where(eq(batches.id, batch.id));
 
-  return { batchId: batch.id, qtyAfter, movementId: movement.id };
+  // Sellable stock that has just arrived pays what was sold ahead of it. Here,
+  // so that every way in pays: a delivery, a count, a return, a transfer.
+  const paid =
+    !outward && nextStatus === "active" && !isExpired(batch.expiryDate)
+      ? await settleDebts(tx, { ...batch, qty: qtyAfter }, input.performedBy)
+      : 0;
+
+  return { batchId: batch.id, qtyAfter: qtyAfter - paid, movementId: movement.id };
 }
 
 /**
- * On-hand for an item: the sum of what its sellable batches still hold.
+ * Pays open debts for this item and shelf out of one batch, oldest first. Each
+ * part leaves as an ordinary sale movement against the sale that is owed it, so
+ * the ledger still explains every unit. Returns how many units it took.
+ */
+async function settleDebts(
+  tx: Executor,
+  batch: { id: string; itemId: string; branchId: string; qty: number },
+  performedBy: string,
+): Promise<number> {
+  await lockDebts(tx, batch.itemId, batch.branchId);
+  const open = await tx
+    .select({
+      id: stockDebts.id,
+      owed: sql<number>`(${stockDebts.qty} - ${stockDebts.settledQty})::int`,
+      saleId: saleLines.saleId,
+      saleLineId: saleLines.id,
+      unitCost: saleLines.unitCostSnapshot,
+    })
+    .from(stockDebts)
+    .innerJoin(saleLines, eq(saleLines.id, stockDebts.saleLineId))
+    .where(
+      and(
+        eq(stockDebts.itemId, batch.itemId),
+        eq(stockDebts.branchId, batch.branchId),
+        isNull(stockDebts.cancelledAt),
+        lt(stockDebts.settledQty, stockDebts.qty),
+      ),
+    )
+    .orderBy(asc(stockDebts.createdAt), asc(stockDebts.id))
+    .for("update", { of: stockDebts });
+
+  let left = batch.qty;
+  for (const debt of open) {
+    if (left === 0) break;
+    const take = Math.min(left, debt.owed);
+    await applyMovement(tx, {
+      batchId: batch.id,
+      type: "sale",
+      qtyDelta: -take,
+      performedBy,
+      refType: "sales",
+      refId: debt.saleId,
+    });
+    await tx.insert(stockDebtFills).values({ debtId: debt.id, batchId: batch.id, qty: take });
+    await tx
+      .update(stockDebts)
+      .set({ settledQty: sql`${stockDebts.settledQty} + ${take}` })
+      .where(eq(stockDebts.id, debt.id));
+    // Sold before the item had ever been bought, so no cost was known. This is
+    // the first one there is; a cost already recorded is never rewritten.
+    if (debt.unitCost === 0) {
+      await tx
+        .update(saleLines)
+        .set({ unitCostSnapshot: sql`(select ${batches.unitCost} from ${batches} where ${batches.id} = ${batch.id})` })
+        .where(eq(saleLines.id, debt.saleLineId));
+    }
+    left -= take;
+  }
+  return batch.qty - left;
+}
+
+/**
+ * On-hand for an item on one clinic's shelf: the sum of what its sellable
+ * batches there still hold.
  * Never stored, always derived -- an editable quantity column is the single
  * failure that makes an inventory system stop being trustworthy.
  */
-export async function onHand(tx: Executor, itemId: string): Promise<number> {
+export async function onHand(tx: Executor, itemId: string, shelfId: string): Promise<number> {
   const [row] = await tx
     .select({ total: sql<number>`coalesce(sum(${batches.qtyRemaining}), 0)::int` })
     .from(batches)
-    .where(and(eq(batches.itemId, itemId), eq(batches.status, "active")));
+    .where(and(eq(batches.itemId, itemId), eq(batches.branchId, shelfId), eq(batches.status, "active")));
   return row?.total ?? 0;
 }
 
@@ -254,6 +334,8 @@ export async function findLedgerDrift(tx: Executor) {
 }
 
 export type ReceiveInput = {
+  /** The clinic it arrived at. The batch goes on the shelf that clinic sells from. */
+  branchId: string;
   itemId: string;
   lotNumber: string | null;
   expiryDate: string;
@@ -287,9 +369,15 @@ export async function receiveStock(
     throw new LedgerError("batch_expired", "That stock has already expired.");
   }
 
+  // Nothing comes onto a clinic's shelf that is not on its list.
+  await assertListed(tx, items, [input.itemId], input.branchId, "item_not_found");
+  const [supplier] = await tx.select({ id: suppliers.id }).from(suppliers).where(and(eq(suppliers.id, input.supplierId), suppliersAt(input.branchId)));
+  if (!supplier) throw new ClinicError("supplier_required");
+
   const [batch] = await tx
     .insert(batches)
     .values({
+      branchId: await shelfOf(tx, input.branchId),
       itemId: input.itemId,
       lotNumber: input.lotNumber,
       expiryDate: input.expiryDate,

@@ -1,5 +1,6 @@
-import { desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
+import { seriesAt } from "@/lib/branches/separate";
 import { batches, disposals } from "@/db/schema";
 import { applyMovement, LedgerError } from "./ledger";
 import { lockNumberSeries } from "./numbering";
@@ -32,13 +33,13 @@ export type DisposeRequest = {
 };
 
 /** Sequential per day and never reused, like the sale and return numbers. */
-export async function nextDisposalNumber(tx: Database, on: string): Promise<string> {
+export async function nextDisposalNumber(tx: Database, on: string, branchId: string): Promise<string> {
   await lockNumberSeries(tx, "disposal", on);
   const prefix = `D${on.replaceAll("-", "").slice(2)}`; // DYYMMDD
   const [last] = await tx
     .select({ number: disposals.disposalNumber })
     .from(disposals)
-    .where(sql`${disposals.disposalNumber} like ${`${prefix}-%`}`)
+    .where(and(sql`${disposals.disposalNumber} like ${`${prefix}-%`}`, seriesAt(disposals.branchId, branchId)))
     .orderBy(desc(disposals.disposalNumber))
     .limit(1);
 
@@ -64,6 +65,7 @@ export async function disposeStock(tx: Database, request: DisposeRequest) {
   const [batch] = await tx
     .select({
       id: batches.id,
+      branchId: batches.branchId,
       qtyRemaining: batches.qtyRemaining,
       unitCost: batches.unitCost,
       status: batches.status,
@@ -77,13 +79,14 @@ export async function disposeStock(tx: Database, request: DisposeRequest) {
     throw new LedgerError("batch_not_sellable", "That batch is already disposed.");
   }
 
-  const disposalNumber = await nextDisposalNumber(tx, today());
+  const disposalNumber = await nextDisposalNumber(tx, today(), batch.branchId);
   const costValue = request.qty * batch.unitCost;
 
   const [record] = await tx
     .insert(disposals)
     .values({
       disposalNumber,
+      branchId: batch.branchId,
       batchId: batch.id,
       qty: request.qty,
       costValue,

@@ -3,6 +3,7 @@ import { check, index, integer, jsonb, pgTable, text, uniqueIndex, uuid } from "
 import { deviceRole, offlineReviewKind } from "./enums";
 import { money, ts } from "./columns";
 import { users } from "./users";
+import { branchId } from "./branches";
 import { sales } from "./sales";
 
 /**
@@ -25,6 +26,8 @@ export const devices = pgTable(
      * so a paper receipt names the phone that issued it.
      */
     code: text("code").notNull(),
+    /** The clinic it stands in: whose stock it carries and sells. */
+    branchId: branchId(),
     /** SHA-256 of the bearer token. The token itself is only ever on the phone. */
     tokenHash: text("token_hash").notNull(),
     appVersion: text("app_version"),
@@ -65,6 +68,8 @@ export const devicePasses = pgTable(
       .references(() => devices.id),
     issuedAt: ts("issued_at").notNull().defaultNow(),
     expiresAt: ts("expires_at").notNull(),
+    /** Whose stock the phone took with it. What it sells under this pass is booked there, wherever it stands by then. */
+    branchId: branchId(),
     maxSales: integer("max_sales").notNull(),
     maxTotal: money("max_total").notNull(),
   },
@@ -109,6 +114,8 @@ export const offlineSaleReviews = pgTable(
     deviceId: uuid("device_id")
       .notNull()
       .references(() => devices.id),
+    /** The clinic the sale was made at, which is where it is looked into and booked. */
+    branchId: branchId(),
     /** The app's id for the sale; a resend of a sale waiting here is recognised by it. */
     clientId: uuid("client_id").notNull(),
     offlineNumber: text("offline_number").notNull(),

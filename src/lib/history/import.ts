@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { and, desc, eq, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import { historyImports, historySaleLines, items, sales } from "@/db/schema";
+import { happenedAt, listedAt, ownFirst, seriesAt } from "@/lib/branches/separate";
 import { PAYMENT_METHODS } from "@/lib/catalogue/enums";
 import { normaliseCode } from "@/lib/catalogue/code";
 import { parseSheetMoney } from "@/lib/format/money";
@@ -234,7 +235,7 @@ const LIMITS = { receipt: 60, name: 200, cashier: 100 } as const;
 export async function validateHistoryRows(
   tx: Database,
   parsed: ParsedHistoryRow[],
-  options: { on?: string; timezone?: string; fileHash: string },
+  options: { on?: string; timezone?: string; fileHash: string; branchId: string },
 ): Promise<HistoryPreview> {
   const on = options.on ?? today(options.timezone);
   const errors: HistoryRowError[] = [];
@@ -248,9 +249,12 @@ export async function validateHistoryRows(
       brandName: items.brandName,
       strength: items.strength,
     })
-    .from(items);
+    .from(items)
+    .where(listedAt(items, options.branchId))
+    .orderBy(ownFirst(items, options.branchId));
 
-  const byCode = new Map(catalogue.map((item) => [item.code.toUpperCase(), item]));
+  // The clinic's own product last, so that it is the one a code keeps.
+  const byCode = new Map([...catalogue].reverse().map((item) => [item.code.toUpperCase(), item]));
   // name -> item ids carrying it; more than one id means the name is ambiguous.
   const byName = new Map<string, Set<string>>();
   const addName = (name: string | null | undefined, id: string) => {
@@ -365,8 +369,8 @@ export async function validateHistoryRows(
     errors,
     totalRows: parsed.length,
     summary,
-    duplicateOf: await activeImportWithHash(tx, options.fileHash),
-    overlap: await overlappingDays(tx, validRows, options.timezone ?? DEFAULT_TIMEZONE),
+    duplicateOf: await activeImportWithHash(tx, options.fileHash, options.branchId),
+    overlap: await overlappingDays(tx, validRows, options.timezone ?? DEFAULT_TIMEZONE, options.branchId),
     fileHash: options.fileHash,
   };
 }
@@ -398,11 +402,12 @@ export function summarise(rows: ValidatedHistoryRow[]): HistorySummary {
   };
 }
 
-async function activeImportWithHash(tx: Database, fileHash: string) {
+/** Clinics that are kept separate may each have been sent the same list. */
+async function activeImportWithHash(tx: Database, fileHash: string, branchId: string) {
   const [existing] = await tx
     .select({ importNumber: historyImports.importNumber, importedAt: historyImports.importedAt })
     .from(historyImports)
-    .where(and(eq(historyImports.fileHash, fileHash), eq(historyImports.status, "active")))
+    .where(and(eq(historyImports.fileHash, fileHash), eq(historyImports.status, "active"), happenedAt(historyImports.branchId, branchId)))
     .limit(1);
   return existing ?? null;
 }
@@ -419,6 +424,7 @@ async function overlappingDays(
   tx: Database,
   rows: ValidatedHistoryRow[],
   timezone: string,
+  branchId: string,
 ): Promise<{ tillDays: string[]; importedDays: string[] }> {
   if (rows.length === 0) return { tillDays: [], importedDays: [] };
   const days = new Set(rows.map((row) => row.soldOn));
@@ -430,6 +436,7 @@ async function overlappingDays(
     .from(sales)
     .where(
       and(
+        eq(sales.branchId, branchId),
         eq(sales.status, "completed"),
         sql`((${sales.soldAt} at time zone ${timezone})::date) between ${first} and ${last}`,
       ),
@@ -442,6 +449,7 @@ async function overlappingDays(
     .innerJoin(historyImports, eq(historyImports.id, historySaleLines.importId))
     .where(
       and(
+        eq(historyImports.branchId, branchId),
         eq(historyImports.status, "active"),
         sql`${historySaleLines.soldOn} between ${first} and ${last}`,
       ),
@@ -455,13 +463,13 @@ async function overlappingDays(
 }
 
 /** `H` + YYMMDD + a four-digit sequence, like every other document number. */
-export async function nextHistoryImportNumber(tx: Database, on: string): Promise<string> {
+export async function nextHistoryImportNumber(tx: Database, on: string, branchId: string): Promise<string> {
   await lockNumberSeries(tx, "history", on);
   const prefix = `H${on.replaceAll("-", "").slice(2)}`;
   const [last] = await tx
     .select({ number: historyImports.importNumber })
     .from(historyImports)
-    .where(sql`${historyImports.importNumber} like ${`${prefix}-%`}`)
+    .where(and(sql`${historyImports.importNumber} like ${`${prefix}-%`}`, seriesAt(historyImports.branchId, branchId)))
     .orderBy(desc(historyImports.importNumber))
     .limit(1);
 
@@ -481,6 +489,8 @@ export async function commitHistoryRows(
   tx: Database,
   input: {
     actorId: string;
+    /** Whose past sales these are. */
+    branchId: string;
     rows: ValidatedHistoryRow[];
     fileHash: string;
     fileName: string | null;
@@ -491,13 +501,13 @@ export async function commitHistoryRows(
 
   const summary = summarise(input.rows);
   // Numbered last, immediately before the insert, like every other series.
-  const importNumber = await nextHistoryImportNumber(tx, input.on ?? today());
+  const importNumber = await nextHistoryImportNumber(tx, input.on ?? today(), input.branchId);
 
   // Checked again under the series lock. Two people confirming the same file
   // at once both pass the preview's check; the lock queues them, and the
   // second finds the first's import here instead of tripping the unique index
   // and seeing a database error.
-  if (await activeImportWithHash(tx, input.fileHash)) {
+  if (await activeImportWithHash(tx, input.fileHash, input.branchId)) {
     throw new HistoryImportError("already_imported");
   }
 
@@ -505,6 +515,7 @@ export async function commitHistoryRows(
     .insert(historyImports)
     .values({
       importNumber,
+      branchId: input.branchId,
       fileName: input.fileName?.slice(0, 200) || null,
       fileHash: input.fileHash,
       lineCount: summary.lines,

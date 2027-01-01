@@ -144,36 +144,49 @@ describe("a layout is never a grant", () => {
   });
 });
 
-describe("rows of two halves or one full", () => {
+describe("rows of four columns", () => {
   it("every widget has a size", () => {
     expect(Object.keys(WIDGET_SIZE).sort()).toEqual([...WIDGETS].sort());
   });
 
-  it("pairs halves and leaves full widgets alone", () => {
-    expect(layoutSpans(["sales_chart", "busy_hours", "top_products"])).toEqual([
-      { key: "sales_chart", wide: true },
-      { key: "busy_hours", wide: false },
-      { key: "top_products", wide: false },
+  it("fills a row and leaves full widgets alone", () => {
+    expect(layoutSpans(["sales_chart", "clinic_productivity", "clinic_sales", "clinic_types"])).toEqual([
+      { key: "sales_chart", span: 4 },
+      { key: "clinic_productivity", span: 1 },
+      { key: "clinic_sales", span: 2 },
+      { key: "clinic_types", span: 1 },
     ]);
   });
 
-  it("widens a half with no partner instead of leaving a hole beside it", () => {
-    // The next widget is full-width...
+  it("widens the last of a row instead of leaving a hole beside it", () => {
+    // The next widget does not fit...
     expect(layoutSpans(["busy_hours", "sales_chart"])).toEqual([
-      { key: "busy_hours", wide: true },
-      { key: "sales_chart", wide: true },
+      { key: "busy_hours", span: 4 },
+      { key: "sales_chart", span: 4 },
+    ]);
+    expect(layoutSpans(["clinic_types", "busy_hours", "top_products"])).toEqual([
+      { key: "clinic_types", span: 1 },
+      { key: "busy_hours", span: 3 },
+      { key: "top_products", span: 4 },
     ]);
     // ...or there is none: a cashier's dashboard is the owner's with pieces
     // missing, and must not look like it.
     expect(layoutSpans(["busy_hours", "top_products", "recent_sales"])).toEqual([
-      { key: "busy_hours", wide: false },
-      { key: "top_products", wide: false },
-      { key: "recent_sales", wide: true },
+      { key: "busy_hours", span: 2 },
+      { key: "top_products", span: 2 },
+      { key: "recent_sales", span: 4 },
     ]);
   });
 
   it("nothing in, nothing out", () => {
     expect(layoutSpans([])).toEqual([]);
+  });
+});
+
+describe("a part that is switched off", () => {
+  it("takes its widgets with it", () => {
+    const off = { clinic: false, panel: true } as Parameters<typeof visibleWidgets>[2];
+    expect(visibleWidgets(["clinic_sales", "panel_waiting", "takings_today"], grantOf(true), off)).toEqual(["panel_waiting", "takings_today"]);
   });
 });
 

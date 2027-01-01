@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "./helpers/db";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
+import { EVERYWHERE } from "@/lib/branches/branches";
 import {
   batches,
   categories,
@@ -55,7 +57,7 @@ let analgesicId: string;
 let antibioticId: string;
 
 const ex = () => db as unknown as Executor;
-const range = () => ({ from: addDays(today(), -7), to: today() });
+const range = () => ({ scope: EVERYWHERE, from: addDays(today(), -7), to: today() });
 
 let paracetamolId: string;
 let amoxicillinId: string;
@@ -87,6 +89,7 @@ async function makeItem(opts: {
 
 async function stock(itemId: string, lot: string, qty: number, cost: number, supplier = supplierId) {
   const { batchId } = await receiveStock(ex(), {
+    branchId: MAIN_BRANCH_ID,
     itemId,
     lotNumber: lot,
     expiryDate: addDays(today(), 300),
@@ -173,12 +176,14 @@ beforeAll(async () => {
   ibuprofenBatchId = await stock(ibuprofenId, "I-1", 20, 700, slowSupplierId);
 
   await commitSale(ex(), {
+    branchId: MAIN_BRANCH_ID,
     actorId: cashierId,
     lines: [{ itemId: paracetamolId, qty: 10, unitPrice: 1_000 }],
     paymentMethod: "tunai",
   });
 
   const amoxSale = await commitSale(ex(), {
+    branchId: MAIN_BRANCH_ID,
     actorId: otherCashierId,
     lines: [{ itemId: amoxicillinId, qty: 5, unitPrice: 2_000 }],
     paymentMethod: "qris",
@@ -197,6 +202,7 @@ beforeAll(async () => {
   });
 
   const voided = await commitSale(ex(), {
+    branchId: MAIN_BRANCH_ID,
     actorId: cashierId,
     lines: [{ itemId: vitaminId, qty: 4, unitPrice: 5_000 }],
     paymentMethod: "tunai",
@@ -317,7 +323,7 @@ describe("margin", () => {
 
 describe("valuation", () => {
   it("values only what is actually sellable, at what it cost", async () => {
-    const rows = await valuationByCategory(ex());
+    const rows = await valuationByCategory(ex(), EVERYWHERE);
     const antibiotik = rows.find((row) => row.name === "Antibiotik");
 
     // 200 received less 5 sold = 195 on hand at Rp 900. The two returned units
@@ -327,7 +333,7 @@ describe("valuation", () => {
   });
 
   it("arranges the same money by how long there is to sell it", async () => {
-    const buckets = await valuationByExpiry(ex(), today());
+    const buckets = await valuationByExpiry(ex(), EVERYWHERE, today());
 
     // Everything in the fixture expires in 300 days except the disposed batch,
     // which no longer holds anything.
@@ -388,7 +394,7 @@ describe("supplier history", () => {
 
 describe("date windows", () => {
   it("excludes anything outside the range", async () => {
-    const lastMonth = { from: addDays(today(), -60), to: addDays(today(), -31) };
+    const lastMonth = { scope: EVERYWHERE, from: addDays(today(), -60), to: addDays(today(), -31) };
     const summary = await salesSummary(ex(), lastMonth);
 
     expect(summary.revenue).toBe(0);
@@ -461,7 +467,7 @@ describe("movement reporting", () => {
   });
 
   it("counts nothing outside the window", async () => {
-    const past = { from: addDays(today(), -30), to: addDays(today(), -10) };
+    const past = { scope: EVERYWHERE, from: addDays(today(), -30), to: addDays(today(), -10) };
     expect(await movementTotalsByItem(ex(), past)).toEqual([]);
     expect((await movementLedger(ex(), past)).rows).toEqual([]);
   });

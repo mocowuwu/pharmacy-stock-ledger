@@ -1,7 +1,8 @@
 import { can, type Grant, type Permission } from "@/lib/auth/permissions";
+import type { ModuleFlags, ModuleKey } from "@/lib/catalogue/modules";
 
 /**
- * The Beranda widget catalogue, and the rules for turning an account's saved
+ * The dashboard widget catalogue, and the rules for turning an account's saved
  * layout into what it actually sees.
  *
  * Pure on purpose (no database, no session): the same split as `src/lib/stock`.
@@ -14,6 +15,17 @@ import { can, type Grant, type Permission } from "@/lib/auth/permissions";
 
 export const WIDGETS = [
   "panel_waiting",
+  "clinic_productivity",
+  "clinic_sales",
+  "clinic_types",
+  "clinic_benchmarks",
+  "clinic_leaderboard",
+  "clinic_counts",
+  "clinic_retention",
+  "clinic_visits",
+  "appointments_today",
+  "birthdays",
+  "attendance_today",
   "alerts_summary",
   "takings_today",
   "sales_period",
@@ -42,6 +54,17 @@ export type WidgetKey = (typeof WIDGETS)[number];
  */
 export const WIDGET_PERMISSION: Record<WidgetKey, Permission> = {
   panel_waiting: "panel.approve",
+  clinic_productivity: "clinic.reports",
+  clinic_sales: "clinic.reports",
+  clinic_types: "clinic.reports",
+  clinic_benchmarks: "clinic.reports",
+  clinic_leaderboard: "clinic.reports",
+  clinic_counts: "clinic.reports",
+  clinic_retention: "clinic.reports",
+  clinic_visits: "clinic.reports",
+  appointments_today: "clinic.view",
+  birthdays: "clinic.clients",
+  attendance_today: "attendance.view",
   alerts_summary: "alerts.view",
   takings_today: "sales.create",
   sales_period: "sales.create",
@@ -58,55 +81,81 @@ export const WIDGET_PERMISSION: Record<WidgetKey, Permission> = {
   catalogue_counts: "items.view",
 };
 
+/** A widget about a part of the program the owner can switch off goes with it. */
+export const WIDGET_MODULE: Partial<Record<WidgetKey, ModuleKey>> = {
+  panel_waiting: "panel",
+  clinic_productivity: "clinic",
+  clinic_sales: "clinic",
+  clinic_types: "clinic",
+  clinic_benchmarks: "clinic",
+  clinic_leaderboard: "clinic",
+  clinic_counts: "clinic",
+  clinic_retention: "clinic",
+  clinic_visits: "clinic",
+  appointments_today: "clinic",
+  birthdays: "clinic",
+};
+
+/** How many of a row's four columns. */
+export type Span = 1 | 2 | 3 | 4;
+
 /**
  * How much of the row a widget takes where the dashboard is wide enough for
- * two columns. Below that every widget is a full row, whatever it says here.
+ * four columns. A narrower screen gives it less, down to the whole width.
  */
-export const WIDGET_SIZE: Record<WidgetKey, "full" | "half"> = {
-  panel_waiting: "full",
-  alerts_summary: "full",
-  takings_today: "full",
-  sales_period: "full",
-  sales_chart: "full",
-  busy_hours: "half",
-  top_products: "half",
-  payment_mix: "half",
-  cashier_sales: "half",
-  expiry_calendar: "half",
-  stock_health: "half",
-  alerts_worklist: "half",
-  recent_sales: "half",
-  money_overview: "full",
-  catalogue_counts: "full",
+export const WIDGET_SIZE: Record<WidgetKey, Span> = {
+  panel_waiting: 4,
+  clinic_productivity: 1,
+  clinic_sales: 2,
+  clinic_types: 1,
+  clinic_benchmarks: 1,
+  clinic_leaderboard: 1,
+  clinic_counts: 2,
+  clinic_retention: 2,
+  clinic_visits: 2,
+  appointments_today: 2,
+  birthdays: 2,
+  attendance_today: 2,
+  alerts_summary: 4,
+  takings_today: 4,
+  sales_period: 4,
+  sales_chart: 4,
+  busy_hours: 2,
+  top_products: 2,
+  payment_mix: 2,
+  cashier_sales: 2,
+  expiry_calendar: 2,
+  stock_health: 2,
+  alerts_worklist: 2,
+  recent_sales: 2,
+  money_overview: 4,
+  catalogue_counts: 4,
 };
 
 /**
- * Lays the visible widgets out in rows of two halves or one full.
+ * Lays the visible widgets out in rows of four columns.
  *
- * A half with no partner -- the next widget is full-width, or there is none --
- * is widened to the whole row instead of sitting beside a hole. Worked out
- * here rather than left to the grid, because which widgets survive depends on
- * the account's permissions and a cashier's dashboard must not look like the
- * owner's with pieces missing.
+ * The last widget of a row that has room left over -- the next one does not
+ * fit, or there is none -- is widened to the end of the row instead of sitting
+ * beside a hole. Worked out here rather than left to the grid, because which
+ * widgets survive depends on the account's permissions and a cashier's
+ * dashboard must not look like the owner's with pieces missing.
  */
-export function layoutSpans(layout: readonly WidgetKey[]): Array<{ key: WidgetKey; wide: boolean }> {
-  const placed: Array<{ key: WidgetKey; wide: boolean }> = [];
-  let pending: number | null = null;
-
+export function layoutSpans(layout: readonly WidgetKey[]): Array<{ key: WidgetKey; span: Span }> {
+  const placed: Array<{ key: WidgetKey; span: Span }> = [];
+  let used = 0;
+  const close = () => {
+    const last = placed.at(-1);
+    if (last && used > 0) last.span = (last.span + 4 - used) as Span;
+    used = 0;
+  };
   for (const key of layout) {
-    if (WIDGET_SIZE[key] === "full") {
-      if (pending !== null) placed[pending]!.wide = true;
-      pending = null;
-      placed.push({ key, wide: true });
-    } else if (pending === null) {
-      pending = placed.length;
-      placed.push({ key, wide: false });
-    } else {
-      pending = null;
-      placed.push({ key, wide: false });
-    }
+    const span = WIDGET_SIZE[key];
+    if (used + span > 4) close();
+    placed.push({ key, span });
+    used = (used + span) % 4;
   }
-  if (pending !== null) placed[pending]!.wide = true;
+  close();
   return placed;
 }
 
@@ -159,7 +208,13 @@ export function resolveLayout(stored: unknown): WidgetKey[] {
   return [...seen];
 }
 
-/** The layout, in order, minus whatever this account may not see. */
-export function visibleWidgets(layout: readonly WidgetKey[], grant: Grant): WidgetKey[] {
-  return layout.filter((key) => can(grant, WIDGET_PERMISSION[key]));
+/**
+ * The layout, in order, minus whatever this account may not see and, given the
+ * switches, whatever belongs to a part that is switched off.
+ */
+export function visibleWidgets(layout: readonly WidgetKey[], grant: Grant, flags?: ModuleFlags): WidgetKey[] {
+  return layout.filter((key) => {
+    const part = WIDGET_MODULE[key];
+    return can(grant, WIDGET_PERMISSION[key]) && (!flags || !part || flags[part]);
+  });
 }

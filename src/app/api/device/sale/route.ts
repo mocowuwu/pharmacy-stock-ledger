@@ -34,6 +34,8 @@ export async function POST(request: Request) {
   const token = request.headers.get(TILL_SESSION_HEADER) ?? "";
   const session = token ? await resolveSession(token) : null;
   if (!session || session.user.mustChangePassword) return fail(request, 401, "session_ended");
+  // Taken off this clinic since they signed in: signing in again shows them what they may still do.
+  if (!session.branches.some((branch) => branch.id === auth.device.branchId)) return fail(request, 401, "session_ended");
 
   const parsed = Body.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return fail(request, 400, "bad_request");

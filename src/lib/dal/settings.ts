@@ -2,6 +2,7 @@ import "server-only";
 
 import { cache } from "react";
 import { and, desc, eq, gte, isNull, lt, lte, or } from "drizzle-orm";
+import { z } from "zod";
 import { getDb } from "@/db";
 import { settings, taxRates } from "@/db/schema";
 import { assertPermission, requireSession } from "./session";
@@ -10,6 +11,7 @@ import { addDays, adoptPharmacyTimezone, today } from "@/lib/format/date";
 import { refusalToSaveSettings } from "@/lib/accounts/rules";
 import { isKnownTimezone } from "@/lib/format/timezones";
 import { verifyMail } from "@/lib/digest/send";
+import { settingsRow } from "@/lib/settings-row";
 
 /**
  * The single settings row.
@@ -23,9 +25,7 @@ import { verifyMail } from "@/lib/digest/send";
 export const getSettings = cache(async () => {
   // The frame around the attendee's install page reads the pharmacy's name.
   await requireSession({ allowAttendee: true });
-  const db = await getDb();
-  const [row] = await db.select().from(settings).where(eq(settings.id, 1));
-  adoptPharmacyTimezone(row?.timezone);
+  const row = await settingsRow(await getDb());
 
   // The migration seeds this row, but a screen should not crash if it is
   // missing -- the defaults here match the column defaults.
@@ -52,6 +52,7 @@ export const getSettings = cache(async () => {
       lowStockCoverDays: 0,
       alertRules: null,
       allowReturnRestock: false,
+      allowNegativeStock: false,
       returnsEnabled: true,
       barcodesEnabled: true,
       narkotikaEnabled: false,
@@ -61,6 +62,7 @@ export const getSettings = cache(async () => {
       disposeEnabled: true,
       importEnabled: false,
       panelEnabled: false,
+      clinicEnabled: false,
       panelTaxDefault: false,
       panelApprovalRequired: false,
       businessTagline: null,
@@ -101,6 +103,7 @@ export type SettingsInput = {
   taxEnabled: boolean;
   taxMode: "inclusive" | "exclusive";
   allowReturnRestock: boolean;
+  allowNegativeStock: boolean;
   returnsEnabled: boolean;
   barcodesEnabled: boolean;
   narkotikaEnabled: boolean;
@@ -110,6 +113,7 @@ export type SettingsInput = {
   disposeEnabled: boolean;
   importEnabled: boolean;
   panelEnabled: boolean;
+  clinicEnabled: boolean;
   panelTaxDefault: boolean;
   panelApprovalRequired: boolean;
   digestEnabled: boolean;
@@ -166,6 +170,7 @@ export async function updateSettings(input: SettingsInput) {
       taxEnabled: input.taxEnabled,
       taxMode: input.taxMode,
       allowReturnRestock: input.allowReturnRestock,
+      allowNegativeStock: input.allowNegativeStock,
       returnsEnabled: input.returnsEnabled,
       barcodesEnabled: input.barcodesEnabled,
       narkotikaEnabled: input.narkotikaEnabled,
@@ -175,6 +180,7 @@ export async function updateSettings(input: SettingsInput) {
       disposeEnabled: input.disposeEnabled,
       importEnabled: input.importEnabled,
       panelEnabled: input.panelEnabled,
+      clinicEnabled: input.clinicEnabled,
       panelTaxDefault: input.panelTaxDefault,
       panelApprovalRequired: input.panelApprovalRequired,
       digestEnabled: input.digestEnabled,
@@ -210,6 +216,36 @@ export async function updateSettings(input: SettingsInput) {
   return { ok: true };
 }
 
+const words = (max: number) => z.string().max(max).nullable();
+/** What one screen of the clinic's settings may send: any of it, each the right kind of thing. */
+const settingsChange = z.object({
+  businessName: z.string().max(120), businessTagline: words(200), businessAddress: words(300), businessPhone: words(40), npwp: words(40), licenceNumber: words(80),
+  receiptLocale: z.enum(["id", "en"]), receiptFooter: words(300), timezone: z.string().max(60),
+  taxEnabled: z.boolean(), taxMode: z.enum(["inclusive", "exclusive"]), allowReturnRestock: z.boolean(), allowNegativeStock: z.boolean(),
+  returnsEnabled: z.boolean(), barcodesEnabled: z.boolean(), narkotikaEnabled: z.boolean(), suppliersEnabled: z.boolean(), categoriesEnabled: z.boolean(),
+  countsEnabled: z.boolean(), disposeEnabled: z.boolean(), importEnabled: z.boolean(), panelEnabled: z.boolean(), clinicEnabled: z.boolean(),
+  panelTaxDefault: z.boolean(), panelApprovalRequired: z.boolean(),
+  digestEnabled: z.boolean(), digestEmail: words(200), digestHour: z.number(),
+  smtpHost: words(200), smtpPort: z.number(), smtpUser: words(200), smtpPassword: words(500), smtpFrom: words(200), smtpSecure: z.boolean(),
+}).partial();
+
+/**
+ * Some of the settings, changed from the clinic, where each subject has a page
+ * of its own. The rest is written back as it stands, through the one function
+ * that may write any of it.
+ */
+export async function changeSettings(input: Partial<SettingsInput>) {
+  await assertPermission("settings.manage");
+  const parsed = settingsChange.safeParse(input);
+  if (!parsed.success) throw new SettingsError("invalid_settings");
+  const now = await getSettings();
+  return updateSettings({
+    ...now, receiptLocale: now.receiptLocale as SettingsInput["receiptLocale"], taxMode: now.taxMode as SettingsInput["taxMode"],
+    // Never read back out: blank means the stored one stays.
+    smtpPassword: null, ...parsed.data,
+  });
+}
+
 /* --------------------------------------------------------------- tax rates */
 
 export async function listTaxRates() {
@@ -227,8 +263,11 @@ export async function listTaxRates() {
  */
 export async function effectiveTaxRate(on: string = today()) {
   await assertPermission("settings.manage");
-  const db = await getDb();
+  return rateOn(on);
+}
 
+async function rateOn(on: string) {
+  const db = await getDb();
   const [rate] = await db
     .select()
     .from(taxRates)
@@ -242,6 +281,14 @@ export async function effectiveTaxRate(on: string = today()) {
     .limit(1);
 
   return rate ?? null;
+}
+
+/** The PPN a sale made now carries, for whoever is at a till; null when none is charged. */
+export async function taxNow(): Promise<{ mode: "inclusive" | "exclusive"; rateBps: number } | null> {
+  await assertPermission("sales.create");
+  const { taxEnabled, taxMode } = await getSettings();
+  const rate = taxEnabled ? await rateOn(today()) : null;
+  return rate && { mode: taxMode, rateBps: rate.rateBps };
 }
 
 /**

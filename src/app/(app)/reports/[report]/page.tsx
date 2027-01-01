@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 import { requirePermission } from "@/lib/dal/session";
+import { reportPlace } from "@/lib/dal/branches";
 import { getSettings } from "@/lib/dal/settings";
 import { can } from "@/lib/auth/permissions";
 import {
@@ -17,7 +18,7 @@ import { PageHeader } from "@/components/ui";
 import { NavIcon } from "@/components/Sidebar";
 import { formatDate, formatDateTime } from "@/lib/format/date";
 import { isUuid } from "@/lib/format/ids";
-import { PrintLetterhead, RangePicker, ReportActions } from "../RangePicker";
+import { ClinicFilter, PrintLetterhead, RangePicker, ReportActions } from "../RangePicker";
 import { SalesReport } from "../_reports/Sales";
 import { MovementsReport } from "../_reports/Movements";
 import { MarginReport } from "../_reports/Margin";
@@ -47,7 +48,7 @@ export default async function ReportPage({
   const t = await getTranslations();
   const query = await searchParams;
   const locale = session.user.locale;
-  const settings = await getSettings();
+  await getSettings();
 
   const range = resolveRange({
     preset: typeof query.preset === "string" ? query.preset : undefined,
@@ -62,8 +63,10 @@ export default async function ReportPage({
   const siblings = REPORTS.filter((slug) => can(session.grant, REPORT_PERMISSION[slug]));
   const period = `${formatDate(range.from, locale)} — ${formatDate(range.to, locale)}`;
   const previous = previousRange(range);
-  const periodQuery =
-    range.preset === "custom" ? `from=${range.from}&to=${range.to}` : `preset=${range.preset}`;
+  // Whose figures: the clinic that is open until another, or all of them, is chosen.
+  const place = await reportPlace(typeof query.clinic === "string" ? query.clinic : null);
+  const { clinic } = place;
+  const periodQuery = `${range.preset === "custom" ? `from=${range.from}&to=${range.to}` : `preset=${range.preset}`}${clinic ? `&clinic=${clinic}` : ""}`;
 
   return (
     <>
@@ -72,9 +75,9 @@ export default async function ReportPage({
       <style>{`@media print { @page { size: A4 portrait; margin: 12mm 11mm; } body { font-size: 10pt !important; } }`}</style>
 
       <PrintLetterhead
-        business={settings.businessName || t("app.name")}
-        address={settings.businessAddress}
-        title={t(`reports.nav.${report}`)}
+        business={place.business || t("app.name")}
+        address={place.address}
+        title={[t(`reports.nav.${report}`), place.all && t("clinic.branch.all")].filter(Boolean).join(" · ")}
         period={dated ? period : t("reports.valuation.asOf", { date: formatDate(new Date(), locale) })}
         printedBy={t("reports.printedBy", {
           name: session.user.fullName,
@@ -92,7 +95,7 @@ export default async function ReportPage({
               from={range.from}
               to={range.to}
               preset={range.preset}
-              extra={{ item: itemId }}
+              extra={{ item: itemId, clinic: clinic ?? undefined }}
             />
           }
         />
@@ -139,27 +142,29 @@ export default async function ReportPage({
               ? `${formatDate(previous.from, locale)} — ${formatDate(previous.to, locale)}`
               : undefined
           }
-          extra={{ item: itemId }}
+          extra={{ item: itemId, clinic: clinic ?? undefined }}
         />
       )}
 
-      {report === "sales" && <SalesReport range={range} locale={locale} />}
+      <ClinicFilter
+        basePath={`/reports/${report}`} place={place}
+        keep={{ item: itemId, ...(dated && (range.preset === "custom" ? { from: range.from, to: range.to } : { preset: range.preset })) }}
+      />
+
+      {report === "sales" && <SalesReport range={range} locale={locale} clinic={clinic} />}
       {report === "movements" && (
         <MovementsReport
           range={range}
           locale={locale}
+          clinic={clinic}
           itemId={itemId}
-          query={
-            range.preset === "custom"
-              ? { from: range.from, to: range.to }
-              : { preset: range.preset }
-          }
+          query={{ ...(range.preset === "custom" ? { from: range.from, to: range.to } : { preset: range.preset }), ...(clinic && { clinic }) }}
         />
       )}
-      {report === "margin" && <MarginReport range={range} locale={locale} />}
-      {report === "valuation" && <ValuationReport locale={locale} />}
-      {report === "expiry" && <ExpiryReport range={range} locale={locale} />}
-      {report === "suppliers" && <SuppliersReport range={range} locale={locale} />}
+      {report === "margin" && <MarginReport range={range} locale={locale} clinic={clinic} />}
+      {report === "valuation" && <ValuationReport locale={locale} clinic={clinic} />}
+      {report === "expiry" && <ExpiryReport range={range} locale={locale} clinic={clinic} />}
+      {report === "suppliers" && <SuppliersReport range={range} locale={locale} clinic={clinic} />}
     </>
   );
 }

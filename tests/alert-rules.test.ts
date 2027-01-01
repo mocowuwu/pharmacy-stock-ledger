@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, violatedConstraint, type TestDb } from "./helpers/db";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import { alerts, items, settings, suppliers, users } from "@/db/schema";
 import type { Database } from "@/db/client";
 import { runAlertJob } from "@/lib/alerts/job";
@@ -36,6 +37,7 @@ async function makeItem(code: string, reorderPoint: number) {
 
 async function stock(itemId: string, lot: string, qty: number, days = 400) {
   await receiveStock(ex() as unknown as Executor, {
+    branchId: MAIN_BRANCH_ID,
     itemId, lotNumber: lot, expiryDate: addDays(today(), days),
     supplierId, receivedDate: today(), qty, unitCost: 1_000,
     performedBy: userId,
@@ -199,6 +201,7 @@ describe("the job follows the rules", () => {
     // 60 sold today: two a day over the 30-day window, 40 left = 20 days.
     await db.transaction(async (tx) =>
       commitSale(tx as unknown as Database, {
+        branchId: MAIN_BRANCH_ID,
         actorId: userId,
         lines: [{ itemId, qty: 60, unitPrice: 1_000 }],
         paymentMethod: "tunai",

@@ -1,3 +1,4 @@
+import { paperOf } from "@/lib/dal/branches";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { isUuid } from "@/lib/format/ids";
@@ -30,7 +31,8 @@ export default async function SaleDetailPage({
   // decide whether they are possible. A return already booked still appears
   // below, and /sales/[id]/return still works if somebody has the link.
   const settings = await getSettings();
-  const mayReturn = can(session.grant, "sales.return") && settings.returnsEnabled;
+  // The products half of a clinic ticket is refunded and voided on the ticket.
+  const mayReturn = can(session.grant, "sales.return") && settings.returnsEnabled && !sale.ticketId;
   // Only ask when the answer can matter: a cashier without the permission
   // never sees the card, so there is nothing to count for them.
   const returnable = mayReturn ? await returnableUnits(id) : 0;
@@ -64,6 +66,7 @@ export default async function SaleDetailPage({
               {t("sales.offlineNotice", { number: sale.offlineNumber })}
             </Alert>
           )}
+          {sale.ticketId && <Alert tone="notice">{t("errors.sale_on_clinic_ticket")}</Alert>}
           {sale.status === "voided" && (
             <Alert tone="warning">
               {t("sales.voidedNotice", { reason: sale.voidReason ?? "" })}
@@ -80,7 +83,7 @@ export default async function SaleDetailPage({
       <Card tour="sale-receipt" className="mx-auto max-w-sm p-5 print:max-w-none print:border-0 print:shadow-none">
         <div className="text-center">
           <div className="font-semibold">
-            {settings.businessName || t("app.name")}
+            {(await paperOf(sale.branchId)).business || t("app.name")}
           </div>
           <div className="tabular mt-1 text-xs text-muted">{sale.saleNumber}</div>
           {sale.offlineNumber && (
@@ -104,7 +107,7 @@ export default async function SaleDetailPage({
                     {line.qty} {line.unit} × {formatMoney(line.unitPrice)}
                   </div>
                   <div className="font-mono text-xs text-faint">
-                    {line.lotNumber ?? "—"} · {formatExpiry(line.expiryDate, locale)}
+                    {line.unbooked ? t("sell.noBatch") : `${line.lotNumber ?? "—"} · ${formatExpiry(line.expiryDate, locale)}`}
                   </div>
                 </td>
                 <td className="tabular py-1.5 text-right whitespace-nowrap">
@@ -210,6 +213,7 @@ export default async function SaleDetailPage({
 
         {sale.status === "completed" &&
           can(session.grant, "sales.void") &&
+          !sale.ticketId &&
           refunds.length === 0 && (
           <Card className="p-5" tour="sale-void">
             <h2 className="mb-3 font-medium">{t("sales.void")}</h2>

@@ -5,6 +5,7 @@ import { ts } from "./columns";
 import { items } from "./catalog";
 import { batches } from "./stock";
 import { users } from "./users";
+import { branchId } from "./branches";
 
 /**
  * Alerts are persisted rather than computed on every page load. The ledger
@@ -30,6 +31,9 @@ export const alerts = pgTable(
     /** Null for item-level alerts such as out-of-stock. */
     batchId: uuid("batch_id").references(() => batches.id, { onDelete: "cascade" }),
 
+    /** Whose shelf it is about. */
+    branchId: branchId(),
+
     status: alertStatus("status").notNull().default("open"),
 
     /** Type-specific detail: days out of stock, value at risk, quantity affected. */
@@ -50,7 +54,7 @@ export const alerts = pgTable(
     resolvedAt: ts("resolved_at"),
   },
   (t) => [
-    // One live alert per type per subject, so a job run refreshes an existing
+    // One live alert per type per subject per shelf, so a job run refreshes an existing
     // alert instead of accumulating duplicates and resetting `firstSeenAt`.
     //
     // The batch id is coalesced to a sentinel because Postgres treats NULLs as
@@ -60,6 +64,7 @@ export const alerts = pgTable(
       .on(
         t.type,
         t.itemId,
+        t.branchId,
         sql`coalesce(${t.batchId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
       )
       .where(sql`${t.status} <> 'resolved'`),

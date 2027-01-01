@@ -3,10 +3,13 @@ import { requireSession } from "@/lib/dal/session";
 import { canAny, type Permission } from "@/lib/auth/permissions";
 import { cookies } from "next/headers";
 import { SidebarNav, SignOutIcon, type NavEntry, type NavGroup } from "@/components/Sidebar";
+import { ClinicGuard, ClinicSelect } from "@/components/ClinicSwitch";
 import { SidebarShell } from "@/components/SidebarShell";
 import { SIDEBAR_COOKIE } from "@/lib/ui/sidebar";
 import { alertBadge } from "@/lib/dal/alerts";
+import { clinicChoices } from "@/lib/dal/branches";
 import { getSettings } from "@/lib/dal/settings";
+import { hasOtherShelves, incomingTransfers } from "@/lib/dal/transfers";
 import { MAKER } from "@/lib/brand";
 import { MODULE_NAV, moduleFlags, type ModuleKey } from "@/lib/catalogue/modules";
 import { TutorialLauncher, TutorialProvider } from "@/components/Tutorial";
@@ -34,6 +37,8 @@ const NAV: Array<{
   // Orders the pharmacy places for doctors are sold, so the entry sits with selling,
   // directly under the till, and not with the stock screens: it never touches stock.
   { key: "panel", href: "/panel", group: "sales", permissions: ["panel.view"] },
+  // Its own area with its own menu; the way back is in that menu.
+  { key: "clinic", href: "/clinic", group: "home", permissions: ["clinic.view"] },
   { key: "sales", href: "/sales", group: "sales", permissions: ["sales.create"] },
   { key: "returns", href: "/returns", group: "sales", permissions: ["sales.return"] },
   { key: "items", href: "/items", group: "stock", permissions: ["items.view"] },
@@ -41,6 +46,8 @@ const NAV: Array<{
   { key: "alerts", href: "/alerts", group: "stock", permissions: ["alerts.view"] },
   { key: "counts", href: "/counts", group: "stock", permissions: ["stock.count"] },
   { key: "dispose", href: "/dispose", group: "stock", permissions: ["stock.dispose"] },
+  // Only where there is a second shelf to send to.
+  { key: "transfers", href: "/transfers", group: "stock", permissions: ["stock.transfer"] },
   // Reports appears for anyone holding either half of the split: a manager may
   // be able to see what sold without being able to see what it cost.
   { key: "reports", href: "/reports", group: "records", permissions: ["reports.sales", "reports.financial"] },
@@ -70,11 +77,15 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
   // the difference between a courtesy and a control.
   const settings = await getSettings();
   const flags = moduleFlags(settings);
-  const hidden = new Set(
+  const hidden = new Set<string>(
     (Object.keys(MODULE_NAV) as ModuleKey[])
       .filter((module) => !flags[module])
       .flatMap((module) => MODULE_NAV[module] ?? []),
   );
+
+  const moves = session.user.kind !== "attendee" && canAny(session.grant, ["stock.transfer"]) && (await hasOtherShelves());
+  if (!moves) hidden.add("transfers");
+  const incoming = moves ? await incomingTransfers() : 0;
 
   // An attendee's account is for the Confi-D app: the website offers them the
   // app and nothing else.
@@ -89,7 +100,7 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
     href: entry.href,
     group: entry.group,
     label: t(`nav.${entry.key}`),
-    hint: t(`nav.hints.${entry.key}`),
+    hint: entry.key === "transfers" && incoming > 0 ? t("transfers.waiting", { count: incoming }) : t(`nav.hints.${entry.key}`),
   }));
 
   // A number on the Alerts entry is what makes the menu answer "is anything
@@ -104,6 +115,9 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
   };
 
   const businessName = settings.businessName || t("app.name");
+  const places = session.user.kind === "attendee" ? { open: "", clinics: [] } : await clinicChoices();
+  // Which clinic stands where the tagline would: stock and sales here are that one's.
+  const here = places.clinics.find((c) => c.id === places.open)?.name;
   // Read here so the first paint is already the width the person chose.
   const collapsedInitially = (await cookies()).get(SIDEBAR_COOKIE)?.value === "1";
 
@@ -116,7 +130,8 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
 
   return (
     <TutorialProvider
-      chapters={entries}
+      // The clinic is another layout: a tour that walked into it would end there.
+      chapters={entries.filter((entry) => entry.key !== "clinic")}
       isOwner={session.user.isOwner}
       seen={session.user.tutorialSeenAt !== null}
       onSeen={markTutorialSeenAction}
@@ -152,12 +167,12 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
                 )}
               </span>
               <span className="mt-0.5 block truncate text-xs text-sidebar-muted">
-                {settings.businessTagline || t("app.tagline")}
+                {here ?? (settings.businessTagline || t("app.tagline"))}
               </span>
             </span>
           </div>
         }
-        mobileTitle={businessName}
+        mobileTitle={here ?? businessName}
         mobileActions={<TutorialLauncher variant="compact" />}
         sidebar={
           <>
@@ -177,6 +192,7 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
             />
 
             <div className="mt-3 shrink-0 border-t border-sidebar-rule px-3 pt-3 md:group-data-[collapsed=true]/side:px-2.5">
+              {places.clinics.length > 0 && <><ClinicSelect {...places} /><ClinicGuard {...places} /></>}
               <div
                 title={session.user.fullName}
                 className="flex items-center gap-3 rounded-xl bg-sidebar-hover/60 px-3 py-2.5 md:group-data-[collapsed=true]/side:justify-center md:group-data-[collapsed=true]/side:bg-transparent md:group-data-[collapsed=true]/side:px-0"

@@ -3,6 +3,7 @@ import "server-only";
 import { and, asc, eq, ne, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { alerts, batches, items, users } from "@/db/schema";
+import { onMyShelves } from "./branches";
 import { assertPermission } from "./session";
 import { recordAudit } from "@/lib/audit";
 import { runAlertJob } from "@/lib/alerts/job";
@@ -20,7 +21,7 @@ export type AlertRow = Awaited<ReturnType<typeof listAlerts>>[number];
 export async function listAlerts(
   filter: { type?: AlertType; severity?: AlertSeverity; limit?: number } = {},
 ) {
-  await assertPermission("alerts.view");
+  const { branch } = await assertPermission("alerts.view");
   const db = await getDb();
 
   return db
@@ -48,6 +49,7 @@ export async function listAlerts(
     .leftJoin(users, eq(users.id, alerts.acknowledgedBy))
     .where(
       and(
+        eq(alerts.branchId, branch.shelfId),
         LIVE,
         filter.type ? eq(alerts.type, filter.type) : undefined,
         filter.severity ? eq(alerts.severity, filter.severity) : undefined,
@@ -59,13 +61,13 @@ export async function listAlerts(
 
 /** Counts for the dashboard tiles, in one query rather than one per tile. */
 export async function alertCounts() {
-  await assertPermission("alerts.view");
+  const { branch } = await assertPermission("alerts.view");
   const db = await getDb();
 
   const rows = await db
     .select({ type: alerts.type, n: sql<number>`count(*)::int` })
     .from(alerts)
-    .where(LIVE)
+    .where(and(eq(alerts.branchId, branch.shelfId), LIVE))
     .groupBy(alerts.type);
 
   const counts: Record<string, number> = {};
@@ -78,7 +80,7 @@ export async function alertCounts() {
  * badge can go red for expired stock and stay amber for a low shelf.
  */
 export async function alertBadge() {
-  await assertPermission("alerts.view");
+  const { branch } = await assertPermission("alerts.view");
   const db = await getDb();
 
   const [row] = await db
@@ -87,7 +89,7 @@ export async function alertBadge() {
       critical: sql<number>`count(*) filter (where ${alerts.severity} = 'critical')::int`,
     })
     .from(alerts)
-    .where(LIVE);
+    .where(and(eq(alerts.branchId, branch.shelfId), LIVE));
 
   return { total: row?.total ?? 0, critical: row?.critical ?? 0 };
 }
@@ -109,7 +111,7 @@ export async function acknowledgeAlert(alertId: string, note?: string) {
       acknowledgedAt: new Date(),
       acknowledgeNote: note?.trim() || null,
     })
-    .where(and(eq(alerts.id, alertId), ne(alerts.status, "resolved")))
+    .where(and(eq(alerts.id, alertId), onMyShelves(session, alerts.branchId), ne(alerts.status, "resolved")))
     .returning({ id: alerts.id, type: alerts.type });
 
   if (updated) {
@@ -142,7 +144,7 @@ export async function snoozeAlert(alertId: string, days: number) {
   const [alert] = await db
     .select({ type: alerts.type, severity: alerts.severity })
     .from(alerts)
-    .where(eq(alerts.id, alertId))
+    .where(and(eq(alerts.id, alertId), onMyShelves(session, alerts.branchId)))
     .limit(1);
   if (!alert) throw new AlertError("alert_not_found");
 

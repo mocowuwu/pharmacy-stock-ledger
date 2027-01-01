@@ -40,6 +40,7 @@ import { openCount, postCount, recordCount } from "../src/lib/stock/count";
 import { runAlertJob } from "../src/lib/alerts/job";
 import { addDays, today } from "../src/lib/format/date";
 import { codePrefix, nextCode } from "../src/lib/catalogue/code";
+import { MAIN_BRANCH_ID } from "../src/lib/branches/ids";
 import type { DrugClass, DosageForm } from "../src/lib/catalogue/enums";
 
 type Demo = {
@@ -359,6 +360,7 @@ async function main() {
     // Goes through the ledger, so these batches are as accountable as any
     // booked in by hand.
     await receiveStock(db, {
+      branchId: MAIN_BRANCH_ID,
       itemId: id,
       lotNumber: s.lot,
       expiryDate: addDays(today(), s.daysToExpiry),
@@ -392,6 +394,7 @@ async function main() {
     if (lines.length === 0) continue;
     const result = await db.transaction((tx) =>
       commitSale(tx, {
+        branchId: MAIN_BRANCH_ID,
         actorId: owner.id,
         actorIsPharmacist: owner.isPharmacist,
         lines,
@@ -455,7 +458,7 @@ async function main() {
   const vitamins = catId("Vitamin & Suplemen");
   if (vitamins) {
     const { countId } = await db.transaction((tx) =>
-      openCount(tx, { name: "Rak vitamin", categoryId: vitamins, actorId: owner.id }),
+      openCount(tx, { name: "Rak vitamin", categoryId: vitamins, actorId: owner.id, branchId: MAIN_BRANCH_ID }),
     );
     const lines = await db
       .select({ id: stockCountLines.id, expected: stockCountLines.expectedQty, lot: batches.lotNumber })

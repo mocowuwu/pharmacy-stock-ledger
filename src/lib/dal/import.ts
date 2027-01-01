@@ -19,14 +19,14 @@ export class ImportError extends Error {
 
 /** Parses and validates a spreadsheet without writing anything. */
 export async function previewImport(csvText: string): Promise<ImportPreview> {
-  await assertPermission("items.import");
+  const { branch } = await assertPermission("items.import");
   const db = await getDb();
 
   const { rows, error } = parseImportCsv(csvText);
   if (error) throw new ImportError(error);
   if (rows.length === 0) throw new ImportError("empty_file");
 
-  return validateImportRows(db, rows);
+  return validateImportRows(db, rows, branch.id);
 }
 
 /**
@@ -44,10 +44,11 @@ export async function commitImport(csvText: string) {
   if (rows.length === 0) throw new ImportError("empty_file");
 
   const { itemIds, batchIds, validRows } = await db.transaction(async (tx) => {
-    const preview = await validateImportRows(tx as unknown as typeof db, rows);
+    const preview = await validateImportRows(tx as unknown as typeof db, rows, session.branch.id);
     const result = await commitImportRows(
       tx as unknown as typeof db,
       session.user.id,
+      session.branch.id,
       preview.validRows,
     );
     return { ...result, validRows: preview.validRows };

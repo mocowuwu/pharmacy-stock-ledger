@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { movedTo } from "@/lib/ui/moved";
 import { SESSION_COOKIE, STALE_SESSION_PARAM } from "@/lib/auth/session";
 
 /**
@@ -14,6 +15,14 @@ import { SESSION_COOKIE, STALE_SESSION_PARAM } from "@/lib/auth/session";
  * questions is answered in the data access layer, next to the data.
  */
 const PUBLIC_PATHS = ["/login"];
+
+/**
+ * Open to anybody, signed in or not: the clinic's booking page and what hangs
+ * under it -- a client's own visit, a form to fill in, the front desk tablet.
+ * Whether any of it answers, and what a visitor may see or send, is decided in
+ * `src/lib/dal/clinic/online.ts` and `portal.ts`.
+ */
+const OPEN_PATHS = ["/book"];
 
 /**
  * A redirect to the address the client actually used.
@@ -40,6 +49,7 @@ function redirectTo(request: NextRequest, location: string): NextResponse {
 
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  if (OPEN_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`))) return NextResponse.next();
   const hasCookie = Boolean(request.cookies.get(SESSION_COOKIE)?.value);
   const isPublic = PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 
@@ -48,6 +58,11 @@ export function proxy(request: NextRequest) {
     const target = pathname !== "/" ? `/login?next=${encodeURIComponent(pathname)}` : "/login";
     return redirectTo(request, target);
   }
+
+  // The old interface's addresses. Only a page being opened moves; a form sent
+  // by a tab that was open before the update is answered where it was sent.
+  const moved = request.method === "GET" || request.method === "HEAD" ? movedTo(pathname) : null;
+  if (moved) return redirectTo(request, moved + request.nextUrl.search);
 
   // A page already looked the session up and found it dead: drop the cookie
   // and show the sign-in form, instead of sending it back to the page that

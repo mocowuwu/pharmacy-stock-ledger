@@ -86,6 +86,12 @@ export const settings = pgTable(
      */
     allowReturnRestock: boolean("allow_return_restock").notNull().default(false),
 
+    /**
+     * Lets the till sell what the books say is not there. The missing units are
+     * a debt (`stock_debts`) paid by the next stock to arrive. Off by default.
+     */
+    allowNegativeStock: boolean("allow_negative_stock").notNull().default(false),
+
     /*
      * Module switches.
      *
@@ -139,6 +145,13 @@ export const settings = pgTable(
     panelEnabled: boolean("panel_enabled").notNull().default(false),
 
     /**
+     * The clinic: appointments, clients and treatments, at `/clinic`. Off by
+     * default -- most pharmacies have no treatment room, and turning it on is
+     * when the business starts holding patients' data.
+     */
+    clinicEnabled: boolean("clinic_enabled").notNull().default(false),
+
+    /**
      * Whether a new Panel order starts with PPN on. Only meaningful once the
      * pharmacy charges PPN at all (`taxEnabled`); the order form can still switch
      * it per order, so this is a default and not a rule.
@@ -176,6 +189,13 @@ export const settings = pgTable(
     smtpFrom: text("smtp_from"),
     /** True for implicit TLS on 465; STARTTLS on 587 is negotiated either way. */
     smtpSecure: boolean("smtp_secure").notNull().default(false),
+
+    /**
+     * Whether each clinic keeps a list of its own -- clients, products, services,
+     * suppliers, offers -- instead of sharing one. Off until the owner asks for
+     * it; written only by `separateClinics` in `src/lib/branches/separate.ts`.
+     */
+    clinicsSeparate: boolean("clinics_separate").notNull().default(false),
 
     updatedBy: uuid("updated_by").references(() => users.id),
     updatedAt: ts("updated_at").notNull().defaultNow(),

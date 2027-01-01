@@ -75,6 +75,12 @@ const ICONS: Record<string, ReactNode> = {
       <path d="M6 7l1 12.2A1.8 1.8 0 0 0 8.8 21h6.4a1.8 1.8 0 0 0 1.8-1.8L18 7" />
     </>
   ),
+  transfers: (
+    <>
+      <path d="M4 8h15M15 4l4 4-4 4" />
+      <path d="M20 16H5M9 12l-4 4 4 4" />
+    </>
+  ),
   counts: (
     <>
       <rect x="4" y="3" width="16" height="18" rx="2" />
@@ -174,6 +180,12 @@ const ICONS: Record<string, ReactNode> = {
       <rect x="15" y="5" width="4" height="4" rx="0.5" />
       <rect x="5" y="15" width="4" height="4" rx="0.5" />
       <rect x="15" y="15" width="4" height="4" rx="0.5" />
+    </>
+  ),
+  clinic: (
+    <>
+      <rect x="4" y="5" width="16" height="15.5" rx="2" />
+      <path d="M4 9.5h16M8 3v4M16 3v4M12 12v5M9.5 14.5h5" />
     </>
   ),
   // Not menu entries: the Tutorials page's first two guides.

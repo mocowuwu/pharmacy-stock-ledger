@@ -1,7 +1,7 @@
+import { paperOf } from "@/lib/dal/branches";
 import { getTranslations } from "next-intl/server";
 import { panelExport } from "@/lib/dal/panel";
 import { AuthenticationError, getCurrentSession, PermissionError } from "@/lib/dal/session";
-import { getSettings } from "@/lib/dal/settings";
 import { csvFilename, csvHeaders, toCsv } from "@/lib/format/csv";
 import { formatDateTime } from "@/lib/format/date";
 import { buildXlsx } from "@/lib/format/xlsx";
@@ -38,9 +38,9 @@ export async function GET(request: Request) {
 
     if (url.searchParams.get("format") === "xlsx") {
       const session = await getCurrentSession();
-      const settings = await getSettings();
+      const paper = await paperOf();
       const sheets = workbook(model, {
-        business: settings.businessName || t("app.name"),
+        business: paper.business || t("app.name"),
         title: t("panel.title"),
         period: range.from === range.to ? range.from : `${range.from} — ${range.to}`,
         previous: null,

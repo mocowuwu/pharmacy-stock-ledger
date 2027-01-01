@@ -16,6 +16,8 @@ import { hashToken } from "@/lib/auth/password";
 import { ALL_PERMISSIONS } from "@/lib/auth/permissions";
 import { adoptPharmacyTimezone, today } from "@/lib/format/date";
 import { activeTax } from "@/lib/stock/sale";
+import { branchCard, mayOpen, shelfOf } from "@/lib/branches/branches";
+import { listedAt, ownFirst } from "@/lib/branches/separate";
 import {
   PASS_HOURS,
   type DeviceRole,
@@ -73,6 +75,8 @@ export async function registerDevice(
     appVersion: string;
     presentedToken: string | null;
     userId: string;
+    /** Where a phone set up for the first time stands. One already here stays where it is. */
+    branchId: string;
   },
 ): Promise<
   | { ok: true; device: DeviceRow; token: string | null; created: boolean }
@@ -121,6 +125,7 @@ export async function registerDevice(
         id: input.deviceId,
         name: input.name,
         role: input.role,
+        branchId: input.branchId,
         code,
         tokenHash: hashToken(token),
         appVersion: input.appVersion,
@@ -170,10 +175,17 @@ export async function permissionsOf(
   return rows.map((r) => r.permission).sort();
 }
 
+/**
+ * Somebody as the phone in front of them sees them. On a till that stands in a
+ * clinic they do not work at, they may not sell: it would come off that shelf.
+ */
 export async function deviceUser(
   db: Database,
   user: typeof users.$inferSelect,
+  device: Pick<DeviceRow, "role" | "branchId">,
 ): Promise<DeviceUser> {
+  const held = await permissionsOf(db, user);
+  const here = device.role !== "till" || (await mayOpen(db, user, device.branchId));
   return {
     id: user.id,
     username: user.username,
@@ -181,7 +193,7 @@ export async function deviceUser(
     locale: user.locale,
     isOwner: user.isOwner,
     isPharmacist: user.isPharmacist,
-    permissions: await permissionsOf(db, user),
+    permissions: here ? held : held.filter((permission) => permission !== "sales.create"),
     credentialStamp: credentialStamp(user.passwordHash),
   };
 }
@@ -236,12 +248,13 @@ export async function redeemHandoff(
 
 /* --------------------------------------------------------------- snapshot */
 
-export async function issuePass(db: Database, deviceId: string) {
+export async function issuePass(db: Database, device: Pick<DeviceRow, "id" | "branchId">) {
   const issuedAt = new Date();
   const [pass] = await db
     .insert(devicePasses)
     .values({
-      deviceId,
+      deviceId: device.id,
+      branchId: device.branchId,
       issuedAt,
       expiresAt: new Date(issuedAt.getTime() + PASS_HOURS * 3_600_000),
       maxSales: PASS_MAX_SALES,
@@ -281,7 +294,7 @@ export async function buildSnapshot(
       isTaxExempt: items.isTaxExempt,
     })
     .from(items)
-    .where(eq(items.status, "active"))
+    .where(and(eq(items.status, "active"), listedAt(items, device.branchId)))
     .orderBy(items.genericName);
 
   const batchRows = await db
@@ -293,12 +306,23 @@ export async function buildSnapshot(
       qty: batches.qtyRemaining,
     })
     .from(batches)
-    .where(and(eq(batches.status, "active"), gt(batches.qtyRemaining, 0)))
+    .where(
+      and(
+        // Its own clinic's shelf: a phone that carried another's would promise it.
+        eq(batches.branchId, await shelfOf(db, device.branchId)),
+        eq(batches.status, "active"),
+        gt(batches.qtyRemaining, 0),
+      ),
+    )
     .orderBy(batches.expiryDate);
 
   const barcodeRows = await db
     .select({ itemId: itemBarcodes.itemId, barcode: itemBarcodes.barcode })
-    .from(itemBarcodes);
+    .from(itemBarcodes)
+    .innerJoin(items, eq(items.id, itemBarcodes.itemId))
+    .where(listedAt(items, device.branchId))
+    // The clinic's own product first, for a code two of them carry.
+    .orderBy(ownFirst(items, device.branchId));
 
   const batchesByItem = new Map<string, SnapshotResponse["items"][number]["batches"]>();
   for (const b of batchRows) {
@@ -317,23 +341,26 @@ export async function buildSnapshot(
     ? await db.select().from(users).where(inArray(users.id, [...userIds]))
     : [];
 
-  const pass = await issuePass(db, device.id);
+  const card = await branchCard(db, device.branchId);
+  const pass = await issuePass(db, device);
   await db.update(devices).set({ lastSyncAt: new Date() }).where(eq(devices.id, device.id));
 
   return {
     serverTime: new Date().toISOString(),
     serverToday: on,
     settings: {
-      businessName: config?.businessName ?? "",
-      businessAddress: config?.businessAddress ?? null,
-      businessPhone: config?.businessPhone ?? null,
+      // The receipt is this clinic's: its own address and phone under the shared name.
+      businessName: card.name,
+      businessAddress: [card.branch, card.address].filter(Boolean).join(", ") || null,
+      businessPhone: card.phone,
       npwp: config?.npwp ?? null,
-      licenceNumber: config?.licenceNumber ?? null,
+      licenceNumber: card.licenceNumber,
       receiptFooter: config?.receiptFooter ?? null,
       receiptLocale: config?.receiptLocale ?? "id",
       timezone: config?.timezone ?? "Asia/Jakarta",
       currencyCode: config?.currencyCode ?? "IDR",
       currencyDecimals: config?.currencyDecimals ?? 0,
+      allowNegativeStock: config?.allowNegativeStock ?? false,
     },
     tax: tax ? { mode: tax.mode, rateBps: tax.rate.rateBps } : null,
     items: itemRows.map((item) => ({
@@ -342,7 +369,7 @@ export async function buildSnapshot(
       batches: batchesByItem.get(item.id) ?? [],
     })),
     users: await Promise.all(
-      userRows.map(async (u) => ({ ...(await deviceUser(db, u)), active: u.status === "active" })),
+      userRows.map(async (u) => ({ ...(await deviceUser(db, u, device)), active: u.status === "active" })),
     ),
     pass: {
       id: pass.id,

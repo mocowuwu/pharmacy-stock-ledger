@@ -72,6 +72,8 @@ export async function resetDemoData(confirmation: string) {
   await db.execute(sql`
     truncate table
       stock_movements, stock_adjustments, stock_count_lines, stock_counts,
+      stock_transfer_lines, stock_transfers,
+      stock_debt_fills, stock_debts,
       disposals, return_lines, returns, sale_lines, sales,
       history_sale_lines, history_imports,
       alerts, batches, item_barcodes, items, suppliers

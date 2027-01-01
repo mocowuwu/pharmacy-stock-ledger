@@ -2,8 +2,8 @@
 
 # Pharmacy Stock Ledger — working notes
 
-Inventory and dispensing for a single clinic pharmacy in Indonesia. Intended for
-live daily use, not a demo.
+Inventory and dispensing for a clinic pharmacy in Indonesia, one business with one
+or several clinics. Intended for live daily use, not a demo.
 
 **Design:** https://claude.ai/code/artifact/33cae6a2-5954-4f39-93a0-d6e83284d249
 **Plan:** `~/.claude/plans/indonesia-not-right-now-moonlit-adleman.md`
@@ -27,6 +27,9 @@ relax one without saying so explicitly.
   transactions do identically; the unique index then refuses the loser, and the
   cashier sees an opaque database error instead of a receipt. The advisory lock
   makes that a queue. Take it as late as possible, immediately before the insert.
+  Ask `seriesAt(column, clinic)` in the read: one series for the business, or one
+  for each clinic while they are kept separate. The unique indexes are on the
+  number *and* its clinic, so a number alone names a document only inside one.
 - **The name, description and timezone are the owner's, not the code's.** The
   sidebar, the sign-in screen and the receipt read `settings.businessName` and
   fall back to the i18n string only when it is blank. The timezone is any IANA
@@ -74,6 +77,14 @@ relax one without saying so explicitly.
 - **Sales go through `commitSale`** in `src/lib/stock/sale.ts`, which allocates
   every line before writing anything -- a shortfall on the last line must not
   leave earlier lines half-committed.
+- **Selling past the books is a debt, never a negative batch.** With
+  `settings.allowNegativeStock` on (off by default), the units no batch holds
+  become a sale line with no `batch_id` and a `stock_debts` row. On-hand is the
+  batches less what is owed, so a shelf reads minus. `applyMovement` pays open
+  debts, oldest first, out of any sellable stock that arrives, as ordinary sale
+  movements (`stock_debt_fills` says which batch paid). Never for psikotropika
+  or narkotika (`NEGATIVE_RESTRICTED_CLASSES`), and never while expired units
+  of the item are on the shelf. Such a line cannot be returned until it is paid.
 - **All stock changes go through `applyMovement`** in `src/lib/stock/ledger.ts`.
   Nothing else may write `batches.qty_remaining`. Receiving creates the batch
   holding nothing and fills it with a movement, so the ledger accounts for every
@@ -312,6 +323,235 @@ relax one without saying so explicitly.
   Approving a new phone retires the old one; that is what stops a colleague
   checking in for someone else.
 
+- **The clinic switch.** A new install has it off until the owner turns it on in
+  Settings. The 2.0.0 update turned it on for pharmacies already running, in
+  `0021_clinic_main`, so nobody updates into a hidden appointment book.
+- **The clinic is the app's main interface.** Sign-in lands there and every
+  screen is under `/clinic` (screens in `src/app/(clinic)/`, rules in
+  `src/lib/clinic/`, permissions and audit in `src/lib/dal/clinic/`), on the
+  pharmacy's accounts, sessions, remote access and settings row. The pharmacy's
+  old addresses are redirected by `movedTo` (`src/lib/ui/moved.ts`); its old
+  screens' code is still in `src/app/(app)/`, unreachable, so a change belongs
+  in the clinic's screen. Downloads (exports, templates, the APK) kept their
+  old addresses. The clinic's tables live in the Postgres schema
+  `clinic` (`src/db/schema/clinic*.ts`), so `scripts/lock-data-api.ts` covers
+  that schema too. The clinic switch in Settings means appointments and
+  treatments: off hides those, not the frame; the `clinic.*` permissions control
+  them. `clinic.view` alone
+  shows a person their own column, tickets and hours; everyone else's needs
+  `clinic.view_all`, and records, photos and form answers need
+  `clinic.records`, which no front desk template carries.
+- **An access level only writes a person's own permission list.** What is
+  checked is still the list. Saving a level rewrites it for everybody on it;
+  changing one person by hand takes them off the level. It needs
+  `users.manage`, and never reaches the owner. "Add Employee" goes through
+  `addLogin`: a real staff account, its password shown once.
+- **A clinic ticket never moves stock itself.** Products on it, and the
+  supplies a service uses up, go through `commitSale` and `applyMovement` when
+  the ticket closes, in the same transaction: expired stock is refused there as
+  at the till, and voiding the ticket goes back the same way. Selling a product
+  there also needs `sales.create`, and voiding a ticket that sold one also
+  needs `sales.void`. A purchase order (`ordering.ts`) is paper: what arrives
+  is booked in through `receiveStock`, and what is low is what the pharmacy's
+  alerts call low.
+- **The clinic does all of the pharmacy's stock work, and has no rules of its own
+  for it.** `/clinic/products` is a whole section: receiving, counts, write-offs,
+  alerts and their rules, categories, suppliers, imports, till sales, returns,
+  offline sales, Panel Apotek and the pharmacy's reports. Every screen is the
+  clinic's own, over the same `src/lib/dal/*` functions the pharmacy's screens
+  call -- a new rule goes there, never into a clinic action
+  (`clinic/stock-actions.ts`), or the two areas will disagree about one shelf.
+  What the person holds decides what the menu shows (`_ui/stock-menu.ts`).
+- **Products sold on a clinic ticket are given back on the ticket.** `voidSale` and
+  `createReturn` refuse a pharmacy sale that belongs to one
+  (`sale_on_clinic_ticket`), in both areas: undoing half of a ticket would leave
+  its payments, points and commission standing on goods that came back.
+- **A batch chosen at the clinic's checkout is kept on the ticket line**
+  (`batch_id`, `batch_reason`) and handed to `commitSale` when it closes. It must
+  still be sellable, needs a reason and `sales.batch_override`, and choosing the
+  one that expires first anyway stores nothing. A line somebody else was allowed
+  to put there survives an edit by a person who is not.
+- **A closed ticket is final about money.** It is voided with a reason, or part
+  of it refunded (`refunds.ts`): a record of its own, dated the day the money
+  went back, that also takes back what it was for. A ticket with a refund cannot
+  be voided. `closed.ts` may correct who did it, the time, the type, the tip and
+  the payment type, as correcting rows; never what was sold or for how much.
+  Payments, balances, points, gift cards and package visits are append-only
+  entries whose sum is the balance; nothing stores a running total.
+- **Every discount is worked out in `discounts.ts`, in one fixed order.** The
+  line, then the client's own or their membership's (whichever is better for
+  them), then promotions, then the whole ticket, then loyalty. The screen and
+  the server both call it. Gift cards, credit and memberships are never
+  discounted. A receipt takes only the line's own discount off the line; every
+  other one has its own row below, so the numbers add up to the total.
+- **Money held is not a sale.** Gift cards, credit and deposits become sales when
+  they are used. Packages, prepaid visits and memberships are sales on the day
+  they are sold, so a visit taken out of one adds nothing to the day it happens.
+  Service revenue stands only in the clinic's
+  own reports, while products stand in both, so the two are never added
+  together. Clinic reports read one set of rows (`reporting/facts.ts`);
+  `NET_OF_TICKET` is what a ticket came to. A refund counts on the day it was
+  given. Cost and profit columns need `reports.financial`, as in the pharmacy.
+- **The clinic takes no card payments and never claims to.** An online gift card
+  order is a promise with a number: the card exists once a person says the
+  money arrived, and is sold through the ordinary checkout. Memberships are
+  renewed at the desk. Payroll works out what is owed and pays nobody; a run is
+  never edited, only voided and worked out again, and only the latest one. A
+  time entry is voided and replaced, never rewritten.
+- **An Orchid backup is read, never restored.** `src/lib/clinic/orchid/` decodes
+  the SQL Server pages in the zip itself (verified against Orchid 9.0.2 only; a
+  table whose rows do not add up is refused). Settings → Import brings clients,
+  services, products, staff and past *product* sales; running it again adds
+  nothing. It creates no stock, writes no balance or prepaid visit (those are a
+  list to check), never asks for password or card columns, and brings products in
+  as `consumable` because Orchid records no drug class. A real backup is patient
+  data: never commit one; `ORCHID_BACKUP=<zip> npm test` tests against it.
+- **Checkout takes its locks in one order**: tickets (sorted), clients (sorted),
+  gift cards, packages, memberships, supplies, batches, then the pharmacy's sale
+  number. Group checkout closes several tickets in that same order; a new lock
+  goes in its place in the list, never at the end because it was written last.
+- **Several clinics are one business in one database.** Clients, services, the
+  catalogue, prices, item minimums, suppliers, gift cards, packages, memberships,
+  points, balances, payroll, settings, the timezone and every number series are
+  shared, until the owner keeps the clinics separate (the next rule). What *happened* belongs to a clinic: tickets, the waitlist, rooms,
+  closed days, the drawer, expenses, purchase orders, sales, returns, counts,
+  panel entries, history, kiosks and phones each carry `branch_id`. The rules are
+  in `src/lib/branches/`, the permission side in `src/lib/dal/branches.ts`. With
+  one clinic every screen looks as it did before there could be two.
+- **Clinics can be kept separate: each then runs on its own.** The owner's words
+  for it: independent, except where the owner does not want it. It is a switch
+  over how lists are read, not a second copy of the records. `settings.clinics_separate` (the owner's, on
+  Settings, Locations; off by default) decides; `src/lib/branches/separate.ts`
+  holds the one rule. Clients, services and their categories, packages,
+  memberships, promotions, rewards, forms, gift cards, campaigns, service taxes,
+  commission profiles, products, product categories, barcodes and suppliers each carry the clinic that made them
+  (`branch_id`), written whichever way the switch stands. Off, nobody reads it.
+  On, every list is `listedAt(table, clinic)` and every record opened by its id
+  is checked with `known` / `assertKnown` in the DAL. **A new query on one of
+  those tables must say one or the other, and a new insert must be given the
+  clinic that is open**: a library function left to its default writes to the
+  main one. `tests/clinics-separate.test.ts` makes one of everything at the
+  second clinic to catch that.
+  What both clinics had used by the day of the switch stays on both lists
+  (`shared_records`): splitting a patient or a product in two would rewrite a
+  history or the ledger. Turning it back deletes and merges nothing, so a code
+  may then stand on two records; lookups take the clinic's own first
+  (`ownFirst`), and a record may always be saved with the code it already has.
+  Codes, names, numbers and barcodes are unique per clinic in the database, and
+  across the shared list in code while there is one; a gift card's code is
+  unique in the whole business. Separating is refused while a shelf is shared or
+  a transfer is on its way, and while it is on neither can be started. Each
+  shelf's alerts then answer for its own clinic's products.
+- **While separate, each clinic also has its own numbers, settings, website and
+  payroll.** `clinic.settings` is a row per clinic (`settingsOf`): the main one's
+  holds for everybody while they are one, the others start as a copy of it with
+  their website unpublished (`startSettings`) and keep their row for next time.
+  So `loadSettings`, `loadOptions`, `saveOptions`, `mailSetup` and `taxesOf` are
+  always told which clinic is asking: the ticket's, else the client's, else the
+  open one. Logos, gallery and card designs go with the settings (`picturesOf`).
+  A public page is for the clinic its address names (`?clinic=`, written with
+  `clinicPath`, read by `publicClinic(wanted)`), and a link in a message is for
+  the clinic that sent it (`clinicOfLink`). A payroll run carries its clinic, or
+  none when it paid everybody: hours and fixed pay follow the person's usual
+  clinic, commission and tips the ticket's, and a run for everybody can be read
+  but not changed from one of them. A visit moved to another clinic takes a new
+  number there, and its history says the old one. What stays the business's:
+  accounts and access levels, PPN, the mailbox, the timezone, the pharmacy's
+  alert rules and module switches, the receipt's footer and language.
+- **A file or an Orchid backup goes into the clinic that is open**, and is
+  compared only with what is on that clinic's lists, so two clinics' backups may
+  use the same numbers, codes and staff names without touching each other. The
+  same file of past sales may be brought in once at each separate clinic.
+- **The open clinic lives on the session** (`sessions.branch_id`), never in the
+  address or the browser. Two rules hold in all DAL code: a *list* is of the
+  clinic that is open; *one record by its id* may be read or acted on in any
+  clinic the person may work at (`mine`, `isMine`, `assertMine`, `onMyShelves`),
+  and is "not found" elsewhere. A tab opened before a switch is blocked by
+  `ClinicGuard` until its reader chooses, because saving from it would land in
+  the other clinic.
+- **Who may open which clinic is `clinic.branch_users`**, not a permission: what a
+  person may *do* is the same everywhere. No rows means the main clinic only; the
+  owner opens all. Changing it needs `users.manage`, nobody hands out a clinic
+  they cannot open, and nobody changes their own list.
+- **A shelf belongs to a clinic.** `batches.branch_id` is always a clinic that
+  keeps its own stock; one that shares another's (`stock_branch_id`) is resolved
+  by `shelfOf` before anything reads or writes a batch. A borrowed shelf cannot
+  be lent on, and the main clinic always has its own. Alerts are per shelf: the
+  main one answers for the whole catalogue, any other only for what it has ever
+  held, or a new clinic would open with an empty-shelf alert for every product.
+- **A phone's offline sales stay with the clinic they were made at.** The clinic is
+  written on the pass (`device_passes.branch_id`) when the copy is handed out, so
+  moving the phone (`moveDevice`) before it has synced cannot take the sale off the
+  other clinic's shelf; a sale waiting for review keeps its clinic the same way.
+- **Stock crosses between clinics only as a transfer** (`src/lib/stock/transfer.ts`),
+  through `applyMovement` at both ends. It leaves the first shelf when it is sent
+  and joins the second, as a child batch with the same lot and expiry, when
+  somebody there receives it whole; until then it is on neither, and can be
+  called back with a reason. Expired and quarantined stock is refused by the
+  ledger, narkotika and psikotropika by `TRANSFER_RESTRICTED_CLASSES`. Whether
+  medicine may move between two licensed addresses at all is the APJ's to say.
+- **The main clinic has a fixed id** (`MAIN_BRANCH_ID`) and can never be put away.
+  Everything from before there were several is its. Its name, address and phone
+  fall back to the settings row's; another clinic's address never does.
+- **A person works at one clinic a day.** `clinic_shifts` names the clinic of each
+  weekday and each odd day; the other clinics' books say where they are, and two
+  bookings for one person clash whichever clinics they are in. Payroll is the
+  business's unless the clinics are kept separate; a clinic's profit report counts
+  its own runs, and of a run for everybody the wages of those whose usual clinic
+  it is, and says so.
+- **Attendance's clinics are a separate list** (`attendance_clinics`): a perimeter
+  and a week for the Confi-D app, not a book, a shelf or a till. Each may name
+  the location it is (`branch_id`).
+- **An attendance account may be somebody on the staff list**
+  (`attendance_profiles.employee_id`), and from the start is one: creating an
+  account makes the staff record (or takes the one chosen), and migration 0022
+  did the same for older accounts. It stays an attendee with no permission;
+  for a linked person the shift is the clinic schedule, not the attendance week. An
+  account left unconnected (unlinked by hand, a name a staff member already has,
+  an overnight week) is connected from the locations list, its settings or the
+  staff member's page. A matching name is only suggested (`suggestStaff`): a
+  link to *another* record decides pay, so it is never made without somebody
+  pressing the button.
+- **An hour is paid once** (`src/lib/clinic/hours.ts`), a day at a time: hours a
+  manager wrote into the time clock, else attendance (regular plus approved
+  overtime, even when that is nothing), else the person's own clock. Payroll,
+  the time clock screen and the hours report all read `workedDays`. A finished
+  run never changes.
+- **Two bookings cannot hold the same person or room by accident.** Every
+  write to the book goes through `src/lib/clinic/book.ts`, which locks the day
+  (`lockDay`) before checking: the clash is with rows that may not exist yet, so
+  no row lock can see it. A setting decides whether a clash
+  is refused or warned about; a warning is passed only when the person at the
+  desk says so. Breaks, closed days, room hours and service limits are the same
+  kind of check. A treatment over several days holds its later days as time
+  blocks tied to the ticket (`blockStands`) and is never bookable online.
+- **`/book` is the one part open to people with no account**: booking, gift
+  cards, reviews, the website, client accounts, the kiosk and the links in
+  messages. It answers only while the clinic and that part are both switched on.
+  `src/lib/dal/clinic/online.ts` and `public.ts` check the shape of everything
+  sent and give back services, staff names and free times, never a client or
+  whether one exists. A booking made there is the one write without a user id:
+  nobody was signed in, so the ticket says `online` and the audit log says
+  "booking page". It is reachable only where the app is; publishing it to the
+  internet is the owner's decision and the installer does not do it.
+- **A client's link opens one thing, and is stored nowhere.** Only its hash is
+  kept, and a waiting message holds a placeholder until it is sent
+  (`links.ts`). Which client a public page is for comes from the link or the
+  sign-in, never from what the page sent. The kiosk holds a key, not an account,
+  and answers a phone number with today's visits and a first name.
+- **Email sends itself, WhatsApp waits for a person.** Every message is a row
+  first (`messages.ts`, sent by `outbox.ts` on the clock `src/instrumentation.ts`
+  starts). Opening the chat is recorded as the sending, because the app cannot
+  see more. Campaigns reach only clients who opted in, whoever picked them. A
+  template that still says "write your news here", or a consent form still
+  holding its sample statement, cannot be sent or put to use. A review is on the
+  website only with the client's consent.
+- **Treatment records and signed forms are never rewritten.** A correction is a
+  new entry. The audit log holds ids, never what a record says (`activity.ts`
+  shows only fields named there), and photos are served only through
+  `/clinic/photos/[id]`, which checks `clinic.records`. Pictures uploaded for
+  the website and staff are public by design and live apart from them.
+
 ## Conventions
 
 **Authorization lives in the DAL** (`src/lib/dal/`), next to the data. Hiding a
@@ -389,6 +629,17 @@ steps as numbered keys (`"1"`, `"2"`...) because the catalogues are trees of
 strings. When a screen's behaviour changes, change its guide too -- a guide
 that describes the old till is worse than none.
 
+**A page is small, because the server is a Chromebook.** The translations reach
+the browser as a script it fetches once (`src/i18n/browser/Words.tsx`), never as
+a prop: `NextIntlClientProvider` in a layout wrote 365 KB into every page and
+every save (`tests/page-weight.test.ts`). `change()` already brings the fresh
+page back with the answer, so no `router.refresh()` after it. Links in menus and
+lists are `prefetch={false}`: no screen has a `loading.tsx`, so a prefetch draws
+nothing early and still costs the server a request per row. The settings row is
+read through `settingsRow` and the clinic's through `loadSettings`, both once per
+render. A job that touches many rows does it in one statement, as `runAlertJob`
+does.
+
 **Every literal message key exists.** `tests/message-keys.test.ts` scans `src`
 for `t("a.b.c")` and fails on any key that is not text in both catalogues; a
 missing key renders as its own name on screen. It cannot see keys built at run
@@ -432,9 +683,9 @@ example (`PanelList`, `PanelForm`, `PanelEntry`).
 
 **The dashboard is a catalogue of widgets, and a layout is never a grant.**
 `src/lib/dashboard/widgets.ts` lists each widget with the permission it needs
-and whether it takes a whole row or half of one; `layoutSpans` pairs the halves
-and widens one left without a partner, so a cashier's dashboard does not look
-like the owner's with holes in it. The page (`src/app/(app)/page.tsx`) fetches
+and how many of four columns it takes; `layoutSpans` packs them and widens the
+last of a row, so a cashier's dashboard does not look like the owner's with
+holes in it. The page (`src/app/(clinic)/clinic/dashboard/page.tsx`) fetches
 only what the visible widgets need. The permission follows the reports split:
 what the till already shows a cashier needs `sales.create`, who sold what and
 how it was paid needs `reports.sales`, and the one widget with cost prices in
@@ -447,12 +698,56 @@ yesterday" compares the till by the same time of day (`tillTakingsOn` with
 expiry calendar's bands are the alert rules' own windows and colours, and its
 neutral band is `--mark-quiet`, validated against the notice blue in both themes.
 
-**Attendance is organised by clinic.** People are listed and added under
-their clinic (`/attendance/clinics`; "add a person" carries `?clinic=`), and
-`/attendance/people` only redirects there. A person still belongs to one
-clinic and can be moved, or given their own week, on
-`/attendance/people/[id]/settings`; their main page is a record (the last two
-weeks, the month, a day in detail), never a form. Day bars are
+**The clinic wears the original's clothes, not the pharmacy's.** Its screens
+follow the Orchid / DaySmart Spa screenshots, and a screen without one is built
+from the same parts, so nothing in `(clinic)` invents a layout. It is light
+only, set in DM Sans, with a white top bar of icons over labels
+(`_ui/TopBar.tsx`, `_ui/nav.ts`). The parts are in `_ui/`: a list is a
+`TitleBar` with tabs, a `Strip` (blue button first, then grey search and
+filters) and `Records`; one thing is a `RecordBar` with a close cross over
+centred `Panel`s and a `SaveBar`; checkout and the form builder number their
+steps in the bar. `Records` sorts and finds by the words on screen; a list that arrives a page
+at a time passes `sortable={false}` and sorts in its query, and a screen with
+its own `SearchBox` passes `find={false}`. A row that needs one or two fields opens a small `Dialog`
+where it was pressed; the large appointment window keeps its button in the dark
+bar at the top. Settings and Products each have a side menu (`_ui/SideMenu.tsx`): Settings one
+subject per page, Products its lists, in the route group `clinic/(stock)`. A list
+page there opens with `Head`; one product, sale, count or new entry is a
+`RecordBar` page outside the group, without the menu. A choice
+from a long list is a `Combo`. `Refusal` scrolls itself into view, clear of the bars that stay on screen, because
+the button that was pressed can be far from it. Class names shared with server
+components live in `_ui/styles.ts`: a constant exported from a `"use client"`
+file reaches a server component as a reference, not as text. The public pages
+take their colours from the owner's (`src/app/book/_ui/look.ts`, `--brand*`),
+which works out readable ink for whatever was chosen. English labels keep the
+original's Title Case; Indonesian says pasien, voucher and staf throughout.
+
+**The pharmacy's settings are changed from the clinic one page at a time**
+(`/clinic/settings/{company,pharmacy,ppn,mail,phones,sample}`), through
+`changeSettings` in `src/lib/dal/settings.ts`: it checks the few fields it was
+given and writes the rest back as they stand through `updateSettings`, still the
+only function that writes that row, so a page can never blank what it does not
+show. A blank mail password means "keep it" here too. The Sign-In tab on an
+employee changes who the account is (`updateAccount`), never what it may do.
+Attendance stays an area of its own and is linked, not rebuilt.
+
+**Clinic options are one JSON column with a default for every field**
+(`src/lib/clinic/options.ts`): a section that does not parse falls back alone.
+There is a row of them per clinic, read through `settingsOf`.
+Report choices change nothing until Run Report is pressed.
+
+**A paper names its clinic through `paperOf(branchId)`**, a report through
+`reportPlace(clinic)` (both in `src/lib/dal/branches.ts`), never through the settings
+row: that one only knows the business. Report functions take `clinic?: string | null`
+-- none is the open one, `"all"` every clinic the person may open -- and decide in the
+DAL what that may mean. Words are "location" / "lokasi" on screen, "clinic" and
+"branch" in code.
+
+**Attendance is organised by location.** It lives at `/clinic/attendance`:
+today, to review, hours, and locations with their people; a person is added
+under one (`?clinic=`). `people/[id]` is a record (the last two weeks, the
+month, a day in detail), never a form; `people/[id]/settings` holds the form and
+the link to the staff list. Day bars are
 `_ui/ShiftTimeline`, and rows on one list share one `sharedRange` so they line
 up. In a drizzle `sql` subquery over a single-table select, write the outer
 table's columns out by hand (`users.id`): interpolated columns lose their table
@@ -528,6 +823,12 @@ CONCURRENCY_DATABASE_URL=postgres://127.0.0.1:5432/pharmacy_concurrency npm test
 Without that variable `tests/concurrency.test.ts` skips. Run it before any
 release that touches `sale.ts`, `ledger.ts`, or anything that allocates a
 document number.
+
+**The clinic's doors are swept, not sampled.** `tests/clinic-dal.test.ts` calls
+every function `src/lib/dal/clinic/` exports to staff with an account that holds
+nothing, and with an attendee's, and expects a `PermissionError` from each. A new
+one is covered the day it is written; if it is meant for the public, it belongs
+in a file the test names as public.
 
 **Contend deliberately; never hope for a race.** These tests take the batch lock
 themselves and start the contenders behind it, so the contended path is

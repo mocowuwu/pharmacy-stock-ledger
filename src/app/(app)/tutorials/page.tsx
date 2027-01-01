@@ -16,7 +16,7 @@ import { StartTourButton } from "@/components/Tutorial";
 export default async function TutorialsPage() {
   const session = await requireSession();
   const t = await getTranslations();
-  const guides = guidesFor({ grant: session.grant, flags: moduleFlags(await getSettings()) });
+  const guides = guidesFor({ grant: session.grant, flags: moduleFlags(await getSettings()), several: session.branches.length > 1 });
 
   const [first, ...rest] = guides;
 

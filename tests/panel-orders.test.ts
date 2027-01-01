@@ -7,6 +7,7 @@ import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { eq } from "drizzle-orm";
 import { createTestDb, violatedConstraint, type TestDb } from "./helpers/db";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import { batches, items, panelEntries, settings, stockMovements, taxRates, users } from "@/db/schema";
 import type { Database } from "@/db/client";
 import { today } from "@/lib/format/date";
@@ -59,7 +60,8 @@ const raw = (over: Partial<RawPanelInput> = {}): RawPanelInput => ({
   ...over,
 });
 
-const input = (over: Partial<PanelInput> = {}): PanelInput & { actorId: string } => ({
+const input = (over: Partial<PanelInput> = {}): PanelInput & { actorId: string; branchId: string } => ({
+  branchId: MAIN_BRANCH_ID,
   entryDate: today(),
   orderRef: "SP/1",
   itemCode: "PARA500",
@@ -332,11 +334,11 @@ describe("the window and the totals", () => {
     await recordPanelEntry(ex(), input({ entryDate: "2026-08-15", orderRef: "W/15" }));
     await recordPanelEntry(ex(), input({ entryDate: "2026-08-16", orderRef: "W/16" }));
 
-    const { rows, truncated } = await listPanelRows(ex(), { from: "2026-08-15", to: "2026-08-15" });
+    const { rows, truncated } = await listPanelRows(ex(), { branches: null, from: "2026-08-15", to: "2026-08-15" });
     expect(rows.map((row) => row.orderRef)).toEqual(["W/15"]);
     expect(truncated).toBe(false);
 
-    const wide = await listPanelRows(ex(), { from: "2026-08-14", to: "2026-08-16" });
+    const wide = await listPanelRows(ex(), { branches: null, from: "2026-08-14", to: "2026-08-16" });
     expect(wide.rows.map((row) => row.orderRef).sort()).toEqual(["W/14", "W/15", "W/16"]);
     // Names come from the accounts, not a bare id.
     expect(wide.rows[0].recordedBy).toBe("Clerk");
@@ -359,7 +361,7 @@ describe("the window and the totals", () => {
     );
     await voidPanelEntry(ex(), { entryId: wrong.id, reason: "wrong price", actorId: clerk });
 
-    const totals = await panelTotals(ex(), { from: day, to: day });
+    const totals = await panelTotals(ex(), { branches: null, from: day, to: day });
     expect(totals).toEqual({
       entries: 2,
       qty: 3_000_010,
@@ -370,13 +372,13 @@ describe("the window and the totals", () => {
     });
 
     // The voided row is still listed, marked, for whoever reads the record.
-    const { rows } = await listPanelRows(ex(), { from: day, to: day });
+    const { rows } = await listPanelRows(ex(), { branches: null, from: day, to: day });
     expect(rows).toHaveLength(3);
     expect(rows.find((row) => row.orderRef === "T/wrong")?.voidedAt).toBeInstanceOf(Date);
   });
 
   it("totals nothing for an empty window", async () => {
-    expect(await panelTotals(ex(), { from: "2001-01-01", to: "2001-01-02" })).toEqual({
+    expect(await panelTotals(ex(), { branches: null, from: "2001-01-01", to: "2001-01-02" })).toEqual({
       entries: 0,
       qty: 0,
       revenue: 0,
@@ -393,26 +395,26 @@ describe("the item picker's search", () => {
     await makeItem("SRCH-N", { genericName: "Amoxicillin narcotic twin", drugClass: "narkotika" });
     await makeItem("SRCH-X", { genericName: "Amoxicillin old", status: "archived" });
 
-    const byName = await searchPanelItems(ex(), "amoxic");
+    const byName = await searchPanelItems(ex(), "amoxic", MAIN_BRANCH_ID);
     expect(byName.map((hit) => hit.code)).toEqual(["SRCH-A"]);
     expect(byName[0].name).toBe("Amoxicillin 500 mg (Amoxan)");
 
-    expect((await searchPanelItems(ex(), "amoxan")).map((hit) => hit.code)).toEqual(["SRCH-A"]);
-    expect((await searchPanelItems(ex(), "srch-a")).map((hit) => hit.code)).toEqual(["SRCH-A"]);
+    expect((await searchPanelItems(ex(), "amoxan", MAIN_BRANCH_ID)).map((hit) => hit.code)).toEqual(["SRCH-A"]);
+    expect((await searchPanelItems(ex(), "srch-a", MAIN_BRANCH_ID)).map((hit) => hit.code)).toEqual(["SRCH-A"]);
   });
 
   it("treats LIKE wildcards as ordinary characters and wants two letters", async () => {
     // An unescaped "%%" would match the whole catalogue.
-    expect(await searchPanelItems(ex(), "%%")).toEqual([]);
-    expect(await searchPanelItems(ex(), "_")).toEqual([]);
-    expect(await searchPanelItems(ex(), "a")).toEqual([]);
+    expect(await searchPanelItems(ex(), "%%", MAIN_BRANCH_ID)).toEqual([]);
+    expect(await searchPanelItems(ex(), "_", MAIN_BRANCH_ID)).toEqual([]);
+    expect(await searchPanelItems(ex(), "a", MAIN_BRANCH_ID)).toEqual([]);
   });
 
   it("caps what it returns", async () => {
     for (let i = 0; i < 25; i += 1) await makeItem(`CAP-${i}`, { genericName: `Capped drug ${i}` });
-    expect(await searchPanelItems(ex(), "capped", 1_000)).toHaveLength(20);
-    expect(await searchPanelItems(ex(), "capped", 0)).toHaveLength(10);
-    expect(await searchPanelItems(ex(), "capped", 3)).toHaveLength(3);
+    expect(await searchPanelItems(ex(), "capped", MAIN_BRANCH_ID, 1_000)).toHaveLength(20);
+    expect(await searchPanelItems(ex(), "capped", MAIN_BRANCH_ID, 0)).toHaveLength(10);
+    expect(await searchPanelItems(ex(), "capped", MAIN_BRANCH_ID, 3)).toHaveLength(3);
   });
 });
 
@@ -424,8 +426,8 @@ describe("who may see what the pharmacy pays", () => {
       input({ entryDate: day, orderRef: "C/1", qty: 7, unitCost: 4_321, unitPrice: 6_543 }),
     );
     const data = {
-      rows: (await listPanelRows(ex(), { from: day, to: day })).rows,
-      totals: await panelTotals(ex(), { from: day, to: day }),
+      rows: (await listPanelRows(ex(), { branches: null, from: day, to: day })).rows,
+      totals: await panelTotals(ex(), { branches: null, from: day, to: day }),
     };
 
     const hidden = applyCostVisibility(data, false);
@@ -718,10 +720,10 @@ describe("approval", () => {
 
   it("counts for nothing until approved, and only once", async () => {
     await require(true);
-    const window = { from: "2026-04-01", to: "2026-04-30" };
+    const window = { branches: null, from: "2026-04-01", to: "2026-04-30" };
     const held = await asClerk({ entryDate: "2026-04-10", orderRef: "APR/count", qty: 10, unitPrice: 1_000, unitCost: 600 });
     await asClerk({ entryDate: "2026-04-10", orderRef: "APR/count2", qty: 1, unitPrice: 5_000, unitCost: 1 });
-    const pendingBefore = await panelPendingCount(ex());
+    const pendingBefore = await panelPendingCount(ex(), null);
 
     expect(await panelTotals(ex(), window)).toMatchObject({ entries: 0, revenue: 0, cost: 0, margin: 0 });
     // Still on the list for whoever has to decide it.
@@ -729,12 +731,12 @@ describe("approval", () => {
 
     await decide(held.id, "approve", approver);
     expect(await panelTotals(ex(), window)).toMatchObject({ entries: 1, revenue: 10_000, cost: 6_000, margin: 4_000 });
-    expect(await panelPendingCount(ex())).toBe(pendingBefore - 1);
+    expect(await panelPendingCount(ex(), null)).toBe(pendingBefore - 1);
   });
 
   it("lists everything waiting, on any date, when asked", async () => {
     await require(true);
-    const { rows } = await listPanelRows(ex(), { from: "2001-01-01", to: "2001-01-02" }, 200, { status: "pending" });
+    const { rows } = await listPanelRows(ex(), { branches: null, from: "2001-01-01", to: "2001-01-02" }, 200, { status: "pending" });
     expect(rows.length).toBeGreaterThan(0);
     expect(rows.every((row) => row.status === "pending" && row.voidedAt === null)).toBe(true);
   });

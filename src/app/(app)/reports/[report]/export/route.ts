@@ -1,7 +1,7 @@
 import { getTranslations } from "next-intl/server";
 import { isReportSlug, resolveRange } from "@/lib/dal/reports";
 import { AuthenticationError, getCurrentSession, PermissionError } from "@/lib/dal/session";
-import { getSettings } from "@/lib/dal/settings";
+import { reportPlace } from "@/lib/dal/branches";
 import { csvFilename, csvHeaders, toCsv } from "@/lib/format/csv";
 import { formatDateTime, today } from "@/lib/format/date";
 import { isUuid } from "@/lib/format/ids";
@@ -45,14 +45,14 @@ export async function GET(
   try {
     const t = await getTranslations();
     const item = url.searchParams.get("item");
-    const model = await buildExportModel(t, report, range, isUuid(item) ? item : undefined);
+    const model = await buildExportModel(t, report, range, isUuid(item) ? item : undefined, url.searchParams.get("clinic"));
 
     if (url.searchParams.get("format") === "xlsx") {
       const session = await getCurrentSession();
-      const settings = await getSettings();
+      const place = await reportPlace(url.searchParams.get("clinic"));
       const sheets = workbook(model, {
-        business: settings.businessName || t("app.name"),
-        title: t(`reports.nav.${report}`),
+        business: place.business || t("app.name"),
+        title: [t(`reports.nav.${report}`), place.all && t("clinic.branch.all")].filter(Boolean).join(" · "),
         period: from === to ? from : `${from} — ${to}`,
         previous: model.previousRange ? `${model.previousRange.from} — ${model.previousRange.to}` : null,
         printed: t("reports.workbook.generatedBy", {

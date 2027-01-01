@@ -129,7 +129,7 @@ export async function buildDigest(
     `${row.itemName}${row.strength ? ` ${row.strength}` : ""}`;
 
   // Only what has been approved: a pending order is nobody's money yet.
-  const panel = (await panelTakingsByDay(tx, on, on)).get(on);
+  const panel = (await panelTakingsByDay(tx, on, on, null)).get(on);
   const panelTaken = panel?.paid ?? 0;
 
   const gross = Number(sold?.total ?? 0) + panelTaken;

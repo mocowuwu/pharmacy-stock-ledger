@@ -51,7 +51,7 @@ async function describe(
       unitPrice: saleLines.unitPrice,
     })
     .from(saleLines)
-    .innerJoin(batches, eq(batches.id, saleLines.batchId))
+    .leftJoin(batches, eq(batches.id, saleLines.batchId))
     .where(eq(saleLines.saleId, saleId))
     .orderBy(asc(batches.expiryDate));
   return {
@@ -66,7 +66,9 @@ async function describe(
     total: Number(sale.total),
     tendered: sale.tendered == null ? null : Number(sale.tendered),
     change: sale.changeGiven == null ? null : Number(sale.changeGiven),
-    lines: lines.map((l) => ({ ...l, qty: Number(l.qty), unitPrice: Number(l.unitPrice) })),
+    // Empty rather than null for units sold ahead of the books: an app already
+    // installed prints an empty date and crashes on a missing one.
+    lines: lines.map((l) => ({ ...l, batchId: l.batchId ?? "", expiryDate: l.expiryDate ?? "", qty: Number(l.qty), unitPrice: Number(l.unitPrice) })),
   };
 }
 
@@ -120,6 +122,8 @@ export async function bookTillSale(
   try {
     const result = await db.transaction(async (tx) => {
       const booked = await commitSale(tx as unknown as Database, {
+        // Where the phone stands, not where the cashier is based.
+        branchId: device.branchId,
         actorId: cashier.id,
         actorIsPharmacist: cashier.isPharmacist,
         lines: sale.lines.map((l) => ({ itemId: l.itemId, qty: l.qty, unitPrice: l.unitPrice })),

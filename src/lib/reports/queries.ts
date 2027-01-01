@@ -2,6 +2,7 @@ import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import {
   batches,
+  branches,
   categories,
   disposals,
   historyImports,
@@ -13,11 +14,14 @@ import {
   sales,
   saleLines,
   stockCounts,
+  stockTransfers,
+  tickets,
   stockMovements,
   suppliers,
   users,
 } from "@/db/schema";
 import { addDays, DEFAULT_TIMEZONE, today } from "@/lib/format/date";
+import { branchNameSql, inScope, type Scope } from "@/lib/branches/branches";
 import { panelCounts, panelLine, panelPaid, panelTaxInside } from "@/lib/panel/amounts";
 
 /**
@@ -52,6 +56,9 @@ import { panelCounts, panelLine, panelPaid, panelTaxInside } from "@/lib/panel/a
  *    an approved, unvoided entry counts. Its PPN is the snapshot on the entry
  *    and follows the till's own statement: on top, it is collected and adds to
  *    what was paid; inside, it comes out of net sales.
+ * 6. **A report is about some clinics, and says which.** A sale counts where it
+ *    was rung up, a batch on the shelf it stands on, and both filters sit in the
+ *    five `...Within` helpers below, so no table can forget one.
  */
 
 export type DateRange = { from: string; to: string };
@@ -59,6 +66,8 @@ export type DateRange = { from: string; to: string };
 export type ReportOptions = DateRange & {
   /** The pharmacy's timezone, from settings. */
   timezone?: string;
+  /** Whose figures. Required, so nobody adds up every clinic by forgetting to ask. */
+  scope: Scope;
 };
 
 /** A timestamptz as a calendar date in the pharmacy's own timezone. */
@@ -66,8 +75,9 @@ function localDate(column: SQL | ReturnType<typeof sql>, timezone: string) {
   return sql`((${column} at time zone ${timezone})::date)`;
 }
 
-function soldWithin({ from, to, timezone = DEFAULT_TIMEZONE }: ReportOptions) {
+function soldWithin({ from, to, timezone = DEFAULT_TIMEZONE, scope }: ReportOptions) {
   return and(
+    inScope(sales.branchId, scope.branches),
     // A voided sale never happened as far as the money is concerned. It stays
     // in the record, but it is not revenue.
     eq(sales.status, "completed"),
@@ -75,13 +85,21 @@ function soldWithin({ from, to, timezone = DEFAULT_TIMEZONE }: ReportOptions) {
   );
 }
 
-function returnedWithin({ from, to, timezone = DEFAULT_TIMEZONE }: ReportOptions) {
-  return sql`${localDate(sql`${returns.returnedAt}`, timezone)} between ${from} and ${to}`;
+function returnedWithin({ from, to, timezone = DEFAULT_TIMEZONE, scope }: ReportOptions) {
+  return and(
+    // Taken back where it was sold. Written as a subquery because not every
+    // query that uses this joins the sale.
+    scope.branches
+      ? sql`${returns.saleId} in (select s.id from sales s where s.branch_id in ${[...scope.branches]})`
+      : undefined,
+    sql`${localDate(sql`${returns.returnedAt}`, timezone)} between ${from} and ${to}`,
+  );
 }
 
 /** Imported lines that still count: their import has not been withdrawn. */
-function historyWithin({ from, to }: ReportOptions) {
+function historyWithin({ from, to, scope }: ReportOptions) {
   return and(
+    inScope(historyImports.branchId, scope.branches),
     eq(historyImports.status, "active"),
     sql`${historySaleLines.soldOn} between ${from} and ${to}`,
   );
@@ -92,8 +110,8 @@ function historyWithin({ from, to }: ReportOptions) {
  * What "counts" means is `panelCounts` in `src/lib/panel/amounts.ts`, shared with
  * the Panel screen, the dashboard and the digest.
  */
-function panelWithin({ from, to }: ReportOptions) {
-  return and(panelCounts, sql`${panelEntries.entryDate} between ${from} and ${to}`);
+function panelWithin({ from, to, scope }: ReportOptions) {
+  return and(panelCounts, inScope(panelEntries.branchId, scope.branches), sql`${panelEntries.entryDate} between ${from} and ${to}`);
 }
 
 /**
@@ -199,6 +217,7 @@ export async function salesSummary(tx: Database, options: ReportOptions): Promis
     .from(sales)
     .where(
       and(
+        inScope(sales.branchId, options.scope.branches),
         eq(sales.status, "voided"),
         sql`${localDate(sql`${sales.soldAt}`, options.timezone ?? DEFAULT_TIMEZONE)} between ${options.from} and ${options.to}`,
       ),
@@ -924,7 +943,7 @@ export async function marginSummary(tx: Database, options: ReportOptions): Promi
  * is a real feature rather than a free one. The screen says so rather than
  * implying a date range applies.
  */
-export async function valuationByCategory(tx: Database) {
+export async function valuationByCategory(tx: Database, scope: Scope) {
   const rows = await tx
     .select({
       categoryId: categories.id,
@@ -936,7 +955,7 @@ export async function valuationByCategory(tx: Database) {
     .from(batches)
     .innerJoin(items, eq(items.id, batches.itemId))
     .leftJoin(categories, eq(categories.id, items.categoryId))
-    .where(and(eq(batches.status, "active"), sql`${batches.qtyRemaining} > 0`))
+    .where(and(inScope(batches.branchId, scope.shelves), eq(batches.status, "active"), sql`${batches.qtyRemaining} > 0`))
     .groupBy(categories.id, categories.name);
 
   return rows
@@ -954,7 +973,7 @@ export type ExpiryHorizon = "expired" | "within30" | "within90" | "within180" | 
  * expired batches are included -- the money is still tied up in them -- and the
  * `expired` bucket is the write-off waiting to happen.
  */
-export async function valuationByExpiry(tx: Database, on: string = today()) {
+export async function valuationByExpiry(tx: Database, scope: Scope, on: string = today()) {
   const rows = await tx
     .select({
       expiryDate: batches.expiryDate,
@@ -965,6 +984,7 @@ export async function valuationByExpiry(tx: Database, on: string = today()) {
     .from(batches)
     .where(
       and(
+        inScope(batches.branchId, scope.shelves),
         sql`${batches.qtyRemaining} > 0`,
         sql`${batches.status} in ('active', 'quarantined', 'expired')`,
       ),
@@ -1000,11 +1020,18 @@ export async function valuationByExpiry(tx: Database, on: string = today()) {
 
 /* ------------------------------------------------------------ expiry loss */
 
+/** Written off in the window, off these clinics' shelves. */
+function disposedWithin({ from, to, timezone = DEFAULT_TIMEZONE, scope }: ReportOptions) {
+  return and(
+    scope.shelves
+      ? sql`${disposals.batchId} in (select b.id from batches b where b.branch_id in ${[...scope.shelves]})`
+      : undefined,
+    sql`${localDate(sql`${disposals.disposedAt}`, timezone)} between ${from} and ${to}`,
+  );
+}
+
 /** Everything written off in the window, most costly first. */
 export async function expiryLoss(tx: Database, options: ReportOptions) {
-  const timezone = options.timezone ?? DEFAULT_TIMEZONE;
-  const disposedOn = localDate(sql`${disposals.disposedAt}`, timezone);
-
   const rows = await tx
     .select({
       itemId: items.id,
@@ -1021,7 +1048,7 @@ export async function expiryLoss(tx: Database, options: ReportOptions) {
     .innerJoin(batches, eq(batches.id, disposals.batchId))
     .innerJoin(items, eq(items.id, batches.itemId))
     .leftJoin(categories, eq(categories.id, items.categoryId))
-    .where(sql`${disposedOn} between ${options.from} and ${options.to}`)
+    .where(disposedWithin(options))
     .groupBy(items.id, categories.name);
 
   return rows
@@ -1042,7 +1069,7 @@ export async function expiryLossByMonth(tx: Database, options: ReportOptions) {
       value: sql<number>`coalesce(sum(${disposals.costValue}), 0)::bigint`,
     })
     .from(disposals)
-    .where(sql`${disposedOn} between ${options.from} and ${options.to}`)
+    .where(disposedWithin(options))
     .groupBy(sql`1`);
 
   return rows
@@ -1052,9 +1079,6 @@ export async function expiryLossByMonth(tx: Database, options: ReportOptions) {
 
 /** The stated reasons, which is what tells expiry apart from breakage. */
 export async function disposalReasons(tx: Database, options: ReportOptions) {
-  const timezone = options.timezone ?? DEFAULT_TIMEZONE;
-  const disposedOn = localDate(sql`${disposals.disposedAt}`, timezone);
-
   const rows = await tx
     .select({
       reason: disposals.reason,
@@ -1063,7 +1087,7 @@ export async function disposalReasons(tx: Database, options: ReportOptions) {
       value: sql<number>`coalesce(sum(${disposals.costValue}), 0)::bigint`,
     })
     .from(disposals)
-    .where(sql`${disposedOn} between ${options.from} and ${options.to}`)
+    .where(disposedWithin(options))
     .groupBy(disposals.reason);
 
   return rows
@@ -1086,17 +1110,26 @@ export async function disposalReasons(tx: Database, options: ReportOptions) {
  *
  * Derived batches are excluded. A quarantined return carries the supplier and
  * the lot of the batch it came back from, but nobody delivered it -- counting
- * it would inflate the delivery count with the pharmacy's own returns.
+ * it would inflate the delivery count with the pharmacy's own returns. Stock
+ * sent to another clinic is not delivered twice either: it left the batch it
+ * came on, so what is left of a delivery, and what was thrown away, is added up
+ * over that batch and every one split off it, wherever they stand now.
  */
 export async function supplierHistory(tx: Database, options: ReportOptions) {
+  const { from, to, scope } = options;
+  // Correlated with the supplier, so its names are written out.
+  const delivered = sql`from batches part
+    join batches origin on origin.id = case when part.transfer_id is null then part.id else part.parent_batch_id end`;
+  const ofThis = sql`origin.supplier_id = suppliers.id
+      and origin.parent_batch_id is null
+      and origin.received_date between ${from} and ${to}
+      ${scope.shelves ? sql`and origin.branch_id in ${[...scope.shelves]}` : sql``}`;
   const disposedValue = sql<number>`coalesce((
-    select sum(${disposals.costValue})
-    from ${disposals}
-    join ${batches} as disposed_batch on disposed_batch.id = ${disposals.batchId}
-    where disposed_batch.supplier_id = ${suppliers.id}
-      and disposed_batch.parent_batch_id is null
-      and disposed_batch.received_date between ${options.from} and ${options.to}
+    select sum(d.cost_value) ${delivered} join disposals d on d.batch_id = part.id where ${ofThis}
   ), 0)::bigint`;
+  const remaining = sql<number>`coalesce((
+    select sum(part.qty_remaining) ${delivered} where ${ofThis}
+  ), 0)::int`;
 
   const rows = await tx
     .select({
@@ -1106,15 +1139,16 @@ export async function supplierHistory(tx: Database, options: ReportOptions) {
       deliveries: sql<number>`count(${batches.id})::int`,
       units: sql<number>`coalesce(sum(${batches.qtyReceived}), 0)::int`,
       value: sql<number>`coalesce(sum(${batches.qtyReceived} * ${batches.unitCost}), 0)::bigint`,
-      remaining: sql<number>`coalesce(sum(${batches.qtyRemaining}), 0)::int`,
+      remaining,
       disposedValue,
     })
     .from(suppliers)
     .innerJoin(batches, eq(batches.supplierId, suppliers.id))
     .where(
       and(
+        inScope(batches.branchId, scope.shelves),
         sql`${batches.parentBatchId} is null`,
-        sql`${batches.receivedDate} between ${options.from} and ${options.to}`,
+        sql`${batches.receivedDate} between ${from} and ${to}`,
       ),
     )
     .groupBy(suppliers.id);
@@ -1171,8 +1205,13 @@ export type MovementTotals = {
   byType: MovementBucket[];
 };
 
-function movedWithin({ from, to, timezone = DEFAULT_TIMEZONE }: ReportOptions) {
-  return sql`${localDate(sql`${stockMovements.createdAt}`, timezone)} between ${from} and ${to}`;
+function movedWithin({ from, to, timezone = DEFAULT_TIMEZONE, scope }: ReportOptions) {
+  return and(
+    scope.shelves
+      ? sql`${stockMovements.batchId} in (select b.id from batches b where b.branch_id in ${[...scope.shelves]})`
+      : undefined,
+    sql`${localDate(sql`${stockMovements.createdAt}`, timezone)} between ${from} and ${to}`,
+  );
 }
 
 /**
@@ -1254,7 +1293,9 @@ export type MovementRow = {
   lotNumber: string | null;
   expiryDate: string;
   performedBy: string;
-  /** The sale, return, disposal or count this movement came from, if any. */
+  /** Whose shelf. */
+  clinic: string;
+  /** The sale, return, disposal, count or transfer this movement came from, if any. */
   document: string | null;
 };
 
@@ -1295,15 +1336,19 @@ export async function movementLedger(
       lotNumber: batches.lotNumber,
       expiryDate: batches.expiryDate,
       performedBy: users.fullName,
+      clinic: branchNameSql,
       document: sql<string | null>`coalesce(
         ${sales.saleNumber},
         ${returns.returnNumber},
         ${disposals.disposalNumber},
-        ${stockCounts.countNumber}
+        ${stockCounts.countNumber},
+        ${stockTransfers.transferNumber},
+        ${tickets.ticketNumber}
       )`,
     })
     .from(stockMovements)
     .innerJoin(batches, eq(batches.id, stockMovements.batchId))
+    .innerJoin(branches, eq(branches.id, batches.branchId))
     .innerJoin(users, eq(users.id, stockMovements.performedBy))
     .leftJoin(
       sales,
@@ -1328,6 +1373,22 @@ export async function movementLedger(
       and(
         eq(stockMovements.refType, sql`'stock_counts'`),
         eq(stockCounts.id, stockMovements.refId),
+      ),
+    )
+    .leftJoin(
+      stockTransfers,
+      and(
+        eq(stockMovements.refType, sql`'stock_transfers'`),
+        eq(stockTransfers.id, stockMovements.refId),
+      ),
+    )
+    // Supplies used in a clinic treatment. The number only: who was treated is
+    // not this report's business.
+    .leftJoin(
+      tickets,
+      and(
+        eq(stockMovements.refType, sql`'clinic_tickets'`),
+        eq(tickets.id, stockMovements.refId),
       ),
     )
     .where(where)
