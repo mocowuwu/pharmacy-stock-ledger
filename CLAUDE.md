@@ -323,6 +323,9 @@ relax one without saying so explicitly.
   Approving a new phone retires the old one; that is what stops a colleague
   checking in for someone else.
 
+- **The clinic switch.** A new install has it off until the owner turns it on in
+  Settings. The 2.0.0 update turned it on for pharmacies already running, in
+  `0021_clinic_main`, so nobody updates into a hidden appointment book.
 - **The clinic is the app's main interface.** Sign-in lands there and every
   screen is under `/clinic` (screens in `src/app/(clinic)/`, rules in
   `src/lib/clinic/`, permissions and audit in `src/lib/dal/clinic/`), on the
