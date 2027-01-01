@@ -298,6 +298,8 @@
     "item_not_found": "Barang tidak ditemukan.",
     "item_archived": "Barang ini sudah diarsipkan.",
     "override_reason_required": "Isi alasan memilih bets selain yang paling cepat kedaluwarsa.",
+    "batch_override_not_allowed": "Akun Anda hanya boleh menjual bets yang paling cepat kedaluwarsa. Kembalikan bets {item} ke otomatis.",
+    "price_changed": "Harga sudah berubah: {items}. Keranjang sekarang menampilkan harga baru. Sebutkan total yang baru kepada pembeli, lalu selesaikan penjualan lagi.",
     "sale_not_found": "Penjualan tidak ditemukan.",
     "already_voided": "Entri itu sudah dibatalkan.",
     "not_enough": "Stok {item} kurang {short}.",
@@ -1999,8 +2001,9 @@
             "title": "5. Selesaikan penjualan",
             "steps": {
               "1": "Tekan Selesaikan penjualan. Stok berkurang dan nomor struk muncul.",
-              "2": "Tekan Lihat struk dan cetak untuk pembeli.",
-              "3": "Tekan Penjualan baru, atau langsung mengetik, untuk melayani pembeli berikutnya."
+              "2": "Kalau kasir memberi tahu bahwa harga sudah berubah, belum ada yang terjual dan keranjang sudah menampilkan harga baru. Sebutkan total yang baru kepada pembeli, lalu tekan Selesaikan penjualan lagi.",
+              "3": "Tekan Lihat struk dan cetak untuk pembeli.",
+              "4": "Tekan Penjualan baru, atau langsung mengetik, untuk melayani pembeli berikutnya."
             },
             "tip": "Struk mencantumkan bets setiap obat. Kalau ada penarikan obat, dari situlah apotek tahu siapa yang menerimanya."
           },
@@ -3095,6 +3098,15 @@
             },
             "tip": "Yang sudah pernah dipakai di kedua lokasi tetap ada di kedua daftar, jadi tidak ada riwayat yang hilang. Akun masuk, PPN, dan akun email tetap dipakai bersama.",
             "warn": "Terima dulu stok yang masih di jalan antarlokasi. Setelah dipisahkan, stok tidak bisa dikirim lagi."
+          },
+          "calendar": {
+            "title": "Google Calendar",
+            "steps": {
+              "1": "Di Setelan, Google Calendar, ikuti empat langkah untuk menghubungkan email klinik.",
+              "2": "Isi kalender utama, dan kalender untuk setiap orang yang ingin punya sendiri.",
+              "3": "Nyalakan pengiriman lalu simpan. Janji temu muncul di Google dalam sekitar satu menit."
+            },
+            "warn": "Perubahan di Google tidak mengubah buku. Pindahkan dan batalkan janji temu di klinik."
           }
         }
       },
@@ -4790,7 +4802,8 @@
         "sample": "Data Contoh",
         "attendance": "Lokasi Kehadiran",
         "dashboards": "Dasbor",
-        "timeclock": "Jam Kerja"
+        "timeclock": "Jam Kerja",
+        "calendar": "Google Calendar"
       },
       "typeNumber": "Jenis janji temu {n}",
       "addType": "Tambah Jenis",
@@ -5042,7 +5055,11 @@
       "barcode_taken": "Barcode ini sudah dipakai produk lain.",
       "campaign_not_found": "Kampanye itu sudah tidak ada di sini.",
       "orchid_day_not_past": "Ditutup hari ini atau sesudahnya. Impor dari cadangan yang dibuat setelah hari ini.",
-      "clock_off": "Absen masuk lewat tombol sedang dimatikan."
+      "clock_off": "Absen masuk lewat tombol sedang dimatikan.",
+      "calendar_id": "ID kalender berbentuk seperti alamat email.",
+      "calendar_key": "Itu bukan file kunci service account dari Google.",
+      "calendar_twice": "Kalender yang sama diisi dua kali. Masing-masing perlu kalendernya sendiri.",
+      "calendar_incomplete": "Untuk menyalakan, tambahkan file kunci dan minimal satu kalender."
     },
     "page": "Halaman {page} dari {pages}",
     "line": {
@@ -8425,6 +8442,38 @@
       "prepaid": "Sisa kunjungan prabayar",
       "run": "Impor",
       "left": "Tidak masuk"
+    },
+    "calendar": {
+      "untitled": "Janji temu",
+      "connect": "Hubungkan ke Google",
+      "hint": "Janji temu disalin dari buku ke Google Calendar. Perubahan di Google tidak kembali ke buku.",
+      "steps": {
+        "1": "Di console.cloud.google.com, masuk dengan email klinik, buat proyek lalu aktifkan Google Calendar API.",
+        "2": "Di IAM & Admin, Service Accounts, buat service account, lalu tambahkan kunci JSON dan unduh.",
+        "3": "Pilih file itu di bawah lalu simpan.",
+        "4": "Di Google Calendar, bagikan setiap kalender ke alamat yang tampil di sini, dengan izin mengubah acara."
+      },
+      "keyFile": "File kunci (JSON)",
+      "keyHint": "Disimpan di komputer ini dan tidak pernah ditampilkan lagi.",
+      "keyStored": "Kunci sudah tersimpan. Pilih file hanya untuk menggantinya.",
+      "shareWith": "Bagikan kalender Anda ke:",
+      "calendars": "Kalender",
+      "master": "Kalender utama",
+      "masterHint": "Menerima semua janji temu. Biasanya alamat email klinik.",
+      "staffHint": "ID kalender tiap orang, ada di Google Calendar pada setelan kalender, Integrasikan kalender. Kosongkan jika tidak perlu kalender sendiri.",
+      "sync": "Sinkronisasi",
+      "enabled": "Kirim janji temu ke Google",
+      "enabledHint": "Diperiksa setiap menit, mulai dari kemarin. Perlu internet; yang belum terkirim dicoba lagi.",
+      "showServices": "Sertakan nama layanan",
+      "showServicesHint": "Mati: Google hanya menerima nama depan, waktu, staf dan klinik.",
+      "syncNow": "Sinkronkan sekarang",
+      "sent": "Ditulis: {written}. Dihapus: {removed}. Masih menunggu: {waiting}.",
+      "lastRun": "Terakhir diperiksa {when}.",
+      "problem": {
+        "key": "Google menolak kunci. Unduh kunci baru lalu pilih di atas.",
+        "offline": "Google tidak bisa dihubungi. Akan dicoba lagi.",
+        "calendar": "{name}: Google menolak (galat {status}). Pastikan kalender dibagikan ke alamat di atas dan ID-nya benar."
+      }
     }
   },
   "transfers": {

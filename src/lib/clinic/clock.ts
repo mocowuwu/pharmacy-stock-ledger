@@ -1,4 +1,5 @@
 import { getDb } from "@/db";
+import { syncCalendars } from "./calendar-sync";
 import { runClinicMessages } from "./outbox";
 
 const EVERY_MS = 5 * 60 * 1000;
@@ -18,8 +19,17 @@ export async function clinicRound() {
   }
 }
 
-/** Neither timer holds the process open, so stopping the server still stops it. */
+let syncing: Promise<Awaited<ReturnType<typeof syncCalendars>>> | null = null;
+/** One at a time: whoever asks while a round is running gets that round. */
+export function calendarRound() {
+  syncing ??= getDb().then((db) => syncCalendars(db)).finally(() => { syncing = null; });
+  return syncing;
+}
+
+/** No timer here holds the process open, so stopping the server still stops it. */
 export function startClinicClock() {
   setTimeout(clinicRound, FIRST_MS).unref();
   setInterval(clinicRound, EVERY_MS).unref();
+  // The calendars are looked at every minute: a booking should not take five to show.
+  setInterval(() => void calendarRound().catch((error) => console.error("clinic calendar:", error)), 60 * 1000).unref();
 }

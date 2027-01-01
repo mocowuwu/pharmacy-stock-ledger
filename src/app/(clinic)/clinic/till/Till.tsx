@@ -19,6 +19,9 @@ import { Sum } from "../checkout/_parts/Summary";
 
 type Line = Candidate & { qty: number; unitPrice: number; batchId: string | null; reason: string };
 
+/** What `createSale` lists when it refuses a basket as `price_changed`. */
+const changed = (state: CheckoutState) => (state.detail?.items ?? []) as Array<{ itemId: string; name: string; price: number }>;
+
 const METHODS = ["tunai", "kartu_debit", "kartu_kredit", "qris", "transfer", "lainnya"] as const;
 
 export function Till({ tax, scanning, may }: {
@@ -69,6 +72,11 @@ export function Till({ tax, scanning, may }: {
         paymentMethod: method, discount: totals.discount, tendered: method === "tunai" ? tendered : null,
       });
       setState(result);
+      // The till's price box is locked for a cashier who may not change prices, so the new price is put in for them.
+      if (result.error === "price_changed") {
+        const now = new Map(changed(result).map((c) => [c.itemId, c.price]));
+        setLines((current) => current.map((l) => (now.has(l.id) ? { ...l, price: now.get(l.id)!, unitPrice: now.get(l.id)! } : l)));
+      }
       if (result.done) { setLines([]); setDiscount(null); setTendered(null); }
     });
   };
@@ -121,7 +129,9 @@ export function Till({ tax, scanning, may }: {
             <Alert>
               {state.error === "insufficient_stock" && state.detail
                 ? t("errors.not_enough", { item: String(state.detail.item ?? ""), short: String(state.detail.short ?? "") })
-                : t(`errors.${state.error}`)}
+                : state.error === "price_changed"
+                  ? t("errors.price_changed", { items: changed(state).map((c) => c.name).join(", ") })
+                  : t(`errors.${state.error}`, { item: String(state.detail?.item ?? "") })}
             </Alert>
           )}
           {/* At the foot of a phone's screen, over the menu bar, however long the basket is. */}
@@ -167,7 +177,7 @@ export function Till({ tax, scanning, may }: {
                     />
                     <button type="button" className={iconButton} aria-label={`${t("sell.increase")}: ${line.name}`} onClick={() => edit(line.id, { qty: line.qty + 1 })}><Icon name="plus" size={16} /></button>
                   </div>
-                  <span className="flex items-center gap-2"><span className="text-muted">{t("common.price")}</span><MoneyInput value={line.unitPrice} disabled={!may.price} onChange={(price) => edit(line.id, { unitPrice: price ?? 0 })} label={`${t("common.price")}: ${line.name}`} className="w-32" /></span>
+                  <span className="flex items-center gap-2"><span className="text-muted">{t("common.price")}</span><MoneyInput key={line.price} value={line.unitPrice} disabled={!may.price} onChange={(price) => edit(line.id, { unitPrice: price ?? 0 })} label={`${t("common.price")}: ${line.name}`} className="w-32" /></span>
                   {/* Which box is about to leave, to be checked against the one in hand. */}
                   {may.batch && line.batches.length > 1 ? (
                     <select value={line.batchId ?? ""} aria-label={`${t("sell.batch")}: ${line.name}`} className={`tabular ${inputBase} max-w-full min-w-0`} onChange={(e) => edit(line.id, { batchId: e.target.value || null })}>
