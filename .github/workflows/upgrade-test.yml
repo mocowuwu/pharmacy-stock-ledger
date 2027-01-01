@@ -11,13 +11,16 @@ on:
 
 jobs:
   upgrade:
-    runs-on: ubuntu-latest
+    # Not ubuntu-latest: the bundled PostgreSQL needs libxml2.so.2, which newer
+    # Ubuntu no longer has. Chromebooks come as both Intel and ARM.
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         # 20 is the oldest the installer accepts; 22 is what it downloads.
         node: [20, 22]
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
     steps:
       - uses: actions/checkout@v5
         with:
