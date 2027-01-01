@@ -4789,7 +4789,8 @@
         "phones": "HP & Aplikasi",
         "sample": "Data Contoh",
         "attendance": "Lokasi Kehadiran",
-        "dashboards": "Dasbor"
+        "dashboards": "Dasbor",
+        "timeclock": "Jam Kerja"
       },
       "typeNumber": "Jenis janji temu {n}",
       "addType": "Tambah Jenis",
@@ -4805,7 +4806,9 @@
       "timezone": "Zona Waktu",
       "mailHint": "Pesan, struk, dan kampanye klinik dikirim lewat server ini, begitu juga email pagi apotek.",
       "sampleClinic": "Pasien, tiket, dan layanan klinik juga tetap ada. Produk yang dipilih di layanan dan paket perlu dipilih ulang.",
-      "sampleEvery": "Produk di semua lokasi ikut dihapus, bukan hanya di lokasi yang sedang dibuka."
+      "sampleEvery": "Produk di semua lokasi ikut dihapus, bukan hanya di lokasi yang sedang dibuka.",
+      "clockButton": "Staf bisa absen masuk dengan tombol",
+      "clockButtonHint": "Matikan jika staf absen lewat aplikasi absensi. Tambah Jam tetap bisa dipakai, dan yang sudah absen masuk tetap bisa absen keluar."
     },
     "errors": {
       "service_required": "Pilih setidaknya satu layanan.",
@@ -5036,7 +5039,8 @@
       "separate_stock_moving": "{transfers, plural, other {# kiriman stok antarlokasi}} masih di jalan. Terima atau batalkan dulu kirimannya.",
       "shelf_while_separate": "Lokasi yang dipisahkan tidak bisa memakai stok bersama.",
       "barcode_taken": "Barcode ini sudah dipakai produk lain.",
-      "campaign_not_found": "Kampanye itu sudah tidak ada di sini."
+      "campaign_not_found": "Kampanye itu sudah tidak ada di sini.",
+      "clock_off": "Absen masuk lewat tombol sedang dimatikan."
     },
     "page": "Halaman {page} dari {pages}",
     "line": {
@@ -6721,7 +6725,7 @@
     },
     "prepaid": {
       "bought": "{qty} dibeli {date}",
-        "broughtOver": "Dibawa dari Orchid",
+      "broughtOver": "Dibawa dari Orchid",
       "unused": "Belum dipakai.",
       "fix": "Perbaiki jumlah",
       "leftNow": "Sisa sebenarnya"
@@ -7879,7 +7883,8 @@
         "kiosk": "Tablet",
         "goals": "Target",
         "navigation": "Menu",
-        "receipt": "Struk"
+        "receipt": "Struk",
+        "timeClock": "Jam Kerja"
       },
       "action": {
         "access_level_archived": "Tingkat akses diarsipkan",

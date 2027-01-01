@@ -4789,7 +4789,8 @@
         "phones": "Phones & App",
         "sample": "Sample Data",
         "attendance": "Attendance Locations",
-        "dashboards": "Dashboards"
+        "dashboards": "Dashboards",
+        "timeclock": "Time Clock"
       },
       "typeNumber": "Appointment type {n}",
       "addType": "Add New Type",
@@ -4805,7 +4806,9 @@
       "timezone": "Time Zone",
       "mailHint": "The clinic's messages, receipts and campaigns go out through this server, and so does the pharmacy's morning email.",
       "sampleClinic": "Clinic clients, tickets and services stay too. Products chosen on services and packages have to be chosen again.",
-      "sampleEvery": "The products of every location are cleared, not only those of the one that is open."
+      "sampleEvery": "The products of every location are cleared, not only those of the one that is open.",
+      "clockButton": "Staff can clock in with a button",
+      "clockButtonHint": "Turn this off if staff check in with the attendance app. Add Hours still works, and someone already clocked in can still clock out."
     },
     "errors": {
       "service_required": "Choose at least one service.",
@@ -5036,7 +5039,8 @@
       "separate_stock_moving": "{transfers, plural, one {# transfer between locations is} other {# transfers between locations are}} still on the way. Receive or call back what was sent first.",
       "shelf_while_separate": "Locations that are kept separate cannot share a shelf.",
       "barcode_taken": "Another product already has this barcode.",
-      "campaign_not_found": "That campaign is not here anymore."
+      "campaign_not_found": "That campaign is not here anymore.",
+      "clock_off": "Clocking in by button is switched off."
     },
     "page": "Page {page} of {pages}",
     "line": {
@@ -6721,7 +6725,7 @@
     },
     "prepaid": {
       "bought": "{qty} bought on {date}",
-        "broughtOver": "Brought over from Orchid",
+      "broughtOver": "Brought over from Orchid",
       "unused": "Not used yet.",
       "fix": "Correct the count",
       "leftNow": "How many are really left?"
@@ -7879,7 +7883,8 @@
         "kiosk": "Tablet",
         "goals": "Goals",
         "navigation": "Menu",
-        "receipt": "Receipt"
+        "receipt": "Receipt",
+        "timeClock": "Time Clock"
       },
       "action": {
         "access_level_archived": "Access level put away",

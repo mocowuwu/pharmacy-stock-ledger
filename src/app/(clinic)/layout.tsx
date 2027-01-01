@@ -68,7 +68,7 @@ export default async function ClinicLayout({ children }: LayoutProps<"/">) {
         places={places}
         notices={notices}
         messages={unsent}
-        onClock={clock && clock.since != null}
+        onClock={clock?.button ? clock.since != null : null}
         staff={staff}
         userName={session.user.fullName}
         signOut={signOut}

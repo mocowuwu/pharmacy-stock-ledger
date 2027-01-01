@@ -738,6 +738,11 @@ side menu and tabs lead back to it (`src/lib/ui/remember.ts`), per account and
 clinic in that browser. A new parameter that asks for something once goes in
 `ONCE`; one that is only where somebody had got to goes in `PASSING`.
 
+**The Clock In button can be switched off** (`options.timeClock.button`, Settings
+-> Time Clock), for a clinic that wants check-ins from the attendance app only.
+`punchClock` refuses a new stretch while it is off; clocking out, Add Hours and
+the payroll are unchanged.
+
 **Clinic options are one JSON column with a default for every field**
 (`src/lib/clinic/options.ts`): a section that does not parse falls back alone.
 There is a row of them per clinic, read through `settingsOf`.

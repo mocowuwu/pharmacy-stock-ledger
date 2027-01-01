@@ -209,7 +209,12 @@ export async function addLogin(input: { fullName: string; username: string; acce
 export async function punchClock(input: { on: boolean; comment?: string | null }) {
   return clinicWrite(
     onStaff,
-    (tx, session) => (input.on ? clockIn(tx, session.user.id) : clockOut(tx, session.user.id, input.comment)),
+    async (tx, session) => {
+      if (!input.on) return clockOut(tx, session.user.id, input.comment);
+      // Hiding the button is not enough: a screen opened before the switch still has it.
+      if (!(await loadOptions(tx, session.branch.id)).timeClock.button) throw new ClinicError("clock_off");
+      return clockIn(tx, session.user.id);
+    },
     (e) => ({ action: input.on ? "clocked_in" : "clocked_out", entityType: "time_entries", entityId: e.id }),
   );
 }
