@@ -60,8 +60,8 @@ if (process.argv[2] === "before") {
   );
   await db.query(
     `insert into attendance_sessions (user_id, clinic_id, device_id, work_date, grace_minutes, check_in_client_id, check_in_at, check_in_lat, check_in_lng,
-       check_in_accuracy_m, check_in_distance_m, check_out_at, last_contact_at, last_inside_at)
-     values ($1, $2, $3, current_date - 1, 10, $4, now() - interval '30 hours', -7.25, 112.75, 10, 5, now() - interval '22 hours', now(), now())`,
+       check_in_accuracy_m, check_in_distance_m, check_out_at, check_out_lat, check_out_lng, check_out_accuracy_m, check_out_distance_m, check_out_inside, last_contact_at, last_inside_at)
+     values ($1, $2, $3, current_date - 1, 10, $4, now() - interval '30 hours', -7.25, 112.75, 10, 5, now() - interval '22 hours', -7.25, 112.75, 10, 5, true, now(), now())`,
     [staffId, placeId, phoneId, randomUUID()],
   );
   const before = await fingerprint();
