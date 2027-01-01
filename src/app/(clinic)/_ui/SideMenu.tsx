@@ -5,6 +5,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { useTranslations } from "next-intl";
 import { Icon } from "./icons";
+import { useRecalled } from "./remembered";
 
 export type MenuItem = {
   href: string; label: string;
@@ -18,6 +19,7 @@ export function SideMenu({ label, groups, signOut }: { label: string; groups: Me
   const t = useTranslations();
   const path = usePathname();
   const params = useSearchParams();
+  const recalled = useRecalled();
   const items = groups.flatMap((g) => g.items);
   // Two entries can share a page and differ only in what they show there.
   const at = (items.find((i) => {
@@ -43,7 +45,7 @@ export function SideMenu({ label, groups, signOut }: { label: string; groups: Me
               <ul className="pb-1">
                 {g.items.map((i) => (
                   <li key={i.href}>
-                    <Link prefetch={false} href={i.href} aria-current={i.href === at ? "page" : undefined} className={`flex min-h-11 items-center justify-between gap-2 border-l-2 py-1.5 pr-4 pl-8 text-sm pointer-fine:min-h-9 ${i.href === at ? "border-accent bg-accent-soft text-accent" : "border-transparent text-muted hover:text-foreground"}`}>{i.label} {count(i.badge, i.alarm)}</Link>
+                    <Link prefetch={false} href={recalled(i.href)} aria-current={i.href === at ? "page" : undefined} className={`flex min-h-11 items-center justify-between gap-2 border-l-2 py-1.5 pr-4 pl-8 text-sm pointer-fine:min-h-9 ${i.href === at ? "border-accent bg-accent-soft text-accent" : "border-transparent text-muted hover:text-foreground"}`}>{i.label} {count(i.badge, i.alarm)}</Link>
                   </li>
                 ))}
               </ul>
