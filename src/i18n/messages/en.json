@@ -3095,6 +3095,15 @@
             },
             "tip": "What both locations had already used stays on both lists, so no history is lost. Sign-ins, PPN and the email account stay shared.",
             "warn": "Receive any stock still on its way between locations first. Once they are separate, none can be sent."
+          },
+          "calendar": {
+            "title": "Google Calendar",
+            "steps": {
+              "1": "Under Settings, Google Calendar, follow the four steps to connect the clinic email.",
+              "2": "Enter the master calendar, and a calendar for each person who wants their own.",
+              "3": "Switch sending on and save. Bookings appear in Google within a minute or so."
+            },
+            "warn": "Changes made in Google do not change the book. Move and cancel appointments in the clinic."
           }
         }
       },
@@ -4790,7 +4799,8 @@
         "sample": "Sample Data",
         "attendance": "Attendance Locations",
         "dashboards": "Dashboards",
-        "timeclock": "Time Clock"
+        "timeclock": "Time Clock",
+        "calendar": "Google Calendar"
       },
       "typeNumber": "Appointment type {n}",
       "addType": "Add New Type",
@@ -5040,7 +5050,11 @@
       "shelf_while_separate": "Locations that are kept separate cannot share a shelf.",
       "barcode_taken": "Another product already has this barcode.",
       "campaign_not_found": "That campaign is not here anymore.",
-      "clock_off": "Clocking in by button is switched off."
+      "clock_off": "Clocking in by button is switched off.",
+      "calendar_id": "A calendar ID looks like an email address.",
+      "calendar_key": "That is not the key file Google gives for a service account.",
+      "calendar_twice": "The same calendar is entered twice. Each one needs its own.",
+      "calendar_incomplete": "To switch this on, add the key file and at least one calendar."
     },
     "page": "Page {page} of {pages}",
     "line": {
@@ -8392,6 +8406,38 @@
       "prepaid": "Prepaid visits left",
       "run": "Import",
       "left": "Left out"
+    },
+    "calendar": {
+      "untitled": "Appointment",
+      "connect": "Connect to Google",
+      "hint": "Appointments are copied from the book into Google Calendar. Changes made in Google do not come back to the book.",
+      "steps": {
+        "1": "At console.cloud.google.com, signed in with the clinic email, create a project and enable the Google Calendar API.",
+        "2": "Under IAM & Admin, Service Accounts, create a service account, then add a JSON key and download it.",
+        "3": "Choose that file below and save.",
+        "4": "In Google Calendar, share each calendar with the address shown here, with permission to make changes to events."
+      },
+      "keyFile": "Key file (JSON)",
+      "keyHint": "Kept on this computer and never shown again.",
+      "keyStored": "A key is stored. Choose a file only to replace it.",
+      "shareWith": "Share your calendars with:",
+      "calendars": "Calendars",
+      "master": "Master calendar",
+      "masterHint": "Gets every appointment. Usually the clinic email address.",
+      "staffHint": "A calendar ID for each person, found in Google Calendar under the calendar's settings, Integrate calendar. Leave blank for no calendar of their own.",
+      "sync": "Syncing",
+      "enabled": "Send appointments to Google",
+      "enabledHint": "Checked every minute, from yesterday onwards. Needs the internet; what cannot be sent is tried again.",
+      "showServices": "Include service names",
+      "showServicesHint": "Off: Google gets the first name, time, staff and clinic only.",
+      "syncNow": "Sync now",
+      "sent": "Written: {written}. Removed: {removed}. Still waiting: {waiting}.",
+      "lastRun": "Last checked {when}.",
+      "problem": {
+        "key": "Google refused the key. Download a new one and choose it above.",
+        "offline": "Google could not be reached. It will be tried again.",
+        "calendar": "{name}: Google refused (error {status}). Check that the calendar is shared with the address above and its ID is right."
+      }
     }
   },
   "transfers": {

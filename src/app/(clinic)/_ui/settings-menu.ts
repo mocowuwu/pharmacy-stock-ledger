@@ -32,7 +32,7 @@ export const SETTINGS_MENU: Array<{ key: string; items: SettingsEntry[] }> = [
   },
   {
     key: "system", items: [
-      page("pharmacy", OWN), page("ppn", OWN), page("mail", OWN), page("phones", ["users.manage"]),
+      page("pharmacy", OWN), page("ppn", OWN), page("mail", OWN), page("calendar", OWN, clinic), page("phones", ["users.manage"]),
       { href: "/clinic/attendance/places", label: "clinic.settings.item.attendance", permissions: ["attendance.manage"] },
       { href: "/clinic/dashboard/arrange", label: "clinic.settings.item.dashboards", permissions: [], ownerOnly: true },
       page("sample", OWN, { ownerOnly: true }),

@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { MaintenanceError, resetDemoData } from "@/lib/dal/maintenance";
 import { moveDevice, revokeDevice } from "@/lib/dal/offline";
+import * as calendar from "@/lib/dal/clinic/calendar";
 import * as settings from "@/lib/dal/settings";
 import * as users from "@/lib/dal/users";
 import { attempt, change } from "./result";
@@ -19,6 +20,15 @@ async function everywhere<T>(run: () => Promise<T>) {
   const result = await attempt(run);
   if (result.ok) revalidatePath("/", "layout");
   return result;
+}
+
+/* ---- Google Calendar */
+
+export async function saveCalendarAction(...args: Args<typeof calendar.saveCalendar>) {
+  return everywhere(async () => void (await calendar.saveCalendar(...args)));
+}
+export async function syncCalendarAction() {
+  return attempt(() => calendar.syncCalendarNow());
 }
 
 /* ---- the business */
