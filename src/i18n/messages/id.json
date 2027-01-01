@@ -298,6 +298,8 @@
     "item_not_found": "Barang tidak ditemukan.",
     "item_archived": "Barang ini sudah diarsipkan.",
     "override_reason_required": "Isi alasan memilih bets selain yang paling cepat kedaluwarsa.",
+    "batch_override_not_allowed": "Akun Anda hanya boleh menjual bets yang paling cepat kedaluwarsa. Kembalikan bets {item} ke otomatis.",
+    "price_changed": "Harga sudah berubah: {items}. Keranjang sekarang menampilkan harga baru. Sebutkan total yang baru kepada pembeli, lalu selesaikan penjualan lagi.",
     "sale_not_found": "Penjualan tidak ditemukan.",
     "already_voided": "Entri itu sudah dibatalkan.",
     "not_enough": "Stok {item} kurang {short}.",
@@ -1999,8 +2001,9 @@
             "title": "5. Selesaikan penjualan",
             "steps": {
               "1": "Tekan Selesaikan penjualan. Stok berkurang dan nomor struk muncul.",
-              "2": "Tekan Lihat struk dan cetak untuk pembeli.",
-              "3": "Tekan Penjualan baru, atau langsung mengetik, untuk melayani pembeli berikutnya."
+              "2": "Kalau kasir memberi tahu bahwa harga sudah berubah, belum ada yang terjual dan keranjang sudah menampilkan harga baru. Sebutkan total yang baru kepada pembeli, lalu tekan Selesaikan penjualan lagi.",
+              "3": "Tekan Lihat struk dan cetak untuk pembeli.",
+              "4": "Tekan Penjualan baru, atau langsung mengetik, untuk melayani pembeli berikutnya."
             },
             "tip": "Struk mencantumkan bets setiap obat. Kalau ada penarikan obat, dari situlah apotek tahu siapa yang menerimanya."
           },
