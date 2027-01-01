@@ -7,7 +7,8 @@ import { join } from "node:path";
 
 const require = createRequire(join(process.cwd(), "package.json"));
 const pg = require("pg");
-const url = /^DATABASE_URL=(.*)$/m.exec(await readFile(".env.local", "utf8"))[1].trim();
+const url = process.env.DATABASE_URL ?? /^DATABASE_URL=(.*)$/m.exec(await readFile(".env.local", "utf8"))[1].trim();
+const SITE = `http://127.0.0.1:${process.env.PORT ?? 3000}`;
 const db = new pg.Client({ connectionString: url });
 await db.connect();
 const rows = async (text, values) => (await db.query(text, values)).rows;
@@ -37,6 +38,32 @@ const expect = (ok, what) => { if (!ok) problems.push(what); };
 
 if (process.argv[2] === "before") {
   await db.query("update settings set business_name = 'Apotek Uji Pembaruan'");
+
+  // Staff attendance as a live pharmacy holds it: the update puts these people on
+  // the clinic's staff list, with their week.
+  const [{ id: ownerId }] = await rows("select id from users where is_owner");
+  const [{ id: staffId }] = await rows(
+    "insert into users (username, full_name, password_hash, kind, status) values ('absen.uji', 'Absen Uji', 'x', 'attendee', 'active') returning id",
+  );
+  const [{ id: placeId }] = await rows(
+    "insert into attendance_clinics (name, latitude, longitude, timezone, created_by) values ('Tempat Uji', -7.25, 112.75, 'Asia/Jakarta', $1) returning id", [ownerId],
+  );
+  await db.query("insert into attendance_profiles (user_id, clinic_id, created_by) values ($1, $2, $3)", [staffId, placeId, ownerId]);
+  for (let weekday = 1; weekday <= 7; weekday++)
+    await db.query(
+      "insert into attendance_schedules (clinic_id, weekday, is_off, start_minute, end_minute, updated_by) values ($1, $2, $3, $4, $5, $6)",
+      [placeId, weekday, weekday === 7, weekday === 7 ? null : 480, weekday === 7 ? null : 960, ownerId],
+    );
+  const [{ id: phoneId }] = await rows(
+    "insert into attendance_devices (install_id, user_id, name, code, token_hash, status, decided_at, decided_by) values ($1, $2, 'Ponsel Uji', 'UJI1', 'uji', 'approved', now(), $3) returning id",
+    [randomUUID(), staffId, ownerId],
+  );
+  await db.query(
+    `insert into attendance_sessions (user_id, clinic_id, device_id, work_date, grace_minutes, check_in_client_id, check_in_at, check_in_lat, check_in_lng,
+       check_in_accuracy_m, check_in_distance_m, check_out_at, last_contact_at, last_inside_at)
+     values ($1, $2, $3, current_date - 1, 10, $4, now() - interval '30 hours', -7.25, 112.75, 10, 5, now() - interval '22 hours', now(), now())`,
+    [staffId, placeId, phoneId, randomUUID()],
+  );
   const before = await fingerprint();
   expect(before.counts["public.sales"] > 0 && before.counts["public.items"] > 0, "the old install holds no sample data");
   await writeFile(FILE, JSON.stringify(before));
@@ -59,6 +86,11 @@ if (process.argv[2] === "before") {
     expect(strays === "0", `${s}.${t} has rows outside the one location`);
   }
 
+  expect(
+    (await one("select count(*) from attendance_profiles p join clinic.employees e on e.user_id = p.employee_id join clinic.shifts s on s.user_id = e.user_id where e.display_name = 'Absen Uji'")) === "6",
+    "the attendance account did not become staff with its six working days",
+  );
+
   // Sign in the way the server would, as the owner and as a till-only cashier.
   const signIn = async (userId) => {
     const token = randomBytes(32).toString("base64url");
@@ -72,11 +104,12 @@ if (process.argv[2] === "before") {
   const cashier = (await rows("select id from users where username = 'kasir.uji'"))[0].id;
 
   const open = async (who, cookie, path) => {
-    const res = await fetch(`http://127.0.0.1:3000${path}`, { headers: { cookie } });
+    const res = await fetch(`${SITE}${path}`, { headers: { cookie } });
     const body = await res.text();
     const ok = res.status === 200 && !new URL(res.url).pathname.startsWith("/login") && !/Application error|__next_error__/.test(body);
     expect(ok, `${who} ${path}: ${res.status} at ${new URL(res.url).pathname}`);
     console.log(ok ? "ok  " : "FAIL", who, path, res.status);
+    return res.headers.get("content-type")?.includes("text/html") ? body : "";
   };
 
   const pages = ["/", "/clinic", "/clinic/dashboard", "/clinic/checkout", "/clinic/till", "/clinic/requests", "/clinic/online",
@@ -86,7 +119,23 @@ if (process.argv[2] === "before") {
     "/clinic/consults", "/clinic/expenses", "/clinic/drawer", "/clinic/forms", "/clinic/reviews", "/clinic/promotions",
     "/clinic/settings", "/clinic/settings/locations", "/clinic/settings/import", "/clinic/app"];
   const ownerCookie = await signIn(owner);
-  for (const path of pages) await open("owner", ownerCookie, path);
+  // Then everything those screens link to, once per kind of address: each
+  // report, and one of each thing that has a page of its own.
+  const shape = (path) => path.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, ":id");
+  const seen = new Set(pages);
+  const queue = [...pages];
+  for (let at = 0; at < queue.length && at < 500; at++) {
+    const html = await open("owner", ownerCookie, queue[at]);
+    for (const [, href] of html.matchAll(/href="(\/clinic[^"#]*)"/g)) {
+      const path = href.replaceAll("&amp;", "&");
+      // Downloads and another clinic's switch are not screens.
+      const kind = shape(path.split("?")[0]) + (path.includes("?tab=") ? path.slice(path.indexOf("?")) : "");
+      if (/export|template|download/.test(path) || seen.has(kind) || seen.has(path)) continue;
+      seen.add(kind);
+      queue.push(path);
+    }
+  }
+  console.log(`Opened ${queue.length} screens.`);
   const cashierCookie = await signIn(cashier);
   for (const path of ["/", "/clinic/till"]) await open("cashier", cashierCookie, path);
 }

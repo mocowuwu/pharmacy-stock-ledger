@@ -105,6 +105,6 @@ export async function clinicDashboard(range: { from: string; to: string }, clini
   const { clinic: chosen, ...scope } = reportScope(session, clinic);
   // A goal is one clinic's; several added together have none.
   const everywhere = session.branches.length > 1 && chosen === ALL_CLINICS;
-  const [data, options, may] = await Promise.all([dashboard(db, { ...range, scope }), loadOptions(db, everywhere ? session.branch.id : chosen), allowed(db, session)]);
+  const [data, options, may] = await Promise.all([dashboard(db, { ...range, scope }), loadOptions(db, chosen === ALL_CLINICS ? session.branch.id : chosen), allowed(db, session)]);
   return { ...data, clinic: session.branches.length > 1 ? chosen : null, leaders: may("performance") ? data.leaders : null, goals: everywhere ? NO_GOALS : options.goals, mayGoals: can(session.grant, "clinic.manage") };
 }
