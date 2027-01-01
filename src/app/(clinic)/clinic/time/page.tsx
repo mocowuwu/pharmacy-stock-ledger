@@ -39,7 +39,7 @@ export default async function TimePage({ searchParams }: PageProps<"/clinic/time
         <RangeFilter {...range} options={PRESETS.map((p) => ({ value: p, label: t(`reports.preset.${p}`) }))} />
         {mayEdit && <FilterSelect name="employee" label={t("clinic.report.col.employee")} options={[{ value: "", label: t("clinic.tips.everybody") }, ...people.map((p) => ({ value: p.id, label: p.name }))]} />}
       </TitleBar>
-      {clock && <ClockCard since={clock.since} sinceText={clock.since ? at(clock.since) : null} />}
+      {clock?.button && <ClockCard since={clock.since} sinceText={clock.since ? at(clock.since) : null} />}
       <div className="sm:px-6">
         <Hours
           people={people} mayEdit={mayEdit} today={today()}

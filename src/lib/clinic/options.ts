@@ -248,8 +248,12 @@ const receipt = z.object({
   note: optional(500),
 });
 
-const sections = { book, loyalty, giftCards, payments, tickets, drawer, payroll, messages, reviews, site, website, onlineGifts, kiosk, goals, navigation, receipt };
+/** Off, nobody clocks in by button: hours come from the attendance app, or a manager types them. */
+const timeClock = z.object({ button: z.boolean().default(true) });
+
+const sections = { timeClock, book, loyalty, giftCards, payments, tickets, drawer, payroll, messages, reviews, site, website, onlineGifts, kiosk, goals, navigation, receipt };
 export const optionsSchema = z.object({
+  timeClock: section(timeClock),
   book: section(book),
   tickets: section(tickets),
   loyalty: section(loyalty),

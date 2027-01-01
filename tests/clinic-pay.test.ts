@@ -9,7 +9,7 @@ import { saveService } from "@/lib/clinic/catalogue";
 import { closeTicket, openTransaction, saveCheckoutLines, type ExtraLine } from "@/lib/clinic/checkout";
 import type { CommissionRule } from "@/lib/clinic/enums";
 import { ClinicError } from "@/lib/clinic/errors";
-import { saveOptions } from "@/lib/clinic/options";
+import { readOptions, saveOptions } from "@/lib/clinic/options";
 import { commissionOn, payLines, wageFor, type PayLine } from "@/lib/clinic/pay";
 import { calculatePay, cleanRule, recalculatePayroll, runPayroll, saveEmployeePay, voidPayroll } from "@/lib/clinic/payroll";
 import { refundLine } from "@/lib/clinic/refunds";
@@ -208,5 +208,12 @@ describe("a payroll", () => {
     expect(await refusal(inTx((tx) => assignLevel(tx, { userId: c.ownerId, levelId: level.id }, c.ownerId)))).toBe("level_owner");
     await inTx((tx) => leaveLevelIfDifferent(tx, c.dewi, ["clinic.view", "clinic.book"]));
     expect(await db.select().from(accessLevelUsers)).toHaveLength(0);
+  });
+});
+
+describe("the clock button", () => {
+  it("is on until the clinic switches it off", () => {
+    expect(readOptions({}).timeClock.button).toBe(true);
+    expect(readOptions({ timeClock: { button: false } }).timeClock.button).toBe(false);
   });
 });
