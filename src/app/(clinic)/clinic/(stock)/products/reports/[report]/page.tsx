@@ -24,7 +24,7 @@ export async function generateMetadata({ params }: PageProps<"/clinic/products/r
 }
 
 /**
- * The pharmacy's six reports, drawn from the description their downloads are
+ * The pharmacy's reports, drawn from the description their downloads are
  * written from: the screen, the paper and the spreadsheet cannot say different
  * things, and the figures are the ones the pharmacy's own pages show.
  */

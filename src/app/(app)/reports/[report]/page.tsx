@@ -24,16 +24,17 @@ import { MovementsReport } from "../_reports/Movements";
 import { MarginReport } from "../_reports/Margin";
 import { ValuationReport } from "../_reports/Valuation";
 import { ExpiryReport } from "../_reports/Expiry";
+import { CountsReport } from "../_reports/Counts";
 import { SuppliersReport } from "../_reports/Suppliers";
 
 /** Reports that compare their window with the one before. */
 const COMPARES: ReadonlySet<ReportSlug> = new Set(["sales", "margin"]);
 
 /**
- * One route for all six reports.
+ * One route for all the reports.
  *
  * They share a period, a header, the exports and the printed letterhead, and
- * differ only in their body, so six near-identical page files would be six
+ * differ only in their body, so near-identical page files would be as many
  * places to change the date picker. The slug is validated against the union
  * before anything is read.
  */
@@ -164,6 +165,7 @@ export default async function ReportPage({
       {report === "margin" && <MarginReport range={range} locale={locale} clinic={clinic} />}
       {report === "valuation" && <ValuationReport locale={locale} clinic={clinic} />}
       {report === "expiry" && <ExpiryReport range={range} locale={locale} clinic={clinic} />}
+      {report === "counts" && <CountsReport range={range} locale={locale} clinic={clinic} />}
       {report === "suppliers" && <SuppliersReport range={range} locale={locale} clinic={clinic} />}
     </>
   );

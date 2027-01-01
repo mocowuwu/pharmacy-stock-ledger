@@ -278,6 +278,11 @@ describe("who may open which clinic", () => {
     expect(first.branch.id).toBe(MAIN_BRANCH_ID);
     await real.openBranch(first.sessionId, north);
     expect((await real.resolveSession(token))!.branch.id).toBe(north);
+    // And by the next sign-in, until a phone says which clinic it stands in.
+    const again = await real.createSession(c.rani);
+    expect((await real.resolveSession(again.token))!.branch.id).toBe(north);
+    const phone = await real.createSession(c.rani, { branchId: MAIN_BRANCH_ID });
+    expect((await real.resolveSession(phone.token))!.branch.id).toBe(MAIN_BRANCH_ID);
     await setUserBranches(ex(), { userId: c.rani, branchIds: [MAIN_BRANCH_ID] }, giver({ id: c.ownerId, isOwner: true }));
     expect((await real.resolveSession(token))!.branch.id).toBe(MAIN_BRANCH_ID);
     await db.delete(sessions).where(eq(sessions.id, first.sessionId));

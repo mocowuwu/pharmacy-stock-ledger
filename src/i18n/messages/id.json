@@ -928,7 +928,8 @@
       "margin": "Laba kotor",
       "valuation": "Nilai stok",
       "expiry": "Kerugian kedaluwarsa",
-      "suppliers": "Pemasok"
+      "suppliers": "Pemasok",
+      "counts": "Selisih opname"
     },
     "blurb": {
       "sales": "Ringkasan penjualan, tren harian, jam ramai, dan rincian per barang, kategori, kasir dan cara bayar",
@@ -936,7 +937,8 @@
       "margin": "Penjualan bersih dibandingkan harga pokoknya, per barang dan per kategori",
       "valuation": "Isi rak saat ini, dinilai dengan harga beli",
       "expiry": "Yang dimusnahkan, dan alasannya",
-      "suppliers": "Kiriman tiap pemasok, dan berapa yang berakhir dimusnahkan"
+      "suppliers": "Kiriman tiap pemasok, dan berapa yang berakhir dimusnahkan",
+      "counts": "Yang kurang atau lebih saat opname, nilainya, dan alasannya"
     },
     "sales": {
       "revenue": "Pendapatan",
@@ -1126,6 +1128,22 @@
       "open": "Lihat entri",
       "tag": "panel",
       "notInCatalogue": "panel, tidak ada di katalog"
+    },
+    "counts": {
+      "shortValue": "Kurang, harga beli",
+      "overValue": "Lebih, harga beli",
+      "net": "Selisih bersih",
+      "shortUnits": "Unit kurang",
+      "overUnits": "Unit lebih",
+      "note": "Dari opname yang sudah diposting, dinilai dengan biaya tiap batch. Selisih tidak selalu berarti kerugian: periksa alasannya. Tidak masuk laba kotor atau kerugian kedaluwarsa.",
+      "lines": "Semua selisih",
+      "byCount": "Per opname",
+      "date": "Diposting",
+      "number": "Nomor opname",
+      "count": "Opname",
+      "unitCost": "Biaya per unit",
+      "value": "Nilai",
+      "by": "Diposting oleh"
     }
   },
   "users": {
@@ -2461,7 +2479,8 @@
               "2": "Penjualan bersih sudah dikurangi diskon dan tidak termasuk PPN, jadi laba tidak terlihat lebih besar daripada yang sebenarnya.",
               "3": "Nilai stok: nilai isi rak saat ini menurut harga beli, dan berapa lama lagi waktu untuk menjualnya.",
               "4": "Kerugian kedaluwarsa: apa yang dimusnahkan dan mengapa. Pemasok: apa yang dikirim setiap pemasok dan berapa yang akhirnya dimusnahkan.",
-              "5": "Pesanan Panel Apotek juga masuk ke angka laba, dengan harga beli yang dicatat pada tiap entri."
+              "5": "Pesanan Panel Apotek juga masuk ke angka laba, dengan harga beli yang dicatat pada tiap entri.",
+              "6": "Selisih opname: yang kurang atau lebih menurut opname yang sudah diposting, dengan harga beli, alasan, dan siapa yang memposting. Tidak termasuk laba kotor atau kerugian kedaluwarsa."
             }
           },
           "export": {
@@ -8375,7 +8394,8 @@
         "rules": "Aturan Peringatan",
         "import": "Impor Produk",
         "labels": "Label Barcode",
-        "transfers": "Pindah Stok"
+        "transfers": "Pindah Stok",
+        "reportCounts": "Selisih Opname"
       },
       "bell": "{total, plural, other {# peringatan stok}}{critical, plural, =0 {} other {, # mendesak}}",
       "checkFields": "Ada isian yang belum benar. Lihat kolom yang bertanda merah.",

@@ -25,6 +25,9 @@ import { disposeStock } from "@/lib/stock/disposal";
 import { CountError, openCount, postCount, recordCount } from "@/lib/stock/count";
 import { findLedgerDrift, receiveStock, type Executor } from "@/lib/stock/ledger";
 import { addDays, today } from "@/lib/format/date";
+import { countDifferences, summariseCountDifferences } from "@/lib/reports/queries";
+import { EVERYWHERE } from "@/lib/branches/branches";
+import { randomUUID } from "node:crypto";
 
 let db: TestDb;
 let close: () => Promise<void>;
@@ -803,5 +806,40 @@ describe("stock opname", () => {
       .where(eq(stockCounts.id, opened.countId));
     expect(count.status).toBe("posted");
     expect(count.postedBy).toBe(actorId);
+  });
+});
+
+describe("count differences, in rupiah", () => {
+  it("prices what a posted count found short and over, and keeps the two apart", async () => {
+    const short = await stock(await makeItem({ code: "SD-1", name: "Selisih kurang" }), "SD-1", 20, 300, 10_000);
+    const over = await stock(await makeItem({ code: "SD-2", name: "Selisih lebih" }), "SD-2", 5, 300, 700);
+
+    const opened = await openCount(ex(), { branchId: MAIN_BRANCH_ID, name: "Opname selisih", actorId });
+    const lines = await db.select().from(stockCountLines).where(eq(stockCountLines.countId, opened.countId));
+    for (const [batchId, countedQty] of [[short, 18], [over, 8]] as const) {
+      const line = lines.find((l) => l.batchId === batchId)!;
+      await recordCount(ex(), { lineId: line.id, countedQty, reason: "Dihitung ulang", actorId });
+    }
+
+    const options = { scope: EVERYWHERE, from: today(), to: today() };
+    const mine = async () => (await countDifferences(ex(), options)).filter((l) => l.countId === opened.countId);
+    // Nothing is a difference until it is posted.
+    expect(await mine()).toHaveLength(0);
+
+    await postCount(ex(), { countId: opened.countId, actorId });
+    const found = await mine();
+    expect(found.map((l) => [l.code, l.difference, l.value]).sort()).toEqual([
+      ["SD-1", -2, -20_000],
+      ["SD-2", 3, 2_100],
+    ]);
+    expect(found[0]).toMatchObject({ reason: "Dihitung ulang", by: "Dewi Apoteker" });
+
+    const summary = summariseCountDifferences(found);
+    expect(summary.total).toEqual({ shortUnits: 2, shortValue: 20_000, overUnits: 3, overValue: 2_100, net: -17_900 });
+    expect(summary.byCount).toMatchObject([{ countId: opened.countId, lines: 2, net: -17_900 }]);
+
+    const before = { ...options, from: addDays(today(), -9), to: addDays(today(), -1) };
+    expect(await countDifferences(ex(), before)).toHaveLength(0);
+    expect(await countDifferences(ex(), { ...options, scope: { ...EVERYWHERE, shelves: [randomUUID()] } })).toHaveLength(0);
   });
 });

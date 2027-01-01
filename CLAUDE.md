@@ -108,6 +108,11 @@ relax one without saying so explicitly.
 - **Only terminal statuses can be forced** through `applyMovement`'s
   `setStatus` (`quarantined`, `expired`, `disposed`). Nothing may push a batch
   back to `active` that way; that is the hole the sticky-status rule closes.
+- **Count differences are valued in their own report, and nowhere else.**
+  `countDifferences` in `src/lib/reports/queries.ts` prices each count
+  adjustment at its batch's cost, short and over kept apart. It is behind
+  `reports.financial` and reaches neither gross profit nor expiry loss: a
+  difference is not always a loss.
 - **Margin reads `sale_lines.unit_cost_snapshot`, never the batch.** That column
   is why last month's margin does not move when this month's delivery costs
   more. A report that joins `batches` for cost has undone it.
@@ -482,7 +487,8 @@ relax one without saying so explicitly.
   use the same numbers, codes and staff names without touching each other. The
   same file of past sales may be brought in once at each separate clinic.
 - **The open clinic lives on the session** (`sessions.branch_id`), never in the
-  address or the browser. Two rules hold in all DAL code: a *list* is of the
+  address or the browser. A switch is also kept on the account
+  (`users.last_branch_id`), and the next sign-in opens there. Two rules hold in all DAL code: a *list* is of the
   clinic that is open; *one record by its id* may be read or acted on in any
   clinic the person may work at (`mine`, `isMine`, `assertMine`, `onMyShelves`),
   and is "not found" elsewhere. A tab opened before a switch is blocked by

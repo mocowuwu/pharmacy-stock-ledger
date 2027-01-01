@@ -928,7 +928,8 @@
       "margin": "Gross profit",
       "valuation": "Stock value",
       "expiry": "Expiry loss",
-      "suppliers": "Suppliers"
+      "suppliers": "Suppliers",
+      "counts": "Count differences"
     },
     "blurb": {
       "sales": "The sales summary, the daily trend, busy hours, and detail by item, category, cashier and payment method",
@@ -936,7 +937,8 @@
       "margin": "Net sales against their cost, by item and by category",
       "valuation": "What is on the shelf right now, at cost",
       "expiry": "What was written off, and why",
-      "suppliers": "What each supplier delivered, and how much of it was binned"
+      "suppliers": "What each supplier delivered, and how much of it was binned",
+      "counts": "What the stock counts found short or over, what it was worth, and why"
     },
     "sales": {
       "revenue": "Revenue",
@@ -1126,6 +1128,22 @@
       "open": "See the entries",
       "tag": "panel",
       "notInCatalogue": "panel, not in catalogue"
+    },
+    "counts": {
+      "shortValue": "Short, at cost",
+      "overValue": "Over, at cost",
+      "net": "Net difference",
+      "shortUnits": "Units short",
+      "overUnits": "Units over",
+      "note": "From posted stock counts, valued at what each batch cost. A difference is not always a loss: check the reason. Not included in gross profit or expiry loss.",
+      "lines": "Every difference",
+      "byCount": "By count",
+      "date": "Posted",
+      "number": "Count number",
+      "count": "Count",
+      "unitCost": "Cost per unit",
+      "value": "Value",
+      "by": "Posted by"
     }
   },
   "users": {
@@ -2461,7 +2479,8 @@
               "2": "Net sales are after discounts and exclude VAT, so profit never looks bigger than it is.",
               "3": "Stock value: what is on the shelf right now, at cost, and how long it has left to sell.",
               "4": "Expiry loss: what was written off and why. Suppliers: what each supplier delivered and how much of it ended up written off.",
-              "5": "Panel Apotek orders are in the profit figures too, at the purchase price recorded on each entry."
+              "5": "Panel Apotek orders are in the profit figures too, at the purchase price recorded on each entry.",
+              "6": "Count differences: what posted stock counts found short or over, at cost, with each reason and who posted it. It is not part of gross profit or expiry loss."
             }
           },
           "export": {
@@ -8375,7 +8394,8 @@
         "rules": "Alert Rules",
         "import": "Import Products",
         "labels": "Barcode Labels",
-        "transfers": "Transfers"
+        "transfers": "Transfers",
+        "reportCounts": "Count Differences"
       },
       "bell": "{total, plural, one {# stock alert} other {# stock alerts}}{critical, plural, =0 {} other {, # urgent}}",
       "checkFields": "Something is not filled in right. Look at the fields marked in red.",
