@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
+import nextConfig from "../next.config";
 import { proxy } from "@/proxy";
 import { SESSION_COOKIE, STALE_SESSION_PARAM } from "@/lib/auth/session";
 
@@ -49,5 +50,14 @@ describe("proxy", () => {
     expect(res.headers.get("set-cookie")).toMatch(
       new RegExp(`^${SESSION_COOKIE}=;.*Expires=Thu, 01 Jan 1970`),
     );
+  });
+});
+
+describe("uploads behind the proxy", () => {
+  // Next cuts a request off at 10 MB for the proxy unless told otherwise, and
+  // the action then reads half a file.
+  it("are kept whole up to what a server action accepts", () => {
+    const { experimental } = nextConfig;
+    expect(experimental?.proxyClientMaxBodySize).toBe(experimental?.serverActions?.bodySizeLimit);
   });
 });
