@@ -66,6 +66,8 @@ if (process.argv[2] === "before") {
   );
   const before = await fingerprint();
   expect(before.counts["public.sales"] > 0 && before.counts["public.items"] > 0, "the old install holds no sample data");
+  before.version = require("./package.json").version;
+  before.clinicEnabled = await one("select to_jsonb(s)->'clinic_enabled' from settings s");
   await writeFile(FILE, JSON.stringify(before));
   console.log(before);
 } else {
@@ -77,7 +79,10 @@ if (process.argv[2] === "before") {
     expect(after.sums[key] === before.sums[key], `${key}: ${before.sums[key]} before, ${after.sums[key]} after`);
 
   expect((await one("select count(*) from clinic.branches")) === "1", "there is not exactly one location");
-  expect((await one("select clinic_enabled from settings")) === true, "the clinic is not switched on");
+  // Coming from 1.x, the update switches the clinic on and moves attendance
+  // people onto its staff list. That happens once: later updates leave both be.
+  const first = Number(before.version.split(".")[0]) < 2;
+  expect((await one("select clinic_enabled from settings")) === (first ? true : before.clinicEnabled), "the clinic switch is not as it should be");
   expect((await one("select clinics_separate from settings")) === false, "Keep Separate is on");
   for (const { s, t } of await rows(
     "select table_schema s, table_name t from information_schema.columns where column_name='branch_id' and table_schema in ('public','clinic') and table_name <> 'attendance_clinics'",
@@ -86,7 +91,7 @@ if (process.argv[2] === "before") {
     expect(strays === "0", `${s}.${t} has rows outside the one location`);
   }
 
-  expect(
+  if (first) expect(
     (await one("select count(*) from attendance_profiles p join clinic.employees e on e.user_id = p.employee_id join clinic.shifts s on s.user_id = e.user_id where e.display_name = 'Absen Uji'")) === "6",
     "the attendance account did not become staff with its six working days",
   );

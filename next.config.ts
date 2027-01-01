@@ -18,6 +18,15 @@ const PRIVATE_LAN = [
   "*.local",
 ];
 
+/**
+ * How much one upload may hold. Two limits, and they must agree: a server
+ * action refuses more than its own, and because `src/proxy.ts` exists Next also
+ * keeps only this much of a request for it to read -- 10 MB unless told, cutting
+ * the rest off without refusing it, which crashes the page. An Orchid backup of
+ * six years is just over 10 MB.
+ */
+const UPLOAD_LIMIT = "64mb";
+
 const nextConfig: NextConfig = {
   /**
    * Development only, and it has no effect on a production build.
@@ -37,11 +46,11 @@ const nextConfig: NextConfig = {
   experimental: {
     serverActions: {
       // The default is 1 MB. A year of sales history is several megabytes of
-      // CSV, and the import sends it twice -- up for the preview, back up for
-      // the commit -- so the catalogue and history imports need more room. The
-      // actions still check the session before they read a row.
-      bodySizeLimit: "16mb",
+      // CSV, an Orchid backup more, and an import sends it again for the preview
+      // and the commit. The actions still check the session before they read a row.
+      bodySizeLimit: UPLOAD_LIMIT,
     },
+    proxyClientMaxBodySize: UPLOAD_LIMIT,
   },
 
   // The database driver and argon2 bindings must stay on the server rather than
