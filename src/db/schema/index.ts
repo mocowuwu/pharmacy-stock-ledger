@@ -19,3 +19,4 @@ export * from "./clinic-money";
 export * from "./clinic-staff";
 export * from "./clinic-messages";
 export * from "./clinic-calendar";
+export * from "./clinic-history";

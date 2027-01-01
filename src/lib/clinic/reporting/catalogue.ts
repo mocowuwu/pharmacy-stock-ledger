@@ -50,6 +50,10 @@ const entries = {
   package_sales: { category: "sales", filters: STAFF },
   ended_tickets: { category: "sales", filters: STAFF },
 
+  history_sales: { category: "sales" },
+  history_items: { category: "services" },
+  history_staff: { category: "employees" },
+
   new_clients: { shared: true, category: "clients" },
   new_client_survey: { category: "clients", filters: STAFF },
   client_spending: { category: "clients", filters: STAFF },

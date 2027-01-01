@@ -1,5 +1,5 @@
 {
-  "id": "da328ee8-fa09-483a-90a4-af6b303196fc",
+  "id": "30aa07ac-3092-445d-a7b8-e761f3b7af14",
   "prevId": "9e99b7c1-881e-4d0c-a1b0-5abd774e97a9",
   "version": "7",
   "dialect": "postgresql",
@@ -18362,82 +18362,139 @@
       },
       "isRLSEnabled": false
     },
-    "clinic.calendar_events": {
-      "name": "calendar_events",
+    "clinic.history_hours": {
+      "name": "history_hours",
       "schema": "clinic",
       "columns": {
-        "calendar_id": {
-          "name": "calendar_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "key": {
-          "name": "key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "ticket_id": {
-          "name": "ticket_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "hash": {
-          "name": "hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "ends_at": {
-          "name": "ends_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "clinic_calendar_events_pk": {
-          "name": "clinic_calendar_events_pk",
-          "columns": [
-            "calendar_id",
-            "key"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "clinic.calendar_staff": {
-      "name": "calendar_staff",
-      "schema": "clinic",
-      "columns": {
-        "user_id": {
-          "name": "user_id",
+        "id": {
+          "name": "id",
           "type": "uuid",
           "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "branch_id": {
+          "name": "branch_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'00000000-0000-4000-8000-000000000001'"
+        },
+        "number": {
+          "name": "number",
+          "type": "integer",
+          "primaryKey": false,
           "notNull": true
         },
-        "calendar_id": {
-          "name": "calendar_id",
+        "day": {
+          "name": "day",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "staff_name": {
+          "name": "staff_name",
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "in_time": {
+          "name": "in_time",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "out_time": {
+          "name": "out_time",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "minutes": {
+          "name": "minutes",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "comment": {
+          "name": "comment",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "imported_by": {
+          "name": "imported_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "imported_at": {
+          "name": "imported_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "clinic_history_hours_number_idx": {
+          "name": "clinic_history_hours_number_idx",
+          "columns": [
+            {
+              "expression": "branch_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "number",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "clinic_history_hours_day_idx": {
+          "name": "clinic_history_hours_day_idx",
+          "columns": [
+            {
+              "expression": "day",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
-        "calendar_staff_user_id_users_id_fk": {
-          "name": "calendar_staff_user_id_users_id_fk",
-          "tableFrom": "calendar_staff",
+        "history_hours_branch_id_branches_id_fk": {
+          "name": "history_hours_branch_id_branches_id_fk",
+          "tableFrom": "history_hours",
+          "tableTo": "branches",
+          "schemaTo": "clinic",
+          "columnsFrom": [
+            "branch_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "history_hours_imported_by_users_id_fk": {
+          "name": "history_hours_imported_by_users_id_fk",
+          "tableFrom": "history_hours",
           "tableTo": "users",
           "columnsFrom": [
-            "user_id"
+            "imported_by"
           ],
           "columnsTo": [
             "id"
@@ -18449,87 +18506,280 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "clinic_history_hours_minutes": {
+          "name": "clinic_history_hours_minutes",
+          "value": "\"clinic\".\"history_hours\".\"minutes\" is null or \"clinic\".\"history_hours\".\"minutes\" between 0 and 1440"
+        }
+      },
       "isRLSEnabled": false
     },
-    "clinic.calendar_sync": {
-      "name": "calendar_sync",
+    "clinic.history_lines": {
+      "name": "history_lines",
       "schema": "clinic",
       "columns": {
         "id": {
           "name": "id",
-          "type": "smallint",
+          "type": "uuid",
           "primaryKey": true,
           "notNull": true,
-          "default": 1
+          "default": "gen_random_uuid()"
         },
-        "enabled": {
-          "name": "enabled",
-          "type": "boolean",
+        "ticket_id": {
+          "name": "ticket_id",
+          "type": "uuid",
           "primaryKey": false,
-          "notNull": true,
-          "default": false
+          "notNull": true
         },
-        "robot_email": {
-          "name": "robot_email",
+        "position": {
+          "name": "position",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "code": {
+          "name": "code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "qty": {
+          "name": "qty",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "total": {
+          "name": "total",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "staff_name": {
+          "name": "staff_name",
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        }
+      },
+      "indexes": {
+        "clinic_history_lines_position_idx": {
+          "name": "clinic_history_lines_position_idx",
+          "columns": [
+            {
+              "expression": "ticket_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "position",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "history_lines_ticket_id_history_tickets_id_fk": {
+          "name": "history_lines_ticket_id_history_tickets_id_fk",
+          "tableFrom": "history_lines",
+          "tableTo": "history_tickets",
+          "schemaTo": "clinic",
+          "columnsFrom": [
+            "ticket_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "clinic_history_lines_kind": {
+          "name": "clinic_history_lines_kind",
+          "value": "\"clinic\".\"history_lines\".\"kind\" in ('service', 'product', 'discount', 'returned', 'credit', 'balance', 'other')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "clinic.history_tickets": {
+      "name": "history_tickets",
+      "schema": "clinic",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
         },
-        "robot_key": {
-          "name": "robot_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "master_calendar_id": {
-          "name": "master_calendar_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "show_services": {
-          "name": "show_services",
-          "type": "boolean",
+        "branch_id": {
+          "name": "branch_id",
+          "type": "uuid",
           "primaryKey": false,
           "notNull": true,
-          "default": false
+          "default": "'00000000-0000-4000-8000-000000000001'"
         },
-        "last_run_at": {
-          "name": "last_run_at",
-          "type": "timestamp with time zone",
+        "number": {
+          "name": "number",
+          "type": "integer",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
-        "problems": {
-          "name": "problems",
-          "type": "jsonb",
+        "day": {
+          "name": "day",
+          "type": "date",
           "primaryKey": false,
-          "notNull": true,
-          "default": "'[]'::jsonb"
+          "notNull": true
         },
-        "updated_by": {
-          "name": "updated_by",
+        "client_id": {
+          "name": "client_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
         },
-        "updated_at": {
-          "name": "updated_at",
+        "total": {
+          "name": "total",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "payment": {
+          "name": "payment",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "imported_by": {
+          "name": "imported_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "imported_at": {
+          "name": "imported_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "clinic_history_tickets_number_idx": {
+          "name": "clinic_history_tickets_number_idx",
+          "columns": [
+            {
+              "expression": "branch_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "number",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "clinic_history_tickets_client_idx": {
+          "name": "clinic_history_tickets_client_idx",
+          "columns": [
+            {
+              "expression": "client_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "day",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "clinic_history_tickets_day_idx": {
+          "name": "clinic_history_tickets_day_idx",
+          "columns": [
+            {
+              "expression": "day",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
-        "calendar_sync_updated_by_users_id_fk": {
-          "name": "calendar_sync_updated_by_users_id_fk",
-          "tableFrom": "calendar_sync",
+        "history_tickets_branch_id_branches_id_fk": {
+          "name": "history_tickets_branch_id_branches_id_fk",
+          "tableFrom": "history_tickets",
+          "tableTo": "branches",
+          "schemaTo": "clinic",
+          "columnsFrom": [
+            "branch_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "history_tickets_client_id_clients_id_fk": {
+          "name": "history_tickets_client_id_clients_id_fk",
+          "tableFrom": "history_tickets",
+          "tableTo": "clients",
+          "schemaTo": "clinic",
+          "columnsFrom": [
+            "client_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "history_tickets_imported_by_users_id_fk": {
+          "name": "history_tickets_imported_by_users_id_fk",
+          "tableFrom": "history_tickets",
           "tableTo": "users",
           "columnsFrom": [
-            "updated_by"
+            "imported_by"
           ],
           "columnsTo": [
             "id"

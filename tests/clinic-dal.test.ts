@@ -3,7 +3,7 @@ import { eq, like } from "drizzle-orm";
 import { createTestDb, type TestDb } from "./helpers/db";
 import { seedClinic } from "./helpers/clinic";
 import {
-  auditLog, clients, giftCards, itemBarcodes, items, messages, saleLines, serviceConsumables, settings, ticketLines, ticketPromotions, tickets, userPermissions, users,
+  auditLog, clients, giftCards, historyLines, historyTickets, itemBarcodes, items, messages, saleLines, serviceConsumables, settings, ticketLines, ticketPromotions, tickets, userPermissions, users,
 } from "@/db/schema";
 import { ALL_PERMISSIONS, type Permission } from "@/lib/auth/permissions";
 import type { ActiveSession } from "@/lib/auth/session";
@@ -15,7 +15,7 @@ import {
   batchesToSell, closeAndPay, closedTickets, giftCardState, listGiftCards, openTickets, registerGiftCard, saveLines, searchSellable, setGiftCardDisabled, startTransaction,
   voidClosedTicket, type GiftCardState,
 } from "@/lib/dal/clinic/checkout";
-import { setClientContact } from "@/lib/dal/clinic/clients";
+import { readClient, setClientContact } from "@/lib/dal/clinic/clients";
 import { sendReceipt } from "@/lib/dal/clinic/messages";
 import { editGiftCard, writePromotion } from "@/lib/dal/clinic/offers";
 import { listProducts, PRODUCT_SORTS, productOrdering } from "@/lib/dal/clinic/orders";
@@ -370,5 +370,19 @@ describe("the pharmacy's work, done in the clinic", () => {
     await saveLines({ ticketId: ticket.id, services: [], extras: [{ kind: "service", serviceId: service.id, employeeId: c.dewi, qty: 1 }] });
     await closeAndPay({ ticketIds: [ticket.id], payerClientId: null, payments: [{ tender: "tunai", amount: 100_000 }] });
     expect((await closedTickets({})).length).toBeGreaterThan(0);
+  });
+});
+
+describe("tickets from before this system", () => {
+  it("are on the client's record, and are no visit or spending of this one", async () => {
+    const [who] = await db.insert(clients).values({ firstName: "Lama", clientNumber: "OLD-1", createdBy: c.ownerId }).returning({ id: clients.id });
+    const [old] = await db.insert(historyTickets).values({ branchId: MAIN_BRANCH_ID, number: 5, day: "2021-03-02", clientId: who.id, total: 240_000, importedBy: c.ownerId }).returning({ id: historyTickets.id });
+    await db.insert(historyLines).values([
+      { ticketId: old.id, position: 1, kind: "service", code: "FA", name: "Facial", qty: 1, total: 100_000, staffName: "Sari" },
+      { ticketId: old.id, position: 2, kind: "product", code: "NCR", name: "Cream", qty: 2, total: 140_000 },
+    ]);
+    const profile = await readClient(who.id);
+    expect(profile.before).toMatchObject([{ number: 5, total: 240_000, services: "Facial", products: "2 × Cream", employees: "Sari", all: 1 }]);
+    expect([profile.stats.visits, Number(profile.stats.spent), profile.visits.length]).toEqual([0, 0, 0]);
   });
 });

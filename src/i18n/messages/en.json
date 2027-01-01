@@ -5044,12 +5044,14 @@
       "orchid_not_a_backup": "That is not an Orchid backup. Choose the .zip file Orchid made.",
       "orchid_unreadable": "This backup cannot be read. It may be from another version of Orchid, or damaged.",
       "orchid_nothing": "Choose at least one thing to import.",
+      "orchid_pay_unknown": "This person's Orchid pay uses something this import does not know. Set it by hand.",
       "orchid_balance_by_hand": "This client's balance was already changed by hand. Check it.",
       "separate_shelf_shared": "One location still sells from another's shelf. Give it its own shelf first, then separate them.",
       "separate_stock_moving": "{transfers, plural, one {# transfer between locations is} other {# transfers between locations are}} still on the way. Receive or call back what was sent first.",
       "shelf_while_separate": "Locations that are kept separate cannot share a shelf.",
       "barcode_taken": "Another product already has this barcode.",
       "campaign_not_found": "That campaign is not here anymore.",
+      "orchid_day_not_past": "Closed today or later. Import it from a backup made after today.",
       "clock_off": "Clocking in by button is switched off.",
       "calendar_id": "A calendar ID looks like an email address.",
       "calendar_key": "That is not the key file Google gives for a service account.",
@@ -5284,7 +5286,9 @@
       "adjustment": "Adjustment",
       "balanceShort": "Balance",
       "comment": "Comment",
-      "balanceTitle": "Client Balance"
+      "balanceTitle": "Client Balance",
+      "before": "Before this system",
+      "beforeMore": "The latest {shown} of {n} tickets."
     },
     "balanceKind": {
       "pay_later": "Pay later",
@@ -6013,7 +6017,11 @@
         "by_weekday": "By Day of the Week",
         "by_hour": "By Hour",
         "by_week": "By Week",
-        "by_month": "By Month"
+        "by_month": "By Month",
+        "historyMonths": "Months",
+        "historyItems": "Items",
+        "historyStaff": "Sales by employee",
+        "historyHours": "Time clock"
       },
       "col": {
         "account": "Account",
@@ -6156,7 +6164,13 @@
         "withProduct": "Tickets with a product",
         "withheldTips": "Held by the clinic",
         "worth": "Value",
-        "source": "Source"
+        "source": "Source",
+        "reductions": "Discounts and returns",
+        "creditAdded": "Credit added",
+        "balanceUsed": "Balance and credit used",
+        "otherLines": "Other",
+        "entries": "Entries",
+        "noClockOut": "No usable clock-out"
       },
       "figure": {
         "afterSupplies": "After supplies",
@@ -6222,7 +6236,9 @@
         "tipsOpen": "Not paid out yet",
         "units": "Units",
         "worth": "Value",
-        "voided": "Voided"
+        "voided": "Voided",
+        "historyServices": "Services",
+        "historyProducts": "Products"
       },
       "note": {
         "sales": "Sales count when a ticket is closed, after discounts and without PPN. Refunds come off on the day they were given. Gift cards and client credit count only when they are spent.",
@@ -6251,7 +6267,8 @@
         "ledger": "Payments wait under \"Paid ahead\" until their ticket is closed. Debits and credits always match.",
         "campaigns": "A booking counts for a campaign when it was made within {days} days of the message and no later campaign reached that client first.",
         "wagesHome": "Wages are counted at the location each employee belongs to, also for days worked elsewhere.",
-        "attendanceHours": "A day is counted once: hours a manager entered, else the attendance app (regular time and approved overtime), else the time clock."
+        "attendanceHours": "A day is counted once: hours a manager entered, else the attendance app (regular time and approved overtime), else the time clock.",
+        "history": "Records from before this system, shown as they were. They are not in any other sales total, in the drawer, in commission or in payroll."
       },
       "names": {
         "sales_totals": {
@@ -6493,6 +6510,18 @@
         "campaign_results": {
           "title": "Campaign Results",
           "hint": "Messages sent and the bookings that followed."
+        },
+        "history_sales": {
+          "title": "History: Sales by Month",
+          "hint": "Tickets from before this system, brought over from Orchid."
+        },
+        "history_items": {
+          "title": "History: Services and Products",
+          "hint": "What was sold before this system, by item."
+        },
+        "history_staff": {
+          "title": "History: Staff and Hours",
+          "hint": "Who did what, and the time clock, before this system."
         }
       },
       "access": {
@@ -8394,11 +8423,15 @@
         "services": "Services",
         "products": "Products",
         "employees": "Employees",
+        "pay": "Pay setups",
+        "bonuses": "Service bonuses",
         "balances": "Balances (clients)",
         "prepaid": "Prepaid visits (clients)",
-        "sales": "Past product sales (for reports)"
+        "sales": "Past product sales (for reports)",
+        "visits": "Past tickets and visits",
+        "hours": "Past time clock"
       },
-      "about": "Balances and prepaid visits go on each client and count as no sale. A service that has prepaid visits but is no longer on Orchid's list is made again. Every product comes in as a consumable with no stock: change the class of anything that is medicine. Past sales show under Sales and Gross profit, at this location.",
+      "about": "Balances and prepaid visits go on each client and count as no sale. A service that has prepaid visits but is no longer on Orchid's list is made again. Every product comes in as a consumable with no stock: change the class of anything that is medicine. Past sales show under Sales and Gross profit, at this location. Pay setups go only to staff who have none, and service bonuses only if no service has one yet. Check them under each employee's pay. Past tickets and the time clock are kept as read-only history: on each client's History tab and in the History reports.",
       "owed": "{count, plural, one {# client has} other {# clients have}} a balance or prepaid visits in the backup.",
       "download": "Download that list",
       "owes": "Owes",
