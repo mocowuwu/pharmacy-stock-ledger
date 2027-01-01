@@ -15,6 +15,7 @@ import { Records } from "../../_ui/lists";
 import { StatusTag, TitleBar } from "../../_ui/parts";
 import { create, plain, primary } from "../../_ui/styles";
 import { longDay } from "../../_ui/time";
+import { groupBy } from "@/lib/format/group";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations();
@@ -46,7 +47,7 @@ export default async function ConsultsPage({ searchParams }: PageProps<"/clinic/
 async function Visits({ locale }: { locale: string }) {
   const [t, visits] = await Promise.all([getTranslations(), videoVisits()]);
   if (visits.length === 0) return <p className="px-5 py-10 text-center text-sm text-muted italic">{t("clinic.consult.none")}</p>;
-  return [...Map.groupBy(visits, (v) => v.day)].map(([day, rows]) => (
+  return [...groupBy(visits, (v) => v.day)].map(([day, rows]) => (
     <section key={day} className="pt-4">
       <h2 className="px-4 pb-1 text-[0.9375rem] text-accent sm:px-3"><Link prefetch={false} href={`/clinic?day=${day}`} className="hover:underline">{longDay(day, locale)}</Link></h2>
       <Records

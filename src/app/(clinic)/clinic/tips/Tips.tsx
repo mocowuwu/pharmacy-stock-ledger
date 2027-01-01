@@ -12,6 +12,7 @@ import { Check } from "../../_ui/fields";
 import { Records, Tick } from "../../_ui/lists";
 import { Dialog, Refusal, TitleBar } from "../../_ui/parts";
 import { neutral, plain, primary } from "../../_ui/styles";
+import { groupBy } from "@/lib/format/group";
 
 /** Tips, and the ones the clinic still holds ticked and paid out together. */
 export function Tips({ rows, children }: { rows: Awaited<ReturnType<typeof listTips>>["rows"]; children: ReactNode }) {
@@ -24,7 +25,7 @@ export function Tips({ rows, children }: { rows: Awaited<ReturnType<typeof listT
   const [busy, start] = useTransition();
   const open = rows.filter((r) => r.kind === "withheld" && !r.settledAt);
   const chosen = open.filter((r) => picked.includes(r.id));
-  const byPerson = [...Map.groupBy(chosen, (r) => r.employee)].map(([name, list]) => [name, list.reduce((sum, r) => sum + r.amount, 0)] as const);
+  const byPerson = [...groupBy(chosen, (r) => r.employee)].map(([name, list]) => [name, list.reduce((sum, r) => sum + r.amount, 0)] as const);
   const sum = chosen.reduce((s, r) => s + r.amount, 0);
   const every = open.length > 0 && chosen.length === open.length;
   return (

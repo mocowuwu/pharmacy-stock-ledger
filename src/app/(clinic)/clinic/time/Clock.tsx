@@ -11,6 +11,7 @@ import { Records } from "../../_ui/lists";
 import { Dialog, Refusal } from "../../_ui/parts";
 import { create, danger, neutral, primary } from "../../_ui/styles";
 import { duration, shortDay } from "../../_ui/time";
+import { groupBy } from "@/lib/format/group";
 
 export function ClockCard({ since, sinceText }: { since: Date | null; sinceText: string | null }) {
   const t = useTranslations();
@@ -63,7 +64,7 @@ export function Hours({ rows, people, mayEdit, today }: { rows: Row[]; people: P
   if (rows.length === 0) return <p className="px-5 py-10 text-center text-sm text-muted italic">{t("clinic.clock.none")}</p>;
   return (
     <>
-      {[...Map.groupBy(rows, (r) => r.userId).values()].map((list) => (
+      {[...groupBy(rows, (r) => r.userId).values()].map((list) => (
         <section key={list[0].userId} className="pt-4">
           <h2 className="px-4 pb-1 text-[0.9375rem] text-accent sm:px-3">{list[0].name}</h2>
           <Records

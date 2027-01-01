@@ -4,7 +4,7 @@ import { createTestDb, type TestDb } from "./helpers/db";
 import { seedClinic } from "./helpers/clinic";
 import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import {
-  clinicSettings, giftCards, loyaltyEntries, membershipPeriods, memberships, sales, settings, taxRates, ticketDiscounts,
+  categories, clinicSettings, giftCards, items, services, loyaltyEntries, membershipPeriods, memberships, sales, settings, taxRates, ticketDiscounts,
   ticketLines, tickets,
 } from "@/db/schema";
 import {
@@ -258,6 +258,24 @@ describe("a client's own discount", () => {
   });
 });
 
+describe("a client's category rates at the desk", () => {
+  it("reach the services and products filed in the category", async () => {
+    const service = await c.service({ price: 200_000 });
+    const itemId = await c.item("Krim", 100_000);
+    await c.stock(itemId, 5);
+    const [group] = await db.insert(categories).values({ name: "Kulit" }).returning();
+    await db.update(items).set({ categoryId: group.id }).where(eq(items.id, itemId));
+    const [{ categoryId }] = await db.select({ categoryId: services.categoryId }).from(services).where(eq(services.id, service.id));
+    const client = await withDiscount("Citra", 1_000);
+    await inTx((tx) => updateClient(tx, client.id, {
+      firstName: "Citra",
+      categoryDiscounts: [{ kind: "service", categoryId, bps: 2_500 }, { kind: "product", categoryId: group.id, bps: 0 }],
+    }, c.ownerId));
+    const t = await desk(client.id, [did(service.id), { kind: "product", itemId, qty: 1 }]);
+    expect([t.discount, t.total]).toEqual([50_000, 250_000]);
+  });
+});
+
 describe("promotions on a ticket", () => {
   it("are refused, kept and frozen as the rules say", async () => {
     const service = await c.service({ price: 100_000 });
@@ -505,5 +523,28 @@ describe("PPN and the clinic's own taxes on a ticket", () => {
     const [row] = await db.select().from(tickets).where(eq(tickets.id, t.id));
     expect(row).toMatchObject({ extraTax: 4_500, servicesTax: 9_900, total: 104_400 });
     await db.update(settings).set({ taxEnabled: false });
+  });
+});
+
+describe("a client's own rate for a category", () => {
+  const client = { name: null, serviceBps: 1_000, productBps: 0, byService: { facial: 2_000, laser: 0 }, byItem: { serum: 500 } };
+  const lines = [
+    line("a", { serviceId: "facial" }),
+    line("b", { serviceId: "laser" }),
+    line("c", { serviceId: "other" }),
+    line("d", { kind: "product", itemId: "serum" }),
+    line("e", { kind: "product", itemId: "soap" }),
+  ];
+  const off = (context: Parameters<typeof applyDiscounts>[1]) => {
+    const result = applyDiscounts(lines, context);
+    return lines.map((l) => result.byLine.get(l.key)! / (l.qty * l.unitPrice));
+  };
+
+  it("replaces the general rate there, 0% included", () => {
+    expect(off({ client })).toEqual([0.2, 0, 0.1, 0.05, 0]);
+  });
+
+  it("still gives way to a better membership", () => {
+    expect(off({ client, membership: { name: "Gold", serviceBps: 1_500, productBps: 0 } })).toEqual([0.2, 0.15, 0.15, 0.05, 0]);
   });
 });

@@ -15,7 +15,8 @@ import { iconButton, neutral, outline, primary, plain } from "../../_ui/styles";
 import { PercentInput } from "../checkout/_parts/Discounts";
 
 /** Words the clinic already uses, offered while typing: two spellings are two categories. */
-type Words = { categories: string[]; sources: string[] };
+type Named = Array<{ id: string; name: string }>;
+type Words = { categories: string[]; sources: string[]; discountable: { service: Named; product: Named } };
 
 export function ClientForm({ id, initial, referrer, words, mayPrice, mayNumber }: {
   id: string | null; initial: ClientInput; referrer: PickedClient | null; words: Words;
@@ -40,6 +41,11 @@ export function ClientForm({ id, initial, referrer, words, mayPrice, mayNumber }
       <input type={type} list={list} value={form[key] ?? ""} maxLength={300} autoComplete="off" onChange={(e) => setForm({ ...form, [key]: e.target.value })} className={inputClass} />
     </Field>
   );
+  const rates = form.categoryDiscounts ?? [];
+  const setRates = (categoryDiscounts: NonNullable<ClientInput["categoryDiscounts"]>) => setForm({ ...form, categoryDiscounts });
+  const rate = (i: number, change: Partial<(typeof rates)[number]>) => setRates(rates.map((r, j) => (j === i ? { ...r, ...change } : r)));
+  const { discountable } = words;
+  const kinds = [["service", "serviceCategories"], ["product", "productCategories"]] as const;
   const grid = "grid grid-cols-1 gap-x-4 gap-y-3.5 px-5 pt-1 pb-5 sm:grid-cols-3";
   return (
     <>
@@ -73,6 +79,35 @@ export function ClientForm({ id, initial, referrer, words, mayPrice, mayNumber }
             <Field label={t("clinic.client.offProducts")}><PercentInput bps={form.productDiscountBps ?? 0} label={t("clinic.client.offProducts")} onChange={(productDiscountBps) => setForm({ ...form, productDiscountBps })} /></Field>
             {text("discountNote")}
           </div>
+          {discountable.service.length + discountable.product.length > 0 && (
+            <div className="px-5 pb-3">
+              <p className="pb-1 text-sm font-medium">{t("clinic.client.categoryDiscounts")}</p>
+              <p className="pb-2.5 text-sm text-muted">{t("clinic.client.categoryHint")}</p>
+              <ul className="flex flex-col gap-2">
+                {rates.map((r, i) => {
+                  const name = discountable[r.kind].find((c) => c.id === r.categoryId)?.name ?? t("clinic.client.chooseCategory");
+                  return (
+                    <li key={i} className="flex max-w-lg gap-2">
+                      <select
+                        value={r.categoryId ? `${r.kind}:${r.categoryId}` : ""} aria-label={t("clinic.client.chooseCategory")} className={`${inputBase} min-w-0 flex-1`}
+                        onChange={(e) => { const [kind, categoryId = ""] = e.target.value.split(":"); rate(i, { kind: kind === "product" ? "product" : "service", categoryId }); }}
+                      >
+                        <option value="">{t("clinic.client.chooseCategory")}</option>
+                        {kinds.map(([kind, label]) => discountable[kind].length > 0 && (
+                          <optgroup key={kind} label={t(`clinic.client.${label}`)}>
+                            {discountable[kind].map((c) => <option key={c.id} value={`${kind}:${c.id}`} disabled={rates.some((x, j) => j !== i && x.kind === kind && x.categoryId === c.id)}>{c.name}</option>)}
+                          </optgroup>
+                        ))}
+                      </select>
+                      <div className="w-24 shrink-0"><PercentInput bps={r.bps} label={name} onChange={(bps) => rate(i, { bps })} /></div>
+                      <button type="button" className={iconButton} aria-label={t("clinic.checkout.remove", { name })} onClick={() => setRates(rates.filter((_, j) => j !== i))}><Icon name="trash" size={18} /></button>
+                    </li>
+                  );
+                })}
+              </ul>
+              <button type="button" className={`${plain} -ml-2`} onClick={() => setRates([...rates, { kind: "service", categoryId: "", bps: 0 }])}><Icon name="plus" size={18} /> {t("clinic.client.addCategory")}</button>
+            </div>
+          )}
         </Panel>
       )}
       <Panel title={t("clinic.client.keyDates")}>

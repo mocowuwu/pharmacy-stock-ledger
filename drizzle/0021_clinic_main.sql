@@ -21,3 +21,7 @@ UPDATE "dashboard_layouts" d SET "widgets" = d."widgets" || (
   WHERE NOT d."widgets" ? k.key
 )
 WHERE d."widgets" IS NOT NULL;
+--> statement-breakpoint
+-- The clinic is the main screen from 2.0.0. A pharmacy already running gets it
+-- switched on with the update; a new install has no settings row yet.
+UPDATE "settings" SET "clinic_enabled" = true;

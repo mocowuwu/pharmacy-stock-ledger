@@ -5,6 +5,7 @@ import {
   add, atClinic, average, bps, byStaff, clientName, count, dayOf, facts, money, NET_OF_TICKET, ofTicket, onList, onShelf, rows, share, SOLD, text, total, unknown, within,
   type Column, type ReportParams, type ReportResult,
 } from "./facts";
+import { groupBy } from "@/lib/format/group";
 
 /** Services and products: what each one sold, used up and has left. */
 
@@ -40,7 +41,7 @@ export async function servicesByCategory(tx: Database, p: ReportParams): Promise
     select sc.name as category, s.name, ${total(sql`f.qty`, SOLD)} as sessions, ${total(sql`f.net`)} as net
     from ${facts(p)} f ${SERVICE} where f.kind = 'service' group by sc.id, sc.name, s.id order by sc.sort_order, sc.name, 4 desc`);
   const net = add(list, (x) => x.net);
-  const groups = [...Map.groupBy(list, (x) => x.category)];
+  const groups = [...groupBy(list, (x) => x.category)];
   return {
     figures: [{ key: "services", value: net, format: "money" }, { key: "sessions", value: add(list, (x) => x.sessions), format: "int" }],
     tables: [

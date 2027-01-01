@@ -1,9 +1,11 @@
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, inArray } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import {
   clients,
+  items,
   loyaltyRewards,
   promotions,
+  services,
   ticketDiscounts,
   ticketLines,
   ticketPromotions,
@@ -45,13 +47,27 @@ export async function standingDiscounts(
 ): Promise<Pick<DiscountContext, "client" | "membership">> {
   if (!clientId) return { client: null, membership: null };
   const [client] = await tx
-    .select({ service: clients.serviceDiscountBps, product: clients.productDiscountBps, note: clients.discountNote })
+    .select({ service: clients.serviceDiscountBps, product: clients.productDiscountBps, note: clients.discountNote, categories: clients.categoryDiscounts })
     .from(clients)
     .where(eq(clients.id, clientId));
   const membership = await runningMembership(tx, clientId);
+  const rates = (kind: "service" | "product") =>
+    new Map(client?.categories.filter((c) => c.kind === kind).map((c) => [c.categoryId, c.bps]));
+  const [serviceRates, productRates] = [rates("service"), rates("product")];
+  const serviceRows = serviceRates.size
+    ? await tx.select({ id: services.id, categoryId: services.categoryId }).from(services).where(inArray(services.categoryId, [...serviceRates.keys()]))
+    : [];
+  const itemRows = productRates.size
+    ? await tx.select({ id: items.id, categoryId: items.categoryId }).from(items).where(inArray(items.categoryId, [...productRates.keys()]))
+    : [];
+  const spelled = (list: Array<{ id: string; categoryId: string | null }>, of: Map<string, number>) =>
+    Object.fromEntries(list.map((row) => [row.id, of.get(row.categoryId!)!]));
   return {
-    client: client && (client.service || client.product)
-      ? { name: client.note, serviceBps: client.service, productBps: client.product }
+    client: client && (client.service || client.product || client.categories.length)
+      ? {
+          name: client.note, serviceBps: client.service, productBps: client.product,
+          byService: spelled(serviceRows, serviceRates), byItem: spelled(itemRows, productRates),
+        }
       : null,
     membership: membership && membershipWorks(membership.state) && (membership.serviceDiscountBps || membership.productDiscountBps)
       ? { name: membership.name, serviceBps: membership.serviceDiscountBps, productBps: membership.productDiscountBps }

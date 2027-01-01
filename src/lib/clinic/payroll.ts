@@ -16,6 +16,7 @@ import { loadOptions, type ClinicOptions } from "./options";
 import { payLines, wageFor, type PayLine } from "./pay";
 import { entryMinutes } from "./timeclock";
 import { lineShares } from "./totals";
+import { groupBy } from "@/lib/format/group";
 
 /**
  * Payroll: wages from the time clock, commission from closed tickets, and the
@@ -79,7 +80,7 @@ async function visitValues(tx: Database, itemIds: string[]): Promise<Map<string,
     .leftJoin(items, eq(items.id, clientPackageItems.itemId))
     .where(inArray(clientPackages.id, wanted));
   const out = new Map<string, number>();
-  for (const pack of Map.groupBy(rows, (r) => r.pack).values()) {
+  for (const pack of groupBy(rows, (r) => r.pack).values()) {
     const full = pack.reduce((sum, r) => sum + r.qty * Number(r.listed), 0);
     const visits = pack.reduce((sum, r) => sum + r.qty, 0);
     for (const r of pack) out.set(r.id, Math.floor(full > 0 ? (r.price * Number(r.listed)) / full : r.price / visits));
@@ -134,7 +135,7 @@ async function earnedLines(tx: Database, from: string, to: string, options: Clin
         .innerJoin(membershipPlanServices, eq(membershipPlanServices.planId, memberships.planId))
         .where(inArray(memberships.id, memberIds))
     : [];
-  const byTicket = Map.groupBy(lines, (l) => l.ticketId);
+  const byTicket = groupBy(lines, (l) => l.ticketId);
   const service = new Map(serviceRows.map((s) => [s.id, s]));
   const dayOf = new Map(days.map((d) => [d.id, d]));
 

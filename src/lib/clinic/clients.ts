@@ -51,11 +51,30 @@ export type ClientInput = {
   serviceDiscountBps?: number;
   productDiscountBps?: number;
   discountNote?: string | null;
+  /** Rates for single categories. Left out, they keep what they have. */
+  categoryDiscounts?: CategoryDiscount[];
   /** The clinic's own number for them. Left out or blank keeps or allocates one. */
   clientNumber?: string | null;
   keyDates?: Array<{ label: string; day: string }>;
 };
 
+
+export type CategoryDiscount = { kind: "service" | "product"; categoryId: string; bps: number };
+
+/** One rate per category; a row with no category chosen is dropped. */
+function categoryRates(list: CategoryDiscount[], check: (bps: number) => unknown) {
+  const kept = list.filter((d) => d.categoryId);
+  for (const d of kept) {
+    if ((d.kind !== "service" && d.kind !== "product") || !/^[0-9a-f-]{36}$/iu.test(d.categoryId)) throw new ClinicError("invalid_discount");
+    check(d.bps);
+  }
+  return [...new Map(kept.map((d) => [`${d.kind}:${d.categoryId}`, { kind: d.kind, categoryId: d.categoryId, bps: d.bps }])).values()].slice(0, 100);
+}
+
+const sameRates = (a: CategoryDiscount[], b: CategoryDiscount[]) => {
+  const key = (list: CategoryDiscount[]) => list.filter((d) => d.categoryId).map((d) => `${d.kind}:${d.categoryId}:${d.bps}`).sort().join();
+  return key(a) === key(b);
+};
 
 const blank = (value: string | null | undefined) => value?.trim() || null;
 
@@ -97,6 +116,7 @@ export function parseClient(input: ClientInput) {
     serviceDiscountBps: bps(input.serviceDiscountBps),
     productDiscountBps: bps(input.productDiscountBps),
     discountNote: input.discountNote === undefined ? undefined : blank(input.discountNote),
+    categoryDiscounts: input.categoryDiscounts === undefined ? undefined : categoryRates(input.categoryDiscounts, bps),
     keyDates: input.keyDates === undefined ? undefined : keyDates(input.keyDates),
   };
 }
@@ -122,11 +142,12 @@ async function ownNumber(tx: Database, typed: string | null | undefined, client:
 /** Whether a save would change what a client pays. */
 export function changesDiscount(
   input: ClientInput,
-  before: { serviceDiscountBps: number; productDiscountBps: number } = { serviceDiscountBps: 0, productDiscountBps: 0 },
+  before: { serviceDiscountBps: number; productDiscountBps: number; categoryDiscounts?: CategoryDiscount[] } = { serviceDiscountBps: 0, productDiscountBps: 0 },
 ) {
   return (
     (input.serviceDiscountBps ?? before.serviceDiscountBps) !== before.serviceDiscountBps ||
-    (input.productDiscountBps ?? before.productDiscountBps) !== before.productDiscountBps
+    (input.productDiscountBps ?? before.productDiscountBps) !== before.productDiscountBps ||
+    !sameRates(input.categoryDiscounts ?? before.categoryDiscounts ?? [], before.categoryDiscounts ?? [])
   );
 }
 
@@ -273,7 +294,7 @@ export async function mergeClients(tx: Database, input: { keepId: string; mergeI
     return first[key] || second[key];
   };
   const home = from("address").find((c) => c.address || c.city || c.province || c.postalCode) ?? keep;
-  const hasDiscount = (c: typeof keep) => c.serviceDiscountBps + c.productDiscountBps > 0;
+  const hasDiscount = (c: typeof keep) => c.serviceDiscountBps + c.productDiscountBps > 0 || c.categoryDiscounts.length > 0;
   const discount = from("discount").find(hasDiscount) ?? keep;
   await tx
     .update(clients)
@@ -298,6 +319,7 @@ export async function mergeClients(tx: Database, input: { keepId: string; mergeI
       serviceDiscountBps: discount.serviceDiscountBps,
       productDiscountBps: discount.productDiscountBps,
       discountNote: discount.discountNote,
+      categoryDiscounts: discount.categoryDiscounts,
       keyDates: [...keep.keyDates, ...gone.keyDates.filter((d) => !keep.keyDates.some((k) => k.label === d.label && k.day === d.day))],
       referralCreditedAt: keep.referralCreditedAt ?? gone.referralCreditedAt,
       archivedAt: null,

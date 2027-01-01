@@ -13,6 +13,7 @@ import { Panel, TitleBar } from "../../_ui/parts";
 import { PrintIcon } from "../../_ui/PrintIcon";
 import { plain } from "../../_ui/styles";
 import { ExpenseButton, ExpenseRows } from "./ExpenseForms";
+import { groupBy } from "@/lib/format/group";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations();
@@ -33,7 +34,7 @@ export default async function ExpensesPage({ searchParams }: PageProps<"/clinic/
   const category = kinds.find((c) => c === text("category"));
   const rows = category ? all.filter((r) => r.category === category) : all;
   const standing = rows.filter((r) => !r.voidedAt);
-  const sums = [...Map.groupBy(standing, (r) => r.category)].map(([name, list]) => ({ name, amount: list.reduce((s, r) => s + r.amount, 0) })).sort((a, b) => b.amount - a.amount);
+  const sums = [...groupBy(standing, (r) => r.category)].map(([name, list]) => ({ name, amount: list.reduce((s, r) => s + r.amount, 0) })).sort((a, b) => b.amount - a.amount);
   const file = (format: string) => `/clinic/reports/expenses/export?${new URLSearchParams({ from: range.from, to: range.to, ...(format && { format }) })}`;
   return (
     <>

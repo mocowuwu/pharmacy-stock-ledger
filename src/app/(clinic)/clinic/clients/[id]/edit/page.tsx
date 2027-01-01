@@ -42,7 +42,7 @@ export default async function EditClientPage({ params }: PageProps<"/clinic/clie
             remindBy: client.remindBy === "email" || client.remindBy === "none" ? client.remindBy : "whatsapp", promoOptIn: client.promoOptIn,
             province: client.province, postalCode: client.postalCode, gender: client.gender, keyDates: client.keyDates,
             // Left out for whoever may not set a price, so a save cannot clear it.
-            ...(mayPrice ? { serviceDiscountBps: client.serviceDiscountBps, productDiscountBps: client.productDiscountBps, discountNote: client.discountNote } : {}),
+            ...(mayPrice ? { serviceDiscountBps: client.serviceDiscountBps, productDiscountBps: client.productDiscountBps, discountNote: client.discountNote, categoryDiscounts: client.categoryDiscounts } : {}),
             ...(mayNumber ? { clientNumber: client.clientNumber } : {}),
           }}
         />

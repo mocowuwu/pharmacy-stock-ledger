@@ -10,6 +10,7 @@ import {
   add, atClinic, average, bps, byStaff, clientName, count, dayOf, facts, money, ofHome, ofRun, rows, say, share, SOLD, text, ticketNo, total, tz, unknown, within,
   type ReportParams, type ReportResult,
 } from "./facts";
+import { groupBy } from "@/lib/format/group";
 
 /** Employees: what they brought in, how full their days are, their hours and tips. */
 
@@ -49,7 +50,7 @@ export async function staffTime(tx: Database, p: ReportParams): Promise<StaffTim
     const shift = anywhere(id, day);
     return shift && (!clinics || clinics.includes(shift.branchId)) ? shift : null;
   };
-  const blocked = Map.groupBy(blocks, (b) => `${b.id}|${b.day}`);
+  const blocked = groupBy(blocks, (b) => `${b.id}|${b.day}`);
   return people
     .filter((x) => x.onBook && (!p.employeeId || x.id === p.employeeId))
     .map((person) => {
@@ -182,7 +183,7 @@ export async function hoursWorked(tx: Database, p: ReportParams): Promise<Report
       return { id, staff: nameOf.get(id) ?? "", day: d.day, minutes: d.minutes, source: d.source, first: at?.first ?? null, last: at?.last ?? null };
     }))
     .sort((a, b) => a.staff.localeCompare(b.staff) || a.day.localeCompare(b.day));
-  const people = [...Map.groupBy(list, (x) => x.id).values()];
+  const people = [...groupBy(list, (x) => x.id).values()];
   return {
     figures: [{ key: "hoursWorked", value: Math.round(add(list, (x) => x.minutes) / 60), format: "int" }, { key: "people", value: people.length, format: "int" }],
     tables: [
@@ -208,7 +209,7 @@ export async function tipsClaimed(tx: Database, p: ReportParams): Promise<Report
   return {
     figures: [{ key: "tipsAll", value: add(list, (x) => x.amount), format: "money" }, { key: "tipsOpen", value: open, format: "money" }],
     tables: [
-      { key: "people", columns: [text("employee", 26), count("count"), money("directTips"), money("withheldTips"), money("total")], rows: [...Map.groupBy(list, (x) => x.id).values()].map((g) => [g[0].staff, g.length, sum(g, "direct"), sum(g, "withheld"), add(g, (x) => x.amount)]) },
+      { key: "people", columns: [text("employee", 26), count("count"), money("directTips"), money("withheldTips"), money("total")], rows: [...groupBy(list, (x) => x.id).values()].map((g) => [g[0].staff, g.length, sum(g, "direct"), sum(g, "withheld"), add(g, (x) => x.amount)]) },
       { key: "each", columns: [text("employee", 26), text("day", 12), text("ticket", 16), text("client", 26), text("kind", 18), money("amount"), text("settled", 12)], rows: list.map((x) => [x.staff, x.day, x.number, x.client, say(`report.tip.${x.kind}`), x.amount, x.settled]) },
     ],
   };
@@ -224,7 +225,7 @@ export async function returnsByEmployee(tx: Database, p: ReportParams): Promise<
   return {
     figures: [{ key: "refunded", value: add(list, (x) => x.amount), format: "money" }, { key: "count", value: list.length, format: "int" }],
     tables: [
-      { key: "people", columns: [text("employee", 26), count("count"), money("refunded")], rows: [...Map.groupBy(list, (x) => x.staff)].map(([name, g]) => [name ?? unknown, g.length, add(g, (x) => x.amount)]) },
+      { key: "people", columns: [text("employee", 26), count("count"), money("refunded")], rows: [...groupBy(list, (x) => x.staff)].map(([name, g]) => [name ?? unknown, g.length, add(g, (x) => x.amount)]) },
       {
         key: "each", columns: [text("employee", 24), text("day", 12), text("refund", 16), text("ticket", 16), text("client", 26), text("what", 30), count("qty", false), money("refunded"), text("tender", 18), text("reason", 30), text("by", 20)],
         rows: list.map((x) => [x.staff ?? unknown, x.day, x.number, x.ticket, x.client, x.name, x.qty, x.amount, x.tenderName ?? say(`tender.${x.tender}`), x.reason, x.by]),

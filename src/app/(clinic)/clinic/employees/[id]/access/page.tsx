@@ -8,6 +8,7 @@ import { column } from "../../../../_ui/styles";
 import { EmployeeHead } from "../Head";
 import { loadEmployee } from "../load";
 import { AccessForm } from "./AccessForm";
+import { groupBy } from "@/lib/format/group";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations();
@@ -26,7 +27,7 @@ export default async function EmployeeAccessPage({ params }: PageProps<"/clinic/
           <AccessForm
             userId={data.id} levelId={person.levelId} permissions={permissions} levels={levels.map(({ id, name }) => ({ id, name }))} reports={data.employee?.reports ?? null} places={data.places} opens={data.access} yours={data.yours}
             // Their own totals are always theirs to read.
-            groups={!data.employee ? [] : [...Map.groupBy(CLINIC_REPORTS.filter((key) => key !== "my_totals"), (key) => reportEntry(key).category)]
+            groups={!data.employee ? [] : [...groupBy(CLINIC_REPORTS.filter((key) => key !== "my_totals"), (key) => reportEntry(key).category)]
               .map(([category, keys]) => ({ key: category, label: t(`clinic.report.category.${category}`), reports: keys.map((key) => ({ id: key, name: t(`clinic.report.names.${key}.title`) })) }))}
           />
         ) : (

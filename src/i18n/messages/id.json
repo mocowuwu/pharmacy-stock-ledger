@@ -2823,7 +2823,7 @@
           "discounts": {
             "title": "Diskon dan promosi",
             "steps": {
-              "1": "Diskon milik pasien diatur di profilnya dan terpotong sendiri. Hapus centangnya di tiket bila tidak dipakai.",
+              "1": "Diskon milik pasien diatur di profilnya dan terpotong sendiri. Hapus centangnya di tiket bila tidak dipakai. Kategori layanan atau produk bisa diberi tarif sendiri di sana, sebagai ganti tarif umum.",
               "2": "Centang promosi di ringkasan. Bila tidak berlaku, layar menyebutkan alasannya.",
               "3": "Bila akun Anda boleh mengubah harga, Anda juga bisa memberi potongan persen atau rupiah untuk satu baris atau seluruh tiket."
             }
@@ -4443,6 +4443,12 @@
       "offServices": "Untuk layanan",
       "offProducts": "Untuk produk",
       "discountNote": "Alasan (opsional)",
+      "categoryDiscounts": "Tarif khusus per kategori",
+      "categoryHint": "Dipakai untuk kategori itu sebagai ganti persentase di atas. 0% berarti tanpa diskon di situ.",
+      "addCategory": "Tambah kategori",
+      "chooseCategory": "Pilih kategori",
+      "serviceCategories": "Layanan",
+      "productCategories": "Produk",
       "keyDates": "Tanggal penting",
       "keyDateWhat": "Keterangan",
       "addKeyDate": "Tambah tanggal",

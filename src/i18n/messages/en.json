@@ -2823,7 +2823,7 @@
           "discounts": {
             "title": "Discounts and promotions",
             "steps": {
-              "1": "A client's own discount is set in their profile and comes off by itself. Untick it on the ticket to leave it out.",
+              "1": "A client's own discount is set in their profile and comes off by itself. Untick it on the ticket to leave it out. A service or product category can have its own rate there, which replaces the general one.",
               "2": "Tick a promotion under Order Summary. If it does not apply, the screen says why.",
               "3": "If your account may change prices, you can also take a percentage or an amount off one line or the whole ticket."
             }
@@ -4443,6 +4443,12 @@
       "offServices": "Off services",
       "offProducts": "Off products",
       "discountNote": "Why (optional)",
+      "categoryDiscounts": "Different rate for a category",
+      "categoryHint": "Used for that category in place of the percentages above. 0% means no discount there.",
+      "addCategory": "Add a category",
+      "chooseCategory": "Choose a category",
+      "serviceCategories": "Services",
+      "productCategories": "Products",
       "keyDates": "Important dates",
       "keyDateWhat": "What it is",
       "addKeyDate": "Add a date",

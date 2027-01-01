@@ -183,6 +183,13 @@
       "when": 1798818545428,
       "tag": "0025_negative_stock",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798818559666,
+      "tag": "0026_category_discounts",
+      "breakpoints": true
     }
   ]
 }

@@ -4,12 +4,14 @@ import { and, asc, desc, eq, gte, isNotNull, isNull, lt, ne, sql } from "drizzle
 import { alias } from "drizzle-orm/pg-core";
 import {
   balanceEntries,
+  categories as productCategories,
   clientNotes,
   clientPhotos,
   clients,
   formResponses,
   formFiles,
   forms,
+  serviceCategories,
   ticketLines,
   tickets,
   treatmentRecords,
@@ -66,13 +68,22 @@ export async function listBirthdays() {
 export const CLIENT_SORTS = ["name", "lastName", "recent", "away", "newest"] as const;
 export type ClientSort = (typeof CLIENT_SORTS)[number];
 
-/** Categories and sources already in use, offered while typing a new one. */
+/** Categories and sources already in use, and the categories a discount can name. */
 export async function clientWords() {
   const { db, session } = await clinicRead("clinic.clients");
   const words = async (column: typeof clients.category | typeof clients.heardFrom) =>
     (await db.selectDistinct({ word: column }).from(clients).where(and(isNotNull(column), listedAt(clients, session.branch.id)))).map((r) => r.word!).sort((a, b) => a.localeCompare(b));
-  const [categories, sources] = await Promise.all([words(clients.category), words(clients.heardFrom)]);
-  return { categories, sources };
+  const [categories, sources, services, products] = await Promise.all([
+    words(clients.category),
+    words(clients.heardFrom),
+    db.select({ id: serviceCategories.id, name: serviceCategories.name }).from(serviceCategories)
+      .where(and(isNull(serviceCategories.archivedAt), listedAt(serviceCategories, session.branch.id)))
+      .orderBy(asc(serviceCategories.sortOrder), asc(serviceCategories.name)),
+    db.select({ id: productCategories.id, name: productCategories.name }).from(productCategories)
+      .where(listedAt(productCategories, session.branch.id))
+      .orderBy(asc(productCategories.sortOrder), asc(productCategories.name)),
+  ]);
+  return { categories, sources, discountable: { service: services, product: products } };
 }
 
 export async function listClients(input: { query?: string; archived?: boolean; page?: number; category?: string; sort?: ClientSort }) {
@@ -231,7 +242,7 @@ export async function saveClient(
       await assertKnown(tx, session, clients, [input.id], "client_not_found");
       const [before] = input.id
         ? await tx
-            .select({ number: clients.clientNumber, serviceDiscountBps: clients.serviceDiscountBps, productDiscountBps: clients.productDiscountBps })
+            .select({ number: clients.clientNumber, serviceDiscountBps: clients.serviceDiscountBps, productDiscountBps: clients.productDiscountBps, categoryDiscounts: clients.categoryDiscounts })
             .from(clients)
             .where(eq(clients.id, input.id))
         : [];
@@ -246,7 +257,7 @@ export async function saveClient(
       action: input.id ? "client_edited" : "client_added", entityType: "clients", entityId: client.id,
       after: {
         number: client.clientNumber,
-        serviceDiscountBps: client.serviceDiscountBps, productDiscountBps: client.productDiscountBps,
+        serviceDiscountBps: client.serviceDiscountBps, productDiscountBps: client.productDiscountBps, categoryDiscounts: client.categoryDiscounts,
       },
     }),
   );

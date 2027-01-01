@@ -553,6 +553,11 @@ export const clients = clinic.table(
     /** Taken off every service or product they buy, in basis points. */
     serviceDiscountBps: integer("service_discount_bps").notNull().default(0),
     productDiscountBps: integer("product_discount_bps").notNull().default(0),
+    /** A rate of their own for one service or product category, used there in place of the two above. */
+    categoryDiscounts: jsonb("category_discounts")
+      .$type<Array<{ kind: "service" | "product"; categoryId: string; bps: number }>>()
+      .notNull()
+      .default([]),
     /** Why they have it: "family of staff", "VIP". */
     discountNote: text("discount_note"),
     /** Days worth remembering beside a birthday: an anniversary, a surgery. */

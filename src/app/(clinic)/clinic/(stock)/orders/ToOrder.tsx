@@ -13,6 +13,7 @@ import { Check, CountInput } from "../../../_ui/fields";
 import { Records, Tick } from "../../../_ui/lists";
 import { Dialog, Refusal } from "../../../_ui/parts";
 import { neutral, primary } from "../../../_ui/styles";
+import { groupBy } from "@/lib/format/group";
 
 type Row = Awaited<ReturnType<typeof itemsToOrder>>[number];
 
@@ -25,7 +26,7 @@ export function ToOrder({ rows, today }: { rows: Row[]; today: string }) {
   const [picked, setPicked] = useState<string[]>(() => rows.filter(ready).map((r) => r.id));
   const [qty, setQty] = useState<Record<string, number>>({});
   const [editing, setEditing] = useState<{ row: Row; at: { x: number; y: number } } | null>(null);
-  const groups = [...Map.groupBy(rows, (r) => r.supplierId ?? "")].map(([id, list]) => ({ id, name: list[0].supplierName ?? t("clinic.order.noSupplier"), list }));
+  const groups = [...groupBy(rows, (r) => r.supplierId ?? "")].map(([id, list]) => ({ id, name: list[0].supplierName ?? t("clinic.order.noSupplier"), list }));
   if (rows.length === 0) return <p className="px-5 py-10 text-center text-sm text-muted italic">{t("clinic.order.enough")}</p>;
   return (
     <>

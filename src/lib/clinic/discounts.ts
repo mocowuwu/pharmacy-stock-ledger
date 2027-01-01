@@ -28,7 +28,14 @@ export type DiscountLine = {
   packageId?: string | null;
 };
 
-export type StandingDiscount = { name: string | null; serviceBps: number; productBps: number };
+export type StandingDiscount = {
+  name: string | null;
+  serviceBps: number;
+  productBps: number;
+  /** A category's own rate, spelled out per service or item. 0 is a rate: nothing off there. */
+  byService?: Readonly<Record<string, number>>;
+  byItem?: Readonly<Record<string, number>>;
+};
 
 export type PromotionTerms = {
   id: string;
@@ -149,7 +156,11 @@ export function applyDiscounts(
     for (const line of open) {
       if (line.kind === "package") continue;
       const rate = (s: StandingDiscount | null | undefined) =>
-        s ? (line.kind === "service" ? s.serviceBps : s.productBps) : 0;
+        !s
+          ? 0
+          : line.kind === "service"
+            ? (s.byService?.[line.serviceId ?? ""] ?? s.serviceBps)
+            : (s.byItem?.[line.itemId ?? ""] ?? s.productBps);
       // The better of the two, never both: a 10% client on a 20% membership
       // was promised 20%.
       const member = rate(context.membership);

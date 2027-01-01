@@ -7,6 +7,7 @@ import {
 } from "./facts";
 import { productCost, suppliesCost } from "./goods";
 import { salesTotals } from "./sales";
+import { groupBy } from "@/lib/format/group";
 
 /* -------------------------------------------------------------- gift cards */
 
@@ -35,7 +36,7 @@ export async function giftCardMoves(tx: Database, p: ReportParams, issued: boole
 
 export async function giftCardMonths(tx: Database, p: ReportParams, issued: boolean): Promise<ReportResult> {
   const list = await giftEntries(tx, p, issued);
-  const months = [...Map.groupBy(list, (x) => x.day.slice(0, 7))];
+  const months = [...groupBy(list, (x) => x.day.slice(0, 7))];
   return {
     figures: [{ key: issued ? "giftSold" : "giftUsed", value: add(list, (x) => x.amount), format: "money" }],
     tables: [{ key: "main", columns: [text("month", 14), count("count"), money("amount")], rows: months.map(([month, g]) => [month, g.filter((x) => x.amount > 0).length, add(g, (x) => x.amount)]) }],
@@ -77,7 +78,7 @@ export async function expenseDetails(tx: Database, p: ReportParams): Promise<Rep
     select e.day::text as day, e.category, e.vendor, e.description, case when e.drawer_entry_id is not null then '@drawer' else e.paid_by end as paid, u.full_name as by, e.amount::float8 as amount
     from clinic.expenses e join public.users u on u.id = e.created_by where e.voided_at is null and ${atClinic(sql`e.branch_id`, p)} and e.day between ${p.from}::date and ${p.to}::date order by e.category, e.day, e.created_at`);
   const all = add(list, (x) => x.amount);
-  const groups = [...Map.groupBy(list, (x) => x.category)].map(([name, g]) => ({ name, n: g.length, amount: add(g, (x) => x.amount) })).sort((a, b) => b.amount - a.amount);
+  const groups = [...groupBy(list, (x) => x.category)].map(([name, g]) => ({ name, n: g.length, amount: add(g, (x) => x.amount) })).sort((a, b) => b.amount - a.amount);
   return {
     figures: [{ key: "expenses", value: all, format: "money" }, { key: "count", value: list.length, format: "int" }],
     tables: [
@@ -203,7 +204,7 @@ export async function postings(tx: Database, p: ReportParams): Promise<Posting[]
 
 export async function generalLedger(tx: Database, p: ReportParams): Promise<ReportResult> {
   const list = await postings(tx, p);
-  const accounts = [...Map.groupBy(list, (x) => x.id).values()].map((g) => ({ account: g[0].account, debit: add(g, (x) => x.debit), credit: add(g, (x) => x.credit) }))
+  const accounts = [...groupBy(list, (x) => x.id).values()].map((g) => ({ account: g[0].account, debit: add(g, (x) => x.debit), credit: add(g, (x) => x.credit) }))
     .sort((a, b) => b.debit - b.credit - (a.debit - a.credit));
   return {
     figures: [{ key: "debit", value: add(list, (x) => x.debit), format: "money" }, { key: "credit", value: add(list, (x) => x.credit), format: "money" }],

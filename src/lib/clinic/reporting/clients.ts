@@ -6,6 +6,7 @@ import {
   add, atClinic, average, bps, clientName, count, dayOf, facts, money, NET_OF_TICKET, onList, rows, say, share, SOLD, text, ticketNo, ticketOfStaff, total, unknown, within,
   type ReportParams, type ReportResult,
 } from "./facts";
+import { groupBy } from "@/lib/format/group";
 
 /** Clients: who is new, who comes back, who spends, who owes, who cannot be reached. */
 
@@ -112,7 +113,7 @@ export async function noShows(tx: Database, p: ReportParams): Promise<ReportResu
       coalesce((select sum(l.qty * l.unit_price - l.discount) from clinic.ticket_lines l where l.ticket_id = t.id), 0)::float8 as amount
     from clinic.tickets t left join clinic.clients c on c.id = t.client_id
     where t.status = 'no_show' and ${within(sql`coalesce(t.starts_at, t.ended_at)`, p)} and ${ticketOfStaff(sql`t.id`, p)} order by 1`);
-  const people = [...Map.groupBy(list, (x) => x.id).values()].sort((a, b) => b.length - a.length);
+  const people = [...groupBy(list, (x) => x.id).values()].sort((a, b) => b.length - a.length);
   return {
     figures: [{ key: "no_show", value: list.length, format: "int" }, { key: "clients", value: people.length, format: "int" }, { key: "missed", value: add(list, (x) => x.amount), format: "money" }],
     tables: [
