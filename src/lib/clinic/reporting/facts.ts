@@ -2,6 +2,7 @@ import { sql, type SQL } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import type { Scope } from "@/lib/branches/branches";
 import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
+import { listedAs, nameAndClinic } from "@/lib/branches/separate";
 import { pharmacyTimezone } from "@/lib/format/date";
 import type { ColumnFormat } from "@/lib/reports/export-file";
 
@@ -41,14 +42,21 @@ const among = (column: SQL, ids: readonly string[] | null | undefined): SQL =>
   !ids ? sql`true` : ids.length === 0 ? sql`false` : sql`${column} in (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})`;
 /** Narrows a query by a column that says which clinic: where a thing happened, not where its people usually work. */
 export const atClinic = (column: SQL, p: ReportParams): SQL => among(column, p.scope?.branches);
+/** For a row on a list of clients, cards or campaigns: a clinic's own, once the clinics are kept separate. Until then these reports name no clinic. */
+export const onList = (alias: string, p: ReportParams): SQL => (p.scope?.branches ? listedAs(alias, p.scope.branches) : sql`true`);
 /** The same for stock, which lies on a shelf two clinics may share. */
 export const onShelf = (column: SQL, p: ReportParams): SQL => among(column, p.scope?.shelves);
 /** For a row that names a ticket. One that names none was written by hand and belongs to the business. */
 export const ofTicket = (ticket: SQL, p: ReportParams): SQL =>
   p.scope?.branches ? sql`(${ticket} is null or exists (select 1 from clinic.tickets at where at.id = ${ticket} and ${atClinic(sql`at.branch_id`, p)}))` : sql`true`;
+/** Ticket `t`'s number, with its clinic once several are on one page: separate clinics each count on their own. */
+export const ticketNo = (p: ReportParams): SQL =>
+  p.scope?.branches?.length === 1 ? sql`t.ticket_number` : nameAndClinic(sql`t.ticket_number`, sql`t.branch_id`);
 /** For pay, which has no clinic of its own: the one the person belongs to. */
 export const ofHome = (person: SQL, p: ReportParams): SQL =>
   p.scope?.branches ? sql`coalesce((select h.branch_id from clinic.employees h where h.user_id = ${person}), ${MAIN_BRANCH_ID}::uuid) in (select b.id from clinic.branches b where ${atClinic(sql`b.id`, p)})` : sql`true`;
+/** A line of a payroll, in SQL that calls the run `q` and the line `l`: a clinic's own run is all its own, one that paid everybody is each person's. */
+export const ofRun = (p: ReportParams): SQL => sql`(case when q.branch_id is null then ${ofHome(sql`l.user_id`, p)} else ${atClinic(sql`q.branch_id`, p)} end)`;
 
 /** Narrows any query with a column naming an employee. */
 export const byStaff = (column: SQL, p: ReportParams): SQL => (p.employeeId ? sql`${column} = ${p.employeeId}::uuid` : sql`true`);
@@ -75,7 +83,7 @@ export function facts(p: ReportParams, options: { held?: boolean } = {}): SQL {
             sum(a.taxed) over (partition by a.ticket_id, a.part order by a.sort_order, a.line_id) as running,
             sum(a.taxed) over (partition by a.ticket_id, a.part) as taxed_total
           from (
-            select l.id as line_id, l.ticket_id, l.sort_order, t.ticket_number, t.closed_at as at, t.client_id, t.source::text as source,
+            select l.id as line_id, l.ticket_id, l.sort_order, ${ticketNo(p)} as ticket_number, t.closed_at as at, t.client_id, t.source::text as source,
               t.appointment_type as type, l.employee_id, l.kind::text as kind, l.service_id, l.package_id, l.item_id,
               l.membership_plan_id as plan_id, l.name, l.qty::numeric as qty, (l.qty * l.unit_price)::numeric as list,
               l.discount::numeric as discount, (l.qty * l.unit_price - l.discount)::numeric as after, t.sale_id, t.tax_mode::text as tax_mode,
@@ -90,7 +98,7 @@ export function facts(p: ReportParams, options: { held?: boolean } = {}): SQL {
         ) b
       ) s
       union all
-      select 'refund', r.line_id, r.ticket_id, t.ticket_number, r.created_at, t.client_id, t.source::text, t.appointment_type, r.employee_id, l.kind::text,
+      select 'refund', r.line_id, r.ticket_id, ${ticketNo(p)}, r.created_at, t.client_id, t.source::text, t.appointment_type, r.employee_id, l.kind::text,
         l.service_id, l.package_id, l.item_id, l.membership_plan_id, l.name, -r.qty::numeric, -r.net::numeric, 0, t.sale_id, false, 0,
         -r.net::numeric, -r.tax::numeric, r.reason
       from clinic.refunds r join clinic.tickets t on t.id = r.ticket_id join clinic.ticket_lines l on l.id = r.line_id

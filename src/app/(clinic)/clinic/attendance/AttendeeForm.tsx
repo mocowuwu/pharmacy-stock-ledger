@@ -69,6 +69,7 @@ export function AttendeeForm({
   week,
   fromClinic = false,
   followsStaff = false,
+  staff,
 }: {
   values: AttendeeValues;
   clinics: Clinic[];
@@ -76,6 +77,8 @@ export function AttendeeForm({
   fromClinic?: boolean;
   /** On the staff list: the clinic schedule is their week. */
   followsStaff?: boolean;
+  /** Only for somebody new: who they may be on the staff list. */
+  staff?: { id: string; name: string }[];
   /** Only when editing: their own days over the clinic's. */
   week?: WeekDay[];
 }) {
@@ -162,6 +165,15 @@ export function AttendeeForm({
         <Field label={t("people.grace")} hint={t("people.graceHint")} error={err("graceMinutes")}>
           <input name="graceMinutes" defaultValue={values.graceMinutes} inputMode="numeric" className={inputClass} />
         </Field>
+        {/* Nothing to choose until somebody on the staff list has no account. */}
+        {staff && staff.length > 0 && (
+          <Field label={t("staff.person")} hint={t("connect.newHint")} error={err("staff")}>
+            <select name="staff" defaultValue="" className={inputClass}>
+              <option value="">{t("connect.newStaff")}</option>
+              {staff.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </Field>
+        )}
         {!editing && <PasswordFields />}
         {!editing && err("password") && <Alert>{err("password")}</Alert>}
       </Card>

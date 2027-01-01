@@ -4,6 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getLocale, getTranslations } from "next-intl/server";
 import { formatClock } from "@/lib/attendance/schedule";
+import { clinicPath } from "@/lib/branches/ids";
 import { websitePage } from "@/lib/dal/clinic/website";
 import { normalisePhone } from "@/lib/clinic/phone";
 import { formatMoney } from "@/lib/format/money";
@@ -11,11 +12,12 @@ import { Avatar } from "@/app/(clinic)/_ui/parts";
 import { outline, primary } from "../_ui/look";
 import { weekdayName } from "@/app/(clinic)/_ui/time";
 import { Analytics } from "../_ui/Analytics";
+import { clinicIn } from "../_ui/clinic";
 import { brandStyle } from "../_ui/Frame";
 import { Said } from "../_ui/Said";
 
-export async function generateMetadata(): Promise<Metadata> {
-  const [t, page] = await Promise.all([getTranslations(), websitePage()]);
+export async function generateMetadata({ searchParams }: PageProps<"/book/home">): Promise<Metadata> {
+  const [t, page] = await Promise.all([getTranslations(), clinicIn(searchParams).then(websitePage)]);
   if (!page) return { title: t("app.name"), robots: { index: false } };
   const { seoTitle, seoDescription, headline } = page.website;
   return { title: { absolute: seoTitle ?? page.name ?? t("app.name") }, description: seoDescription ?? headline ?? undefined, robots: { index: !page.preview } };
@@ -24,9 +26,10 @@ export async function generateMetadata(): Promise<Metadata> {
 const FONTS = { modern: "", classic: "font-[Georgia,'Times_New_Roman',serif]", rounded: "font-[ui-rounded,'SF_Pro_Rounded','Nunito',var(--font-sans)]" } as const;
 
 /** The clinic's website: one page, in the sections the owner switched on. */
-export default async function HomePage() {
-  const page = await websitePage();
+export default async function HomePage({ searchParams }: PageProps<"/book/home">) {
+  const page = await websitePage(await clinicIn(searchParams));
   if (!page) notFound();
+  const to = (path: string) => clinicPath(path, page.own);
   const [t, locale] = [await getTranslations(), await getLocale()];
   const { website, team, gallery } = page;
   const brand = page.name ?? t("app.name");
@@ -40,7 +43,7 @@ export default async function HomePage() {
     page.reviews && { href: "#reviews", label: t("clinic.nav.reviews") },
     contact && { href: "#contact", label: t("clinic.web.contact") },
   ].filter((n) => n !== false && n != null && n !== "") as Array<{ href: string; label: string }>;
-  const book = website.booking && page.booking && <Link href="/book" className={`${primary} min-h-12`}>{t("clinic.web.book")}</Link>;
+  const book = website.booking && page.booking && <Link href={to("/book")} className={`${primary} min-h-12`}>{t("clinic.web.book")}</Link>;
   return (
     <main className={`${clinicFont.variable} clinic branded min-h-dvh ${FONTS[website.font]}`} style={brandStyle(page.color)}>
       <Analytics id={page.analyticsId} />
@@ -53,14 +56,14 @@ export default async function HomePage() {
             <span className="truncate font-semibold">{brand}</span>
           </span>
           <nav className="hidden gap-5 text-sm md:flex" aria-label={brand}>{nav.map((n) => <a key={n.href} href={n.href} className="hover:underline">{n.label}</a>)}</nav>
-          {website.booking && page.booking && <Link href="/book" className="inline-flex min-h-11 shrink-0 items-center text-sm font-semibold text-accent">{t("clinic.web.book")}</Link>}
+          {website.booking && page.booking && <Link href={to("/book")} className="inline-flex min-h-11 shrink-0 items-center text-sm font-semibold text-accent">{t("clinic.web.book")}</Link>}
         </div>
       </header>
       <section className="bg-accent-soft">
         <div className="mx-auto max-w-5xl px-4 py-14 sm:py-24">
           <h1 className="max-w-2xl text-3xl leading-tight font-semibold text-balance sm:text-5xl">{website.headline ?? brand}</h1>
           {website.about && <p className="mt-4 max-w-2xl whitespace-pre-line sm:text-lg">{website.about}</p>}
-          <div className="mt-6 flex flex-wrap gap-3">{book}{page.gifts && <Link href="/book/gift-cards" className={`${outline} min-h-12`}>{t("clinic.nav.giftCards")}</Link>}</div>
+          <div className="mt-6 flex flex-wrap gap-3">{book}{page.gifts && <Link href={to("/book/gift-cards")} className={`${outline} min-h-12`}>{t("clinic.nav.giftCards")}</Link>}</div>
         </div>
       </section>
       <div className="mx-auto flex max-w-5xl flex-col gap-14 px-4 py-14">
@@ -145,8 +148,8 @@ export default async function HomePage() {
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-6 text-sm text-muted">
           <span>{brand}</span>
           <span className="flex flex-wrap gap-4">
-            {page.accounts && <Link href="/book/account" className="inline-flex min-h-11 items-center hover:underline">{t("clinic.account.signIn")}</Link>}
-            {page.gifts && <Link href="/book/gift-cards/balance" className="inline-flex min-h-11 items-center hover:underline">{t("clinic.gift.checkBalance")}</Link>}
+            {page.accounts && <Link href={to("/book/account")} className="inline-flex min-h-11 items-center hover:underline">{t("clinic.account.signIn")}</Link>}
+            {page.gifts && <Link href={to("/book/gift-cards/balance")} className="inline-flex min-h-11 items-center hover:underline">{t("clinic.gift.checkBalance")}</Link>}
           </span>
         </div>
       </footer>

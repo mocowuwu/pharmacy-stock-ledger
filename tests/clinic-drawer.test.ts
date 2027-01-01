@@ -58,9 +58,9 @@ describe("the cash drawer", () => {
     expect(now).toMatchObject({ starting: 0, expected: 220_000, money: { tickets: 120_000, pharmacy: 100_000, nonCash: [{ tender: "qris", amount: 30_000 }] } });
     await inTx((tx) => reverseSale(tx, { saleId: sale.saleId, reason: "Salah", actorId: c.ownerId }));
     expect(await expected()).toBe(120_000);
-    await inTx((tx) => saveOptions(tx, "drawer", { includePharmacy: false }, c.ownerId));
+    await inTx((tx) => saveOptions(tx, "drawer", { includePharmacy: false }, c.ownerId, MAIN_BRANCH_ID));
     expect((await drawerNow(ex(), MAIN_BRANCH_ID)).money.pharmacy).toBe(0);
-    await inTx((tx) => saveOptions(tx, "drawer", {}, c.ownerId));
+    await inTx((tx) => saveOptions(tx, "drawer", {}, c.ownerId, MAIN_BRANCH_ID));
   });
 
   it("keeps a count as it was, and starts the next from what was found", async () => {
@@ -117,9 +117,9 @@ describe("the cash drawer", () => {
     await ticket([{ kind: "service", serviceId: service.id, employeeId: c.rani, qty: 1 }], [{ tender: "tunai", amount: 70_000 }]);
     await ticket([{ kind: "service", serviceId: service.id, employeeId: c.rani, qty: 1 }, { kind: "service", serviceId: service.id, employeeId: c.dewi, qty: 1 }], [{ tender: "tunai", amount: 140_000 }]);
     expect(await expected()).toBe(before + 210_000);
-    await inTx((tx) => saveOptions(tx, "drawer", { includeContractors: false }, c.ownerId));
+    await inTx((tx) => saveOptions(tx, "drawer", { includeContractors: false }, c.ownerId, MAIN_BRANCH_ID));
     expect(await expected()).toBe(before + 140_000);
-    await inTx((tx) => saveOptions(tx, "drawer", {}, c.ownerId));
+    await inTx((tx) => saveOptions(tx, "drawer", {}, c.ownerId, MAIN_BRANCH_ID));
   });
 });
 

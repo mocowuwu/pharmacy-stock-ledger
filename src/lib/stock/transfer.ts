@@ -3,6 +3,7 @@ import { asc, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import { batches, branches, items, stockTransferLines, stockTransfers } from "@/db/schema";
 import { shelfOf } from "@/lib/branches/branches";
+import { clinicsSeparate } from "@/lib/branches/separate";
 import { isExpired, today } from "@/lib/format/date";
 import { applyMovement, type TerminalStatus } from "./ledger";
 import { lockNumberSeries } from "./numbering";
@@ -28,6 +29,7 @@ export type TransferErrorCode =
   | "transfer_not_found"
   | "transfer_decided"
   | "transfer_clinic"
+  | "transfer_separate"
   | "invalid_quantity"
   | "reason_required";
 
@@ -70,6 +72,8 @@ export type SendRequest = {
 
 /** Takes the stock off the sending clinic's shelf and writes the transfer that says where it went. */
 export async function sendTransfer(tx: Database, request: SendRequest) {
+  // Each clinic's products are its own: there is nothing on the other list for this to arrive as.
+  if (await clinicsSeparate(tx)) throw new TransferError("transfer_separate");
   const wanted = new Map<string, number>();
   for (const line of request.lines) {
     if (!Number.isInteger(line.qty) || line.qty <= 0) throw new TransferError("invalid_quantity");

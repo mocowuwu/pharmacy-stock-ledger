@@ -155,13 +155,15 @@ export async function resolveSession(token: string): Promise<ActiveSession | nul
 
   // An attendee holds nothing, whatever a row says: the DAL never writes one,
   // and this is the backstop if one was ever written by hand.
-  const granted =
+  const [granted, { branches, home }] = await Promise.all([
     row.kind === "attendee"
       ? []
-      : await db
+      : db
           .select({ permission: userPermissions.permission })
           .from(userPermissions)
-          .where(eq(userPermissions.userId, row.userId));
+          .where(eq(userPermissions.userId, row.userId)),
+    branchesFor(db, { id: row.userId, isOwner: row.isOwner }),
+  ]);
 
   if (now.getTime() - row.lastSeenAt.getTime() > TOUCH_INTERVAL_MS) {
     await db
@@ -169,8 +171,6 @@ export async function resolveSession(token: string): Promise<ActiveSession | nul
       .set({ lastSeenAt: now, expiresAt: new Date(now.getTime() + ttlMs()) })
       .where(eq(sessions.id, row.sessionId));
   }
-
-  const { branches, home } = await branchesFor(db, { id: row.userId, isOwner: row.isOwner });
 
   return {
     sessionId: row.sessionId,

@@ -64,6 +64,7 @@ const rule = (name: string) =>
 /** A set of commission rates several people share. */
 export const payProfiles = clinic.table("pay_profiles", {
   id: uuid("id").primaryKey().defaultRandom(),
+  branchId: branchId(),
   name: text("name").notNull(),
   service: rule("service"),
   product: rule("product"),
@@ -199,7 +200,7 @@ export const purchaseOrders = clinic.table(
     cancelledAt: ts("cancelled_at"),
     cancelReason: text("cancel_reason"),
   },
-  (t) => [uniqueIndex("clinic_purchase_orders_number_idx").on(t.orderNumber)],
+  (t) => [uniqueIndex("clinic_purchase_orders_number_idx").on(t.orderNumber, t.branchId)],
 );
 
 export const purchaseOrderLines = clinic.table(

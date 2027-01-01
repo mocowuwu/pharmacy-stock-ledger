@@ -4,13 +4,14 @@ import { and, desc, eq, isNull } from "drizzle-orm";
 import { cookies, headers } from "next/headers";
 import { z } from "zod";
 import type { Database } from "@/db";
-import { clients, forms, reviews } from "@/db/schema";
+import { clientLinks, clients, forms, reviews, tickets } from "@/db/schema";
+import { listedIds } from "@/lib/branches/separate";
 import { cookieSecureFor } from "@/lib/auth/session";
 import { addDay } from "@/lib/attendance/schedule";
 import { takeForm, type FormAnswers, type FormFileInput } from "@/lib/clinic/answers";
 import { clientBalance } from "@/lib/clinic/checkout";
 import { ClinicError } from "@/lib/clinic/errors";
-import { createLink, readLink, spendLink } from "@/lib/clinic/links";
+import { createLink, linkHash, readLink, spendLink } from "@/lib/clinic/links";
 import { pointsBalance } from "@/lib/clinic/loyalty";
 import { looksLikeEmail, mailSetup } from "@/lib/clinic/mail";
 import { normalisePhone } from "@/lib/clinic/phone";
@@ -19,7 +20,7 @@ import {
   visitOf, visitsOf,
 } from "@/lib/clinic/portal";
 import { today } from "@/lib/format/date";
-import { limited, noteFrom, openClinic, publicClinic, shaped } from "./public";
+import { limited, noteFrom, openClinic, publicClinic, shaped, type PublicClinic } from "./public";
 import { sendSoon } from "./write";
 
 /**
@@ -40,16 +41,18 @@ export async function whoIs(db: Database) {
   const id = await clientOfSession(db, (await cookies()).get(COOKIE)?.value);
   if (!id) return null;
   const [client] = await db
-    .select({ id: clients.id, firstName: clients.firstName, lastName: clients.lastName, phone: clients.phone, email: clients.email, address: clients.address, birthday: clients.birthday, remindBy: clients.remindBy, promoOptIn: clients.promoOptIn })
+    .select({ id: clients.id, branchId: clients.branchId, firstName: clients.firstName, lastName: clients.lastName, phone: clients.phone, email: clients.email, address: clients.address, birthday: clients.birthday, remindBy: clients.remindBy, promoOptIn: clients.promoOptIn })
     .from(clients)
     .where(eq(clients.id, id));
   return client ?? null;
 }
 
+/** Somebody signed in is at the clinic that keeps their profile. */
 async function signedIn() {
-  const clinic = await openClinic();
-  const me = clinic.options.site.accounts ? await whoIs(clinic.db) : null;
-  if (!me) throw new ClinicError("sign_in_first");
+  const { db } = await openClinic();
+  const me = await whoIs(db);
+  const clinic = await openClinic(me?.branchId);
+  if (!me || !clinic.options.site.accounts) throw new ClinicError("sign_in_first");
   return { ...clinic, me };
 }
 
@@ -75,6 +78,23 @@ async function act(input: unknown, action: string, run: (tx: Database, who: { cl
     await noteFrom(tx, "client page", action, "tickets", ticketId);
   });
   sendSoon();
+}
+
+/**
+ * Whose page a link opens: the clinic the visit is at, or the one that keeps the
+ * client's profile. A link that ran out still says whom to call; one that never
+ * was falls to the main clinic.
+ */
+export async function clinicOfLink(key: string): Promise<PublicClinic> {
+  const main = await publicClinic();
+  if (!main.own) return main;
+  const [link] = await main.db
+    .select({ visit: tickets.branchId, home: clients.branchId })
+    .from(clientLinks)
+    .innerJoin(clients, eq(clients.id, clientLinks.clientId))
+    .leftJoin(tickets, eq(tickets.id, clientLinks.ticketId))
+    .where(eq(clientLinks.tokenHash, linkHash(key)));
+  return publicClinic(link?.visit ?? link?.home);
 }
 
 /** A page's own answer to a dead or foreign link: nothing, and no reason given. */
@@ -217,13 +237,15 @@ async function remember(key: string) {
 }
 
 export async function clientSignIn(input: unknown) {
-  const typed = shaped(z.object({ who: z.string().min(1).max(200), password: z.string().min(1).max(200) }), input);
+  const { clinic, ...typed } = shaped(z.object({ clinic: z.uuid().nullish(), who: z.string().min(1).max(200), password: z.string().min(1).max(200) }), input);
   await limited("sign-in", 15, 15);
-  const { db, options } = await openClinic();
-  if (!options.site.accounts) throw new ClinicError("accounts_off");
+  const { db, options, own } = await openClinic(clinic);
+  const at = own && own === clinic ? own : null;
+  if ((at || !own) && !options.site.accounts) throw new ClinicError("accounts_off");
   // Outside a transaction on purpose: a refusal must not undo the count of failures.
-  const found = await signInClient(db, typed);
+  const found = await signInClient(db, typed, at);
   if (!found) throw new ClinicError("wrong_sign_in");
+  if (!(await openClinic(found.branchId)).options.site.accounts) throw new ClinicError("accounts_off");
   await remember(await startClientSession(db, found.clientId));
 }
 
@@ -235,20 +257,22 @@ export async function clientSignOut() {
 }
 
 /** Says the same whoever asks. */
-export async function askAccountLink(input: unknown) {
+export async function askAccountLink(input: unknown, clinic?: unknown) {
   const email = shaped(z.string().max(200), input);
+  const wanted = shaped(z.uuid().nullish(), clinic);
   await limited("account-link", 5, 60);
-  const { db, options } = await openClinic();
-  if (!options.site.accounts) throw new ClinicError("accounts_off");
+  const { db, options, own } = await openClinic(wanted);
+  const at = own && own === wanted ? own : null;
+  if ((at || !own) && !options.site.accounts) throw new ClinicError("accounts_off");
   if (!looksLikeEmail(email)) throw new ClinicError("invalid_email");
-  await sendAccountLink(db, email, await mailSetup(db));
+  await sendAccountLink(db, email, at);
   sendSoon();
 }
 
 export const joinPage = (key: string) =>
   orNothing(async () => {
-    const { db, options } = await openClinic();
-    if (!options.site.accounts) return null;
+    const { db, on, options } = await clinicOfLink(key);
+    if (!on || !options.site.accounts) return null;
     const link = await readLink(db, key, "account");
     if (link.usedAt) return null;
     const [client] = await db.select({ name: clients.firstName, phone: clients.phone, email: clients.email }).from(clients).where(eq(clients.id, link.clientId));
@@ -258,8 +282,8 @@ export const joinPage = (key: string) =>
 export async function joinWithPassword(key: unknown, input: unknown) {
   const password = shaped(z.string().max(200), input);
   await limited("join", 10, 15);
-  const { db, options } = await openClinic();
-  if (!options.site.accounts) throw new ClinicError("accounts_off");
+  const { db, on, options } = await clinicOfLink(shaped(token, key));
+  if (!on || !options.site.accounts) throw new ClinicError("accounts_off");
   const session = await db.transaction(async (raw) => {
     const tx = raw as unknown as Database;
     const link = await readLink(tx, shaped(token, key), "account");
@@ -271,16 +295,19 @@ export async function joinWithPassword(key: unknown, input: unknown) {
   await remember(session);
 }
 
-export async function accountPage() {
-  const clinic = await publicClinic();
-  if (!clinic.on || !clinic.options.site.accounts) return { on: false as const };
-  const me = await whoIs(clinic.db);
-  const setup = await mailSetup(clinic.db);
-  if (!me) return { on: true as const, me: null, mail: setup.configured && setup.site != null };
+export async function accountPage(wanted?: string) {
+  const { db } = await publicClinic();
+  const who = await whoIs(db);
+  // Without a clinic in the address, the one that keeps their profile.
+  const clinic = await publicClinic(wanted ?? who?.branchId);
+  if (!clinic.on || !clinic.options.site.accounts) return { clinic, on: false as const };
+  const me = who && (!clinic.own || (await listedIds(db, clients, [who.id], clinic.own)).size) ? who : null;
+  const setup = await mailSetup(db, clinic.home);
+  if (!me) return { clinic, on: true as const, me: null, mail: setup.configured && setup.site != null };
   const [upcoming, past, points, balance] = await Promise.all([
     visitsOf(clinic.db, me.id, { upcoming: true }), visitsOf(clinic.db, me.id, { upcoming: false, limit: 20 }), pointsBalance(clinic.db, me.id), clientBalance(clinic.db, me.id),
   ]);
-  return { on: true as const, me, mail: false, upcoming, past, points: clinic.options.loyalty.enabled ? points : null, balance };
+  return { clinic, on: true as const, me, mail: false, upcoming, past, points: clinic.options.loyalty.enabled ? points : null, balance };
 }
 
 const detailsInput = z.object({

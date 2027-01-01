@@ -1,12 +1,14 @@
 import "server-only";
 
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, not, sql } from "drizzle-orm";
 import type { AnyPgColumn, PgTable } from "drizzle-orm/pg-core";
 import { after } from "next/server";
 import { getDb, type Database } from "@/db";
+import { clinicEmployees } from "@/db/schema";
 import { recordAudit } from "@/lib/audit";
 import type { ActiveSession } from "@/lib/auth/session";
 import { can, canAny, type Permission } from "@/lib/auth/permissions";
+import { staffListedAt } from "@/lib/branches/separate";
 import { clinicRound } from "@/lib/clinic/clock";
 import { ClinicError } from "@/lib/clinic/errors";
 import { isMine, mine } from "../branches";
@@ -89,6 +91,17 @@ export async function assertMine(tx: Database, session: ActiveSession, table: Pl
 /** Nobody puts anybody, or anything, into a clinic they cannot open themselves. What is there already may stay. */
 export function assertClinics(session: ActiveSession, ids: ReadonlyArray<string | null | undefined>, already: ReadonlyArray<string | null> = []) {
   if (ids.some((id) => id && !isMine(session, id) && !already.includes(id))) throw new ClinicError("branch_not_yours");
+}
+
+/**
+ * Refuses somebody on the staff list of other clinics only, once the clinics are
+ * kept separate. An account on no staff list yet is nobody's, and may be added.
+ */
+export async function assertMyStaff(tx: Database, session: ActiveSession, ids: ReadonlyArray<string | null | undefined>) {
+  const wanted = [...new Set(ids.filter((id): id is string => Boolean(id)))];
+  if (wanted.length === 0) return;
+  const elsewhere = await tx.$count(clinicEmployees, and(inArray(clinicEmployees.userId, wanted), not(staffListedAt(session.branches.map((branch) => branch.id)))));
+  if (elsewhere > 0) throw new ClinicError("employee_not_found");
 }
 
 /** One of the clinics this person may open, or the one that is open when none is named. */

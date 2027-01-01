@@ -1,5 +1,5 @@
 import { getTranslations } from "next-intl/server";
-import { listClinics } from "@/lib/dal/attendance";
+import { linkChoices, listClinics } from "@/lib/dal/attendance";
 import { requirePermission } from "@/lib/dal/session";
 import { Alert } from "../../_ui/pieces";
 import { AttendeeForm } from "../../AttendeeForm";
@@ -14,7 +14,7 @@ export default async function NewAttendeePage({ searchParams }: PageProps<"/clin
   const session = await requirePermission("attendance.manage");
   const t = await getTranslations("attendance");
   const query = await searchParams;
-  const clinics = await listClinics();
+  const [clinics, choices] = await Promise.all([listClinics(), linkChoices()]);
   const from = clinics.find((c) => c.id === query.clinic);
   const clinicId = from?.id ?? (clinics.length === 1 ? clinics[0].id : "");
   return (
@@ -35,6 +35,7 @@ export default async function NewAttendeePage({ searchParams }: PageProps<"/clin
         values={{ id: null, username: "", fullName: "", locale: session.user.locale, clinicId, graceMinutes: "" }}
         clinics={clinics.map((c) => ({ id: c.id, name: c.name, week: {} }))}
         fromClinic={Boolean(clinicId)}
+        staff={choices}
       />
       </div>
     </>

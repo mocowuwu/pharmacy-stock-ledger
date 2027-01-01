@@ -1,6 +1,8 @@
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import { clients, loyaltyEntries, loyaltyRewards, services, items, ticketRewards } from "@/db/schema";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
+import { assertListed, listedAt } from "@/lib/branches/separate";
 import { pointsFor } from "./discounts";
 import type { RewardKind } from "./enums";
 import { ClinicError } from "./errors";
@@ -38,6 +40,7 @@ export async function saveReward(
     id?: string | null; kind: RewardKind; points: number;
     amount?: number | null; serviceId?: string | null; itemId?: string | null;
   },
+  branchId: string = MAIN_BRANCH_ID,
 ) {
   const positive = (n: number | null | undefined): n is number => Number.isInteger(n) && n! > 0;
   if (!positive(input.points)) throw new ClinicError("invalid_quantity");
@@ -67,13 +70,15 @@ export async function saveReward(
   };
   const [row] = input.id
     ? await tx.update(loyaltyRewards).set(values).where(eq(loyaltyRewards.id, input.id)).returning()
-    : await tx.insert(loyaltyRewards).values(values).returning();
+    : await tx.insert(loyaltyRewards).values({ ...values, branchId }).returning();
   if (!row) throw new ClinicError("reward_not_found");
+  await assertListed(tx, services, [values.serviceId], row.branchId, "service_not_found");
+  await assertListed(tx, items, [values.itemId], row.branchId, "item_not_found");
   return row;
 }
 
-export async function activeRewards(tx: Database) {
-  return tx.select().from(loyaltyRewards).where(isNull(loyaltyRewards.archivedAt)).orderBy(asc(loyaltyRewards.points), asc(loyaltyRewards.name));
+export async function activeRewards(tx: Database, branchId: string) {
+  return tx.select().from(loyaltyRewards).where(and(isNull(loyaltyRewards.archivedAt), listedAt(loyaltyRewards, branchId))).orderBy(asc(loyaltyRewards.points), asc(loyaltyRewards.name));
 }
 
 /**
@@ -82,9 +87,9 @@ export async function activeRewards(tx: Database) {
  * The unique index on the referred client is what makes that true: changing
  * who referred them afterwards moves no points.
  */
-export async function creditReferral(tx: Database, referred: { id: string; referredBy: string | null }, actorId: string) {
+export async function creditReferral(tx: Database, referred: { id: string; referredBy: string | null; branchId: string }, actorId: string) {
   if (!referred.referredBy) return false;
-  const { loyalty } = await loadOptions(tx);
+  const { loyalty } = await loadOptions(tx, referred.branchId);
   if (!loyalty.enabled || loyalty.referralPoints === 0) return false;
   const [entry] = await tx
     .insert(loyaltyEntries)
@@ -115,7 +120,7 @@ export async function markReferralCredited(tx: Database, clientId: string, actor
 /** Spends the rewards on a ticket and adds what it earned. The client is locked. */
 export async function settlePoints(
   tx: Database,
-  input: { ticketId: string; clientId: string; services: number; products: number },
+  input: { ticketId: string; branchId: string; clientId: string; services: number; products: number },
   actorId: string,
 ) {
   const spent = await tx
@@ -130,7 +135,7 @@ export async function settlePoints(
       clientId: input.clientId, delta: -reward.points, kind: "redeemed", ticketId: input.ticketId, comment: reward.name, createdBy: actorId,
     });
   }
-  const { loyalty } = await loadOptions(tx);
+  const { loyalty } = await loadOptions(tx, input.branchId);
   const earned = pointsFor(loyalty, input);
   if (earned > 0) {
     await tx.insert(loyaltyEntries).values({

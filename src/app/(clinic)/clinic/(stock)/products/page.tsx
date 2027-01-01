@@ -5,7 +5,7 @@ import { getTranslations } from "next-intl/server";
 import { can } from "@/lib/auth/permissions";
 import { moduleFlags } from "@/lib/catalogue/modules";
 import { listCategories } from "@/lib/dal/catalogue";
-import { listProducts } from "@/lib/dal/clinic/orders";
+import { listProducts, PRODUCT_SORTS } from "@/lib/dal/clinic/orders";
 import { requireSession } from "@/lib/dal/session";
 import { getSettings } from "@/lib/dal/settings";
 import { isUuid } from "@/lib/format/ids";
@@ -31,7 +31,7 @@ export default async function ProductsPage({ searchParams }: PageProps<"/clinic/
   const text = (key: string) => (typeof query[key] === "string" ? (query[key] as string) : "");
   const page = Math.max(1, Math.trunc(Number(text("page"))) || 1);
   const [{ rows, pages }, categories] = await Promise.all([
-    listProducts({ query: text("q"), categoryId: isUuid(text("category")) ? text("category") : null, archived: text("status") === "archived", page }), listCategories(),
+    listProducts({ query: text("q"), categoryId: isUuid(text("category")) ? text("category") : null, archived: text("status") === "archived", page, sort: PRODUCT_SORTS.find((s) => s === text("sort")) }), listCategories(),
   ]);
   return (
     <>
@@ -40,9 +40,10 @@ export default async function ProductsPage({ searchParams }: PageProps<"/clinic/
         <SearchBox placeholder={t("clinic.product.search")} className="w-full sm:w-72" />
         <FilterSelect name="category" label={t("items.category")} options={[{ value: "", label: t("clinic.service.everyCategory") }, ...categories.map((c) => ({ value: c.id, label: c.name }))]} />
         <FilterSelect name="status" label={t("common.status")} options={[{ value: "", label: t("items.statusActive") }, { value: "archived", label: t("items.statusArchived") }]} />
+        <FilterSelect name="sort" label={t("clinic.list.sortBy")} usual="name" options={PRODUCT_SORTS.map((s) => ({ value: s, label: t(`clinic.product.sorts.${s}`) }))} />
       </Head>
       <div className="sm:px-6">
-        <Records
+        <Records sortable={false} find={false}
           columns={[{ label: t("common.name") }, { label: t("items.code") }, { label: t("items.brandName") }, { label: t("items.category") }, { label: t("clinic.product.inStock"), end: true }, { label: t("common.price"), end: true }]}
           rows={rows.map((r) => ({
             key: r.id, href: `/clinic/products/${r.id}`,

@@ -1,15 +1,17 @@
 "use server";
 
-import { and, eq, ilike, or, sql } from "drizzle-orm";
+import { and, eq, ilike, or } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { getDb } from "@/db";
-import { batches, itemBarcodes, items } from "@/db/schema";
+import { batches, items } from "@/db/schema";
+import { listedAt } from "@/lib/branches/separate";
 import { assertPermission, PermissionError } from "@/lib/dal/session";
 import { createSale, type SaleLineRequest } from "@/lib/dal/sales";
 import { SaleError } from "@/lib/stock/sale";
 import { LedgerError } from "@/lib/stock/ledger";
 import { allocateFefo } from "@/lib/stock/fefo";
-import { parseScan, gtinVariants } from "@/lib/stock/gs1";
+import { parseScan } from "@/lib/stock/gs1";
+import { itemByBarcode } from "@/lib/stock/item-search";
 
 export type Candidate = {
   id: string;
@@ -43,18 +45,8 @@ export async function findForSale(query: string): Promise<Candidate[]> {
 
   // A scan is a search too: resolve the barcode to its item first.
   const scan = parseScan(raw);
-  let barcodeItemId: string | null = null;
   const code = scan.kind === "gs1" ? scan.gtin : scan.kind === "plain" ? scan.code : null;
-  if (code) {
-    const [hit] = await db
-      .select({ itemId: itemBarcodes.itemId })
-      .from(itemBarcodes)
-      .where(
-        sql`${itemBarcodes.barcode} in ${gtinVariants(code)}`,
-      )
-      .limit(1);
-    barcodeItemId = hit?.itemId ?? null;
-  }
+  const barcodeItemId = code ? ((await itemByBarcode(db, code, branch.id))?.item.id ?? null) : null;
 
   const found = await db
     .select({
@@ -72,6 +64,7 @@ export async function findForSale(query: string): Promise<Candidate[]> {
     .where(
       and(
         eq(items.status, "active"),
+        listedAt(items, branch.id),
         barcodeItemId
           ? eq(items.id, barcodeItemId)
           : or(

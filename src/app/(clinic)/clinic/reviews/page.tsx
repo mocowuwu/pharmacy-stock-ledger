@@ -41,7 +41,7 @@ export default async function ReviewsPage({ searchParams }: PageProps<"/clinic/r
   const any = (label: string, options: Array<{ value: string; label: string }>) => [{ value: "", label }, ...options];
   return (
     <>
-      <TitleBar title={t("clinic.nav.reviews")} actions={can(session.grant, "clinic.manage") && <Link className={plain} href="/clinic/settings/reviews">{t("clinic.nav.settings")}</Link>}>
+      <TitleBar title={t("clinic.nav.reviews")} actions={can(session.grant, "clinic.manage") && <Link prefetch={false} className={plain} href="/clinic/settings/reviews">{t("clinic.nav.settings")}</Link>}>
         <AddReview />
         <RangeFilter {...range} options={PRESETS.map((p) => ({ value: p, label: t(`reports.preset.${p}`) }))} />
         <FilterSelect name="stars" label={t("clinic.review.anyStars")} options={any(t("clinic.review.anyStars"), STARS.map((n) => ({ value: String(n), label: t("clinic.review.stars", { n }) })))} />
@@ -66,12 +66,12 @@ export default async function ReviewsPage({ searchParams }: PageProps<"/clinic/r
           <Panel key={r.id}>
             <div className="flex flex-col gap-2 px-5 py-4 text-sm">
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                <span className="flex flex-wrap items-center gap-x-3"><Link href={`/clinic/clients/${r.clientId}`} className="text-base text-accent hover:underline">{r.client}</Link><Stars n={r.stars} label={t("clinic.review.stars", { n: r.stars })} /></span>
+                <span className="flex flex-wrap items-center gap-x-3"><Link prefetch={false} href={`/clinic/clients/${r.clientId}`} className="text-base text-accent hover:underline">{r.client}</Link><Stars n={r.stars} label={t("clinic.review.stars", { n: r.stars })} /></span>
                 <span className="tabular text-xs text-muted">{formatDate(r.createdAt, locale)}</span>
               </div>
               {r.comment && <p className="whitespace-pre-wrap">{r.comment}</p>}
               <p className="text-xs text-muted">
-                {[r.services && (r.ticketId ? <Link key="v" className="text-accent hover:underline" href={`/clinic/tickets/${r.ticketId}`}>{r.services}</Link> : r.services), r.employees, r.staff && t("clinic.review.wroteDown", { name: r.staff }), r.wentPublic && t("clinic.review.wentPublic"), r.shown && t("clinic.review.onSite")]
+                {[r.services && (r.ticketId ? <Link prefetch={false} key="v" className="text-accent hover:underline" href={`/clinic/tickets/${r.ticketId}`}>{r.services}</Link> : r.services), r.employees, r.staff && t("clinic.review.wroteDown", { name: r.staff }), r.wentPublic && t("clinic.review.wentPublic"), r.shown && t("clinic.review.onSite")]
                   .filter(Boolean).map((part, i) => <span key={i}>{i > 0 && " · "}{part}</span>)}
               </p>
               {r.reply && <p className="border-l-2 border-accent pl-3 whitespace-pre-wrap text-muted">{r.reply}</p>}

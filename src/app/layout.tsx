@@ -1,9 +1,10 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
-import { NextIntlClientProvider } from "next-intl";
-import { getLocale, getMessages, getTranslations } from "next-intl/server";
+import { getLocale, getNow, getTimeZone, getTranslations } from "next-intl/server";
 import { headers } from "next/headers";
 import { AppBridge } from "@/components/AppBridge";
+import { Words } from "@/i18n/browser/Words";
+import { DEFAULT_LOCALE, isLocale } from "@/i18n/config";
 import { APP_USER_AGENT_MARK } from "@/lib/offline/contract";
 import "./globals.css";
 
@@ -12,12 +13,16 @@ import "./globals.css";
 // connection that could not reach fonts.googleapis.com failed it outright.
 // See fonts/README.md.
 //
+// Neither is preloaded: the clinic is set in DM Sans, so a phone would fetch
+// 130 KB before its first screen for letters that screen may not use.
+//
 // Plus Jakarta Sans: the design reference's body face. Legible at small sizes,
 // which matters here for dosage instructions and inventory codes.
 const sans = localFont({
   src: "./fonts/PlusJakartaSans-Variable.woff2",
   weight: "200 800",
   variable: "--font-jakarta-sans",
+  preload: false,
 });
 // Geist Mono stays for batch numbers and document IDs -- it disambiguates
 // 0/O and 1/l, which matters more for ledger legibility than matching the
@@ -26,6 +31,7 @@ const mono = localFont({
   src: "./fonts/GeistMono-Variable.woff2",
   weight: "100 900",
   variable: "--font-geist-mono",
+  preload: false,
 });
 
 /**
@@ -52,7 +58,6 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
   // The locale comes from the signed-in user's own preference, not the URL --
   // see src/i18n/config.ts for why the two are kept apart.
   const locale = await getLocale();
-  const messages = await getMessages();
   // Inside the Android app the website gains a small bridge back to the app;
   // in any other browser nothing changes.
   const inApp = ((await headers()).get("user-agent") ?? "").includes(APP_USER_AGENT_MARK);
@@ -66,10 +71,10 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
       className={`${sans.variable} ${mono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col font-sans">
-        <NextIntlClientProvider locale={locale} messages={messages}>
+        <Words locale={isLocale(locale) ? locale : DEFAULT_LOCALE} now={await getNow()} timeZone={await getTimeZone()}>
           {children}
           {inApp && <AppBridge />}
-        </NextIntlClientProvider>
+        </Words>
       </body>
     </html>
   );

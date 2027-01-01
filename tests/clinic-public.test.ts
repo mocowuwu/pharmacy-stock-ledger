@@ -16,7 +16,6 @@ import { cancelGiftOrder, payGiftOrder, placeGiftOrder } from "@/lib/clinic/gift
 import { createKiosk, kioskArrive, kioskCatalogue, kioskOf, kioskVisits, kioskWalkIn, revokeKiosk } from "@/lib/clinic/kiosk";
 import { slowDown } from "@/lib/clinic/limiter";
 import { createLink, readLink } from "@/lib/clinic/links";
-import { mailSetup } from "@/lib/clinic/mail";
 import { bookOnline } from "@/lib/clinic/online";
 import { saveOptions } from "@/lib/clinic/options";
 import { cancelVisit, clientOfSession, confirmVisit, endClientSession, giveReview, moveSlots, moveVisit, sendAccountLink, setAccountPassword, signInClient, startClientSession, visitsOf } from "@/lib/clinic/portal";
@@ -44,11 +43,11 @@ const status = async (id: string) => (await db.select().from(tickets).where(eq(t
 beforeAll(async () => {
   ({ db, close } = await createTestDb());
   c = await seedClinic(ex());
-  await loadSettings(ex());
-  await db.update(clinicSettings).set({ onlineEnabled: true, onlineApproval: true, dayStart: 0, dayEnd: 1440 }).where(eq(clinicSettings.id, 1));
+  await loadSettings(ex(), MAIN_BRANCH_ID);
+  await db.update(clinicSettings).set({ onlineEnabled: true, onlineApproval: true, dayStart: 0, dayEnd: 1440 }).where(eq(clinicSettings.branchId, MAIN_BRANCH_ID));
   await db.insert(settings).values({ id: 1 }).onConflictDoNothing();
   await db.update(settings).set({ clinicEnabled: true, businessName: "Orchid", receiptLocale: "en", smtpHost: "mail.test", smtpFrom: "a@orchid.test", smtpUser: "a", smtpPassword: "x" }).where(eq(settings.id, 1));
-  await saveOptions(ex(), "site", { address: "https://orchid.test", mayReschedule: true, mayCancel: true, changeHours: 24, accounts: true } as never, c.ownerId);
+  await saveOptions(ex(), "site", { address: "https://orchid.test", mayReschedule: true, mayCancel: true, changeHours: 24, accounts: true } as never, c.ownerId, MAIN_BRANCH_ID);
   serviceId = (await c.service({ name: "Facial" })).id;
   sari = (await c.client("Sari", "081200001111")).id;
   budi = (await c.client("Budi", "081200002222")).id;
@@ -104,13 +103,13 @@ describe("client accounts", () => {
     expect(await code(setAccountPassword(ex(), sari, "short"))).toBe("password_short");
     expect(await code(setAccountPassword(ex(), sari, "1234567890"))).toBe("password_common");
     await setAccountPassword(ex(), sari, "anggrek putih");
-    expect(await signInClient(ex(), { who: "0812-0000-1111", password: "anggrek putih" })).toEqual({ clientId: sari });
-    expect(await signInClient(ex(), { who: "SARI@example.com", password: "anggrek putih" })).toEqual({ clientId: sari });
+    expect(await signInClient(ex(), { who: "0812-0000-1111", password: "anggrek putih" })).toEqual({ clientId: sari, branchId: MAIN_BRANCH_ID });
+    expect(await signInClient(ex(), { who: "SARI@example.com", password: "anggrek putih" })).toEqual({ clientId: sari, branchId: MAIN_BRANCH_ID });
     expect(await signInClient(ex(), { who: "081200002222", password: "anggrek putih" })).toBeNull();
     for (let i = 0; i < 5; i += 1) expect(await signInClient(ex(), { who: "081200001111", password: "wrong" })).toBeNull();
     expect(await signInClient(ex(), { who: "081200001111", password: "anggrek putih" })).toBeNull();
     await db.update(clientAccounts).set({ lockedUntil: new Date(Date.now() - 1000) }).where(eq(clientAccounts.clientId, sari));
-    expect(await signInClient(ex(), { who: "081200001111", password: "anggrek putih" })).toEqual({ clientId: sari });
+    expect(await signInClient(ex(), { who: "081200001111", password: "anggrek putih" })).toEqual({ clientId: sari, branchId: MAIN_BRANCH_ID });
   });
 
   it("ends every sign-in when the password changes, and one when they sign out", async () => {
@@ -132,11 +131,10 @@ describe("client accounts", () => {
   });
 
   it("mails a link only to an address on file, three times an hour at most", async () => {
-    const setup = await mailSetup(ex());
     const sent = () => db.$count(messages, eq(messages.kind, "account"));
-    await sendAccountLink(ex(), "stranger@example.com", setup);
+    await sendAccountLink(ex(), "stranger@example.com");
     expect(await sent()).toBe(0);
-    for (let i = 0; i < 5; i += 1) await sendAccountLink(ex(), "Sari@Example.com", setup);
+    for (let i = 0; i < 5; i += 1) await sendAccountLink(ex(), "Sari@Example.com");
     expect(await sent()).toBe(3);
     const [row] = await db.select().from(messages).where(eq(messages.kind, "account"));
     expect(row.body).toContain("{link:account}");
@@ -190,13 +188,13 @@ describe("the reception tablet", () => {
   });
 
   it("follows the setting on people without an appointment", async () => {
-    await saveOptions(ex(), "kiosk", { walkIns: "waitlist", prices: false } as never, c.ownerId);
+    await saveOptions(ex(), "kiosk", { walkIns: "waitlist", prices: false } as never, c.ownerId, MAIN_BRANCH_ID);
     const person = { firstName: "Joko", phone: "081200005555", serviceId, employeeId: null };
     expect(await code(inTx((tx) => kioskWalkIn(tx, MAIN_BRANCH_ID, { ...person, as: "book" })))).toBe("kiosk_off");
     const waiting = await inTx((tx) => kioskWalkIn(tx, MAIN_BRANCH_ID, { ...person, as: "waitlist" }));
     expect((await db.select().from(waitlist).where(eq(waitlist.id, waiting.id)))[0]).toMatchObject({ serviceId, createdBy: null });
     expect((await kioskCatalogue(ex(), MAIN_BRANCH_ID)).services.every((s) => s.price === null)).toBe(true);
-    await saveOptions(ex(), "kiosk", { walkIns: "off" } as never, c.ownerId);
+    await saveOptions(ex(), "kiosk", { walkIns: "off" } as never, c.ownerId, MAIN_BRANCH_ID);
     expect(await code(inTx((tx) => kioskWalkIn(tx, MAIN_BRANCH_ID, { ...person, as: "waitlist" })))).toBe("kiosk_off");
   });
 });
@@ -206,7 +204,7 @@ describe("gift cards ordered online", () => {
 
   it("are refused while the page is off or the amount is not on offer", async () => {
     expect(await code(order())).toBe("online_off");
-    await saveOptions(ex(), "onlineGifts", { enabled: true, amounts: [250_000], custom: true, min: 100_000, max: 1_000_000, expiryDays: 30 } as never, c.ownerId);
+    await saveOptions(ex(), "onlineGifts", { enabled: true, amounts: [250_000], custom: true, min: 100_000, max: 1_000_000, expiryDays: 30 } as never, c.ownerId, MAIN_BRANCH_ID);
     expect(await code(order({ amount: 5_000_000 }))).toBe("gift_amount_range");
     expect(await code(order({ senderPhone: "x" }))).toBe("invalid_phone");
     expect(await code(order({ recipientEmail: "nobody" }))).toBe("invalid_email");
@@ -218,7 +216,7 @@ describe("gift cards ordered online", () => {
     expect(await db.$count(giftCards)).toBe(0);
     const paid = await inTx((tx) => payGiftOrder(tx, { branchId: MAIN_BRANCH_ID, orderId: placed.id, tender: "transfer" }, actor()));
     expect(await code(inTx((tx) => payGiftOrder(tx, { branchId: MAIN_BRANCH_ID, orderId: placed.id, tender: "transfer" }, actor())))).toBe("order_decided");
-    expect(await code(inTx((tx) => cancelGiftOrder(tx, placed.id, c.ownerId)))).toBe("order_decided");
+    expect(await code(inTx((tx) => cancelGiftOrder(tx, placed.id, MAIN_BRANCH_ID, c.ownerId)))).toBe("order_decided");
     const [card] = await db.select().from(giftCards);
     expect(card).toMatchObject({ code: paid.code, expiresOn: addDays(today(), 30) });
     expect((await db.select().from(ticketPayments).where(eq(ticketPayments.ticketId, paid.ticketId)))[0]).toMatchObject({ tender: "transfer", amount: 250_000 });
@@ -240,7 +238,7 @@ describe("gift cards ordered online", () => {
 
   it("can be called off while waiting", async () => {
     const placed = await order();
-    await inTx((tx) => cancelGiftOrder(tx, placed.id, c.ownerId));
+    await inTx((tx) => cancelGiftOrder(tx, placed.id, MAIN_BRANCH_ID, c.ownerId));
     expect((await db.select().from(giftCardOrders).where(eq(giftCardOrders.id, placed.id)))[0]).toMatchObject({ status: "cancelled", giftCardId: null });
   });
 });
@@ -274,7 +272,7 @@ describe("forms from home", () => {
 
 describe("what visitors see", () => {
   it("lists upcoming visits with no way to change them once the clinic says so", async () => {
-    await saveOptions(ex(), "site", { address: "https://orchid.test", mayReschedule: false, mayCancel: false } as never, c.ownerId);
+    await saveOptions(ex(), "site", { address: "https://orchid.test", mayReschedule: false, mayCancel: false } as never, c.ownerId, MAIN_BRANCH_ID);
     const [first] = await visitsOf(ex(), sari, { upcoming: true });
     expect(first).toMatchObject({ mayMove: false, mayCancel: false });
   });

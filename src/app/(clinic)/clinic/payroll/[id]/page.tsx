@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { getLocale, getTranslations } from "next-intl/server";
 import { PrintLetterhead } from "@/app/(app)/reports/RangePicker";
 import { Alert } from "@/app/(clinic)/_ui/form";
+import { paperOf } from "@/lib/dal/branches";
 import { readPayroll } from "@/lib/dal/clinic/staff";
 import { requirePermission } from "@/lib/dal/session";
 import { getSettings } from "@/lib/dal/settings";
@@ -24,6 +25,8 @@ export default async function PayrollRunPage({ params }: PageProps<"/clinic/payr
   const locale = (await getLocale()) as "id" | "en";
   const [run, settings] = [isUuid(id) ? await readPayroll(id) : null, await getSettings()];
   if (!run) notFound();
+  // A run of one clinic's own is on that clinic's paper.
+  const paper = run.branchId ? await paperOf(run.branchId) : { business: settings.businessName, address: settings.businessAddress };
   const period = `${formatDate(run.fromDay, locale)} – ${formatDate(run.toDay, locale)}`;
   return (
     <>
@@ -31,9 +34,10 @@ export default async function PayrollRunPage({ params }: PageProps<"/clinic/payr
       <RecordBar over={t("clinic.nav.payroll")} title={period} close="/clinic/payroll" />
       <div className={`${column} max-w-[60rem]! print:max-w-none! print:p-0`}>
         {run.voidedAt && <Alert tone="warning">{t("clinic.payroll.voided", { when: formatDateTime(run.voidedAt, locale) })}</Alert>}
+        {run.together && <p className="text-sm text-muted print:hidden">{t("clinic.payroll.together")}</p>}
         <Payslips
           run={{ id: run.id, payDay: formatDate(run.payDay, locale), comment: run.comment, latest: run.latest, voided: run.voidedAt != null }} people={run.people}
-          letterhead={<PrintLetterhead business={settings.businessName || t("app.name")} address={settings.businessAddress} title={t("clinic.nav.payroll")} period={period} printedBy={t("reports.printedBy", { name: session.user.fullName, when: formatDateTime(new Date(), locale) })} />}
+          letterhead={<PrintLetterhead business={paper.business || t("app.name")} address={paper.address} title={t("clinic.nav.payroll")} period={period} printedBy={t("reports.printedBy", { name: session.user.fullName, when: formatDateTime(new Date(), locale) })} />}
         />
       </div>
     </>

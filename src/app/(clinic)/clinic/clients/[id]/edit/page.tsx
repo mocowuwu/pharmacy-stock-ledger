@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 import { can } from "@/lib/auth/permissions";
+import { ClinicError } from "@/lib/clinic/errors";
 import { clientWords, readClient } from "@/lib/dal/clinic/clients";
 import { requirePermission } from "@/lib/dal/session";
 import { isUuid } from "@/lib/format/ids";
@@ -18,7 +19,14 @@ export default async function EditClientPage({ params }: PageProps<"/clinic/clie
   const session = await requirePermission("clinic.clients");
   const { id } = await params;
   if (!isUuid(id)) notFound();
-  const [profile, words] = await Promise.all([readClient(id), clientWords()]);
+  const [profile, words] = await Promise.all([
+    readClient(id).catch((error) => {
+      if (error instanceof ClinicError) return null;
+      throw error;
+    }),
+    clientWords(),
+  ]);
+  if (!profile) notFound();
   const { client, referrer } = profile;
   const mayPrice = can(session.grant, "clinic.price");
   const mayNumber = can(session.grant, "clinic.manage");

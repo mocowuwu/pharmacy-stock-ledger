@@ -222,8 +222,8 @@ export async function panelExport(dates: Dates) {
 
 /** The item picker. Needs `panel.create`: it exists only to fill that form. */
 export async function panelItemSearch(query: string, limit = 10) {
-  await assertPermission("panel.create");
-  return searchPanelItems(await getDb(), query, limit);
+  const { branch } = await assertPermission("panel.create");
+  return searchPanelItems(await getDb(), query, branch.id, limit);
 }
 
 export async function panelPharmacists() {

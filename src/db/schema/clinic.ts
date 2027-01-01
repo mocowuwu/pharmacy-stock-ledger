@@ -59,11 +59,16 @@ import { users } from "./users";
  */
 /* ---------------------------------------------------------------- settings */
 
-/** One row, like the pharmacy's own settings. */
+/**
+ * How a clinic runs: its hours, booking rules, messages, website, loyalty. The
+ * main clinic's row holds for every clinic while they are run as one; each has
+ * its own once they are kept separate. Read through `loadSettings`, which knows
+ * which of the two applies.
+ */
 export const clinicSettings = clinic.table(
   "settings",
   {
-    id: integer("id").primaryKey().default(1),
+    branchId: branchId().primaryKey(),
     /** The hours the book draws, in minutes after midnight. */
     dayStart: smallint("day_start").notNull().default(480),
     dayEnd: smallint("day_end").notNull().default(1200),
@@ -100,7 +105,6 @@ export const clinicSettings = clinic.table(
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },
   (t) => [
-    check("clinic_settings_singleton", sql`${t.id} = 1`),
     check(
       "clinic_settings_hours",
       sql`${t.dayStart} between 0 and 1439 and ${t.dayEnd} between 1 and 1440 and ${t.dayEnd} > ${t.dayStart}`,
@@ -256,6 +260,7 @@ export const serviceCategories = clinic.table(
   "service_categories",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    branchId: branchId(),
     name: text("name").notNull(),
     /** Fills the tile on the book. */
     color: text("color").notNull().default("#3a8fb7"),
@@ -263,7 +268,7 @@ export const serviceCategories = clinic.table(
     archivedAt: ts("archived_at"),
   },
   (t) => [
-    uniqueIndex("clinic_service_categories_name_idx").on(sql`lower(${t.name})`),
+    uniqueIndex("clinic_service_categories_name_idx").on(t.branchId, sql`lower(${t.name})`),
     check("clinic_service_categories_color", sql`${t.color} ~ '^#[0-9a-fA-F]{6}$'`),
   ],
 );
@@ -272,6 +277,7 @@ export const services = clinic.table(
   "services",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    branchId: branchId(),
     code: text("code").notNull(),
     name: text("name").notNull(),
     /** What the client reads on the booking page. */
@@ -315,7 +321,7 @@ export const services = clinic.table(
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },
   (t) => [
-    uniqueIndex("clinic_services_code_idx").on(sql`lower(${t.code})`),
+    uniqueIndex("clinic_services_code_idx").on(t.branchId, sql`lower(${t.code})`),
     index("clinic_services_category_idx").on(t.categoryId),
     check("clinic_services_sane", sql`${t.price} >= 0 and ${t.durationMinutes} between 5 and 720`),
     // Nobody online can weigh several days against the book, so staff book those.
@@ -377,6 +383,7 @@ export const clinicTaxes = clinic.table(
   "taxes",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    branchId: branchId(),
     name: text("name").notNull(),
     rateBps: integer("rate_bps").notNull(),
     archivedAt: ts("archived_at"),
@@ -461,6 +468,7 @@ export const packages = clinic.table(
   "packages",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    branchId: branchId(),
     name: text("name").notNull(),
     /** `fixed` is a price of its own; the others follow what is inside. */
     priceMode: text("price_mode").$type<PackagePriceMode>().notNull().default("fixed"),
@@ -521,6 +529,7 @@ export const clients = clinic.table(
   "clients",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    branchId: branchId(),
     clientNumber: text("client_number").notNull(),
     firstName: text("first_name").notNull(),
     lastName: text("last_name").notNull().default(""),
@@ -561,7 +570,7 @@ export const clients = clinic.table(
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },
   (t) => [
-    uniqueIndex("clinic_clients_number_idx").on(t.clientNumber),
+    uniqueIndex("clinic_clients_number_idx").on(t.branchId, t.clientNumber),
     index("clinic_clients_name_idx").on(sql`lower(${t.firstName})`, sql`lower(${t.lastName})`),
     index("clinic_clients_phone_idx").on(t.phone),
     check("clinic_clients_staff_named", sql`${t.source} <> 'staff' or ${t.createdBy} is not null`),
@@ -733,11 +742,15 @@ export const tickets = clinic.table(
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },
   (t) => [
-    uniqueIndex("clinic_tickets_number_idx").on(t.ticketNumber),
+    uniqueIndex("clinic_tickets_number_idx").on(t.ticketNumber, t.branchId),
     index("clinic_tickets_starts_idx").on(t.branchId, t.startsAt),
     index("clinic_tickets_client_idx").on(t.clientId),
     index("clinic_tickets_closed_idx").on(t.closedAt),
     index("clinic_tickets_requested_idx").on(t.createdAt).where(sql`${t.status} = 'requested'`),
+    // Each answers a question asked many times a day out of years of tickets.
+    index("clinic_tickets_open_idx").on(t.branchId).where(sql`${t.status} in ('scheduled', 'checked_in')`),
+    index("clinic_tickets_ended_idx").on(t.endedAt).where(sql`${t.endedAt} is not null`),
+    index("clinic_tickets_online_idx").on(t.createdAt).where(sql`${t.source} = 'online'`),
     check("clinic_tickets_staff_named", sql`${t.source} <> 'staff' or ${t.createdBy} is not null`),
     check(
       "clinic_tickets_span",
@@ -1114,6 +1127,7 @@ export const giftCards = clinic.table(
   "gift_cards",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    branchId: branchId(),
     code: text("code").notNull(),
     expiresOn: date("expires_on", { mode: "string" }),
     comment: text("comment"),
@@ -1162,6 +1176,7 @@ export const forms = clinic.table(
   "forms",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    branchId: branchId(),
     name: text("name").notNull(),
     subheading: text("subheading"),
     color: text("color").notNull().default("#3a6ae8"),

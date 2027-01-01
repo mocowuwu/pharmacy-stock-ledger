@@ -34,7 +34,7 @@ export default async function MembershipsPage({ searchParams }: PageProps<"/clin
         <FilterSelect name="show" label={t("common.status")} options={[{ value: "", label: t("clinic.membership.running") }, { value: "ended", label: t("clinic.membership.state.ended") }]} />
       </TitleBar>
       <div className="sm:px-6">
-        <Records
+        <Records find={false}
           columns={[{ label: t("clinic.giftCard.clientName") }, { label: t("clinic.membership.one") }, { label: t("common.price"), end: true }, { label: t("clinic.membership.bills") }, { label: t("clinic.membership.paidUntilLabel") }, { label: t("common.status") }]}
           rows={list.map((m) => ({
             key: m.id, href: `/clinic/memberships/${m.id}`,

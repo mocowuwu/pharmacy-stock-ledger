@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
 import { readClinicOptions } from "@/lib/dal/clinic/offers";
-import { listImages, onlineOffer } from "@/lib/dal/clinic/site";
+import { clinicLook, listImages, onlineOffer } from "@/lib/dal/clinic/site";
 import { requirePermission } from "@/lib/dal/session";
 import { Panel } from "../../../_ui/parts";
 import { PictureField } from "../../../_ui/PictureField";
@@ -13,8 +13,8 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function WebsiteSettingsPage() {
-  await requirePermission("clinic.manage");
-  const [t, options, pictures, offer] = await Promise.all([getTranslations(), readClinicOptions(), listImages(["logo", "gallery", "category"]), onlineOffer()]);
+  const session = await requirePermission("clinic.manage");
+  const [t, options, pictures, offer, { own }] = await Promise.all([getTranslations(), readClinicOptions(), listImages(["logo", "gallery", "category"]), onlineOffer(), clinicLook(session.branch.id)]);
   const services = offer.categories.flatMap((c) => c.services).filter((s) => s.online).map((s) => ({ id: s.id, name: s.name }));
   return (
     <>
@@ -33,7 +33,7 @@ export default async function WebsiteSettingsPage() {
             </div>
           </Panel>
         </div>
-        <WebsiteSettings initial={options.website} services={services} address={options.site.address} />
+        <WebsiteSettings clinic={own} initial={options.website} services={services} address={options.site.address} />
     </>
   );
 }

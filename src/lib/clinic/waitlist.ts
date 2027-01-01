@@ -1,7 +1,8 @@
 import { and, asc, eq } from "drizzle-orm";
 import type { Database } from "@/db/client";
-import { ticketLines, tickets, waitlist } from "@/db/schema";
+import { clients, services, ticketLines, tickets, waitlist } from "@/db/schema";
 import { clockIn, localDay, parseClock } from "@/lib/attendance/schedule";
+import { assertListed } from "@/lib/branches/separate";
 import { pharmacyTimezone } from "@/lib/format/date";
 import { writeLog } from "./book";
 import { ClinicError } from "./errors";
@@ -41,11 +42,15 @@ export async function saveWaitlist(tx: Database, input: WaitlistInput, actorId: 
     comment: input.comment?.trim().slice(0, 500) || null,
   };
   if (!input.id) {
+    await assertListed(tx, clients, [input.clientId], input.branchId, "client_not_found");
+    await assertListed(tx, services, [input.serviceId], input.branchId, "service_not_found");
     const [row] = await tx.insert(waitlist).values({ ...values, branchId: input.branchId, arrivedAt: input.here ? new Date() : null, createdBy: actorId }).returning();
     return row;
   }
   const [before] = await tx.select().from(waitlist).where(and(eq(waitlist.id, input.id), eq(waitlist.status, "waiting"))).for("update");
   if (!before) throw new ClinicError("not_found");
+  if (input.clientId !== before.clientId) await assertListed(tx, clients, [input.clientId], before.branchId, "client_not_found");
+  if (input.serviceId !== before.serviceId) await assertListed(tx, services, [input.serviceId], before.branchId, "service_not_found");
   const [row] = await tx
     .update(waitlist)
     .set({ ...values, arrivedAt: input.here ? (before.arrivedAt ?? new Date()) : null })

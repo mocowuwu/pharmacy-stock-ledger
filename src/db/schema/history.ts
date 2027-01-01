@@ -63,11 +63,11 @@ export const historyImports = pgTable(
     withdrawReason: text("withdraw_reason"),
   },
   (t) => [
-    uniqueIndex("history_imports_number_idx").on(t.importNumber),
+    uniqueIndex("history_imports_number_idx").on(t.importNumber, t.branchId),
     // The last line of defence under the check in the importer: one active
-    // copy of any file.
+    // copy of any file at a clinic.
     uniqueIndex("history_imports_active_hash_idx")
-      .on(t.fileHash)
+      .on(t.branchId, t.fileHash)
       .where(sql`${t.status} = 'active'`),
     check("history_imports_line_count_positive", sql`${t.lineCount} > 0`),
     check("history_imports_days_ordered", sql`${t.firstDay} <= ${t.lastDay}`),

@@ -34,7 +34,7 @@ export default async function TicketsPage({ searchParams }: PageProps<"/clinic/t
         {clientId && <Link href="/clinic/tickets" className={plain}>{t("clinic.checkout.everyone")}</Link>}
       </Strip>
       <div className="sm:px-6">
-        <Records
+        <Records find={false}
           columns={[{ label: t("clinic.giftCard.ticket") }, { label: t("clinic.giftCard.clientName") }, { label: t("clinic.checkout.items") }, { label: t("clinic.checkout.closedOn") }, { label: t("common.status") }, { label: t("common.total"), end: true }]}
           rows={rows.map((r) => ({
             key: r.id, href: `/clinic/tickets/${r.id}`, faint: r.status === "voided",

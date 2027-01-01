@@ -35,7 +35,7 @@ export default async function CampaignPage({ params, searchParams }: PageProps<"
   if (id !== "new" && !isUuid(id)) notFound();
   const row = wanted ? await readCampaign(wanted).catch((error) => { if (error instanceof ClinicError) return null; throw error; }) : null;
   if (id !== "new" && !row) notFound();
-  const choices = await campaignChoices();
+  const choices = await campaignChoices(id === "new" ? null : id);
 
   if (id === "new" || row?.status === "draft") {
     const words = translator(settings.receiptLocale as "id" | "en");

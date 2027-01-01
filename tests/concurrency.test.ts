@@ -383,7 +383,7 @@ describe.skipIf(!URL)("two tills at once", () => {
     beforeAll(async () => {
       await db.execute("truncate table clinic.service_categories, clinic.clients, clinic.settings cascade");
       clinicSeed = await seedClinic(ex());
-      await loadSettings(ex());
+      await loadSettings(ex(), MAIN_BRANCH_ID);
       await db.update(schema.clinicSettings).set({ onlineEnabled: true });
     });
 

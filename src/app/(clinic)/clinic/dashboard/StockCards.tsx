@@ -122,7 +122,7 @@ export async function stockCards(session: ActiveSession, layout: readonly Widget
       panelWaiting > 0 ? (
         <Alert tone="warning">
           {t("dashboard.panelPending", { count: panelWaiting })}{" "}
-          <Link href="/clinic/products/panel?status=pending" className="underline">
+          <Link prefetch={false} href="/clinic/products/panel?status=pending" className="underline">
             {t("dashboard.panelPendingOpen")}
           </Link>
         </Alert>
@@ -137,7 +137,7 @@ export async function stockCards(session: ActiveSession, layout: readonly Widget
             // the dashboard is amber in the list.
             const tone = isConfigurable(type) ? rules[type].severity : "critical";
             return (
-              <Link key={type} href={`/clinic/products/alerts?type=${type}`} className="block h-full">
+              <Link prefetch={false} key={type} href={`/clinic/products/alerts?type=${type}`} className="block h-full">
                 <Stat
                   value={count}
                   label={t(`alertType.${type}`)}
@@ -415,7 +415,7 @@ export async function stockCards(session: ActiveSession, layout: readonly Widget
               const qty = typeof context.qty === "number" ? context.qty : context.onHand;
               return (
                 <li key={alert.id} className="border-t border-rule first:border-t-0">
-                  <Link
+                  <Link prefetch={false}
                     href={`/clinic/products/alerts?type=${alert.type}`}
                     className="flex min-h-11 flex-col justify-center gap-1 py-2.5 hover:text-accent"
                   >
@@ -462,7 +462,7 @@ export async function stockCards(session: ActiveSession, layout: readonly Widget
           <ul className="flex flex-col">
             {recent.map((sale) => (
               <li key={sale.id} className="border-t border-rule first:border-t-0">
-                <Link
+                <Link prefetch={false}
                   href={`/clinic/products/sales/${sale.id}`}
                   className="flex min-h-11 items-center justify-between gap-3 py-2.5 hover:text-accent"
                 >
@@ -547,13 +547,13 @@ export async function stockCards(session: ActiveSession, layout: readonly Widget
     catalogue_counts: (
       <Card title={t("dashboard.catalogue")}><div className="flex-1 p-3">
         <div className="grid grid-cols-1 gap-3 @md:grid-cols-3">
-          <Link href="/clinic/products" className="block">
+          <Link prefetch={false} href="/clinic/products" className="block">
             <Stat value={items.length} label={t("items.title")} />
           </Link>
-          <Link href="/clinic/products/categories" className="block">
+          <Link prefetch={false} href="/clinic/products/categories" className="block">
             <Stat value={categories.length} label={t("categories.title")} />
           </Link>
-          <Link href="/clinic/products/suppliers" className="block">
+          <Link prefetch={false} href="/clinic/products/suppliers" className="block">
             <Stat value={suppliers.length} label={t("suppliers.title")} />
           </Link>
         </div>

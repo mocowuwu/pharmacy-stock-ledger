@@ -35,7 +35,7 @@ export default async function ServicesPage({ searchParams }: PageProps<"/clinic/
         <FilterSelect name="show" label={t("common.status")} options={[{ value: "", label: t("clinic.catalogue.active") }, { value: "archived", label: t("clinic.catalogue.archived") }]} />
       </TitleBar>
       <div className="sm:px-6">
-        <Records
+        <Records find={false}
           columns={[{ label: t("common.name") }, { label: t("clinic.idCode") }, { label: t("clinic.service.category") }, { label: t("clinic.service.length") }, { label: t("clinic.service.onlineColumn") }, { label: t("common.price"), end: true }]}
           rows={rows.map((s) => {
             const category = categories.find((c) => c.id === s.categoryId);

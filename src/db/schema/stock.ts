@@ -169,6 +169,8 @@ export const disposals = pgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     disposalNumber: text("disposal_number").notNull(),
+    /** The batch's clinic, here because the number is that clinic's. */
+    branchId: branchId(),
     batchId: uuid("batch_id")
       .notNull()
       .references(() => batches.id),
@@ -188,7 +190,7 @@ export const disposals = pgTable(
   },
   (t) => [
     check("disposals_qty_positive", sql`${t.qty} > 0`),
-    uniqueIndex("disposals_number_idx").on(t.disposalNumber),
+    uniqueIndex("disposals_number_idx").on(t.disposalNumber, t.branchId),
     index("disposals_batch_idx").on(t.batchId),
     index("disposals_disposed_at_idx").on(t.disposedAt),
   ],
@@ -215,7 +217,7 @@ export const stockCounts = pgTable(
     notes: text("notes"),
   },
   (t) => [
-    uniqueIndex("stock_counts_number_idx").on(t.countNumber),
+    uniqueIndex("stock_counts_number_idx").on(t.countNumber, t.branchId),
     index("stock_counts_status_idx").on(t.status),
   ],
 );

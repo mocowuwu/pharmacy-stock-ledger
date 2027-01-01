@@ -57,7 +57,7 @@ function One({ row, at, manage, onClose }: { row: Row; at: { x: number; y: numbe
           {row.more.map((m) => <span key={m} className="tabular">{m}</span>)}
           <span className="text-muted">{[row.since, row.handled].filter(Boolean).join(" · ")}</span>
         </div>
-        <div className="flex flex-wrap gap-2">{row.links.map((l) => <Link key={l.href} href={l.href} className={outline}>{l.label}</Link>)}</div>
+        <div className="flex flex-wrap gap-2">{row.links.map((l) => <Link prefetch={false} key={l.href} href={l.href} className={outline}>{l.label}</Link>)}</div>
         {manage && !row.done && (
           <div className="flex flex-col gap-2 border-t border-rule pt-3">
             <Field label={t("common.notes")}><input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} className={inputClass} /></Field>

@@ -72,7 +72,7 @@ export function SelectAppointment({ rows, day, today, searching, selected }: { r
                       <span className="truncate @max-2xl:hidden">{r.employees}</span>
                       <span className="tabular text-right @max-2xl:hidden">{formatMoney(Number(r.amount))}</span>
                       <span className="pr-1 text-right">
-                        {!on || picked.length === 1 ? <Link href={`/clinic/checkout/${r.id}`} className={link}>{t("clinic.checkout.selectOne")}</Link>
+                        {!on || picked.length === 1 ? <Link prefetch={false} href={`/clinic/checkout/${r.id}`} className={link}>{t("clinic.checkout.selectOne")}</Link>
                           : payer?.id === r.id ? payerMark
                           : r.clientId ? <button type="button" className={link} onClick={() => setPayerId(r.id)}>{t("clinic.checkout.makePayer")}</button> : null}
                       </span>

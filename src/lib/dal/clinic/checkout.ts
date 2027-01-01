@@ -47,6 +47,8 @@ import { saveTax } from "@/lib/clinic/taxes";
 import { fefoOrder, isSellable } from "@/lib/stock/fefo";
 import { matchesItem } from "@/lib/stock/item-search";
 import { activeTax } from "@/lib/stock/sale";
+import { listedAt } from "@/lib/branches/separate";
+import { assertKnown } from "../branches";
 import { assertMine, clinicOf, clinicRead, clinicWrite, lineNames, need } from "./write";
 
 /** Every one of these tickets is at a clinic this person may open, or there is nothing to be done with them. */
@@ -125,31 +127,32 @@ export async function closedTickets(input: { query?: string; clientId?: string; 
 }
 
 /**
- * What the checkout screen needs to price a ticket as it is typed: today's
+ * What the checkout screen needs to price a ticket at one clinic as it is typed: today's
  * PPN, the clinic's own taxes, and everything that can take something off.
  * The server works all of it out again when the ticket is saved.
  */
-export async function checkoutOffers(onTicket: { promotionIds: string[]; at: Date | null }) {
+export async function checkoutOffers(onTicket: { promotionIds: string[]; at: Date | null; branchId: string }) {
   const { session, db } = await clinicRead("clinic.checkout");
+  const { id: here } = clinicOf(session, onTicket.branchId);
   const [tax, options, promos, rewards, plans, taxRows] = await Promise.all([
     activeTax(db, today()),
-    loadOptions(db),
+    loadOptions(db, here),
     db
       .select()
       .from(promotions)
-      .where(or(eq(promotions.active, true), onTicket.promotionIds.length ? inArray(promotions.id, onTicket.promotionIds) : undefined))
+      .where(or(and(eq(promotions.active, true), listedAt(promotions, here)), onTicket.promotionIds.length ? inArray(promotions.id, onTicket.promotionIds) : undefined))
       .orderBy(asc(promotions.name)),
-    activeRewards(db),
+    activeRewards(db, here),
     db
       .select({ id: membershipPlans.id, name: membershipPlans.name, price: membershipPlans.price, everyMonths: membershipPlans.everyMonths, taxable: membershipPlans.taxable })
       .from(membershipPlans)
-      .where(isNull(membershipPlans.archivedAt))
+      .where(and(isNull(membershipPlans.archivedAt), listedAt(membershipPlans, here)))
       .orderBy(asc(membershipPlans.name)),
     db
       .select({ serviceId: serviceTaxes.serviceId, id: clinicTaxes.id, name: clinicTaxes.name, rateBps: clinicTaxes.rateBps })
       .from(serviceTaxes)
       .innerJoin(clinicTaxes, eq(clinicTaxes.id, serviceTaxes.taxId))
-      .where(isNull(clinicTaxes.archivedAt)),
+      .where(and(isNull(clinicTaxes.archivedAt), listedAt(clinicTaxes, here))),
   ]);
   return {
     tax: tax ? { mode: tax.mode, rateBps: tax.rate.rateBps } : null,
@@ -178,7 +181,7 @@ export async function startTransaction(clientId: string | null) {
 /** Pharmacy items and packages for the checkout's search box, with what is sellable at the ticket's clinic. */
 export async function searchSellable(query: string, clinicId?: string) {
   const { session, db } = await clinicRead("clinic.checkout");
-  const { shelfId } = clinicOf(session, clinicId);
+  const { id: here, shelfId } = clinicOf(session, clinicId);
   const text = query.trim();
   if (text.length < 2) return { products: [], packages: [] };
   const like = `%${text.replace(/[\\%_]/gu, "\\$&")}%`;
@@ -196,7 +199,7 @@ export async function searchSellable(query: string, clinicId?: string) {
           })
           .from(items)
           .where(
-            and(eq(items.status, "active"), matchesItem(text)),
+            and(eq(items.status, "active"), listedAt(items, here), matchesItem(text)),
           )
           .orderBy(asc(items.genericName))
           .limit(12)
@@ -204,7 +207,7 @@ export async function searchSellable(query: string, clinicId?: string) {
     db
       .select()
       .from(packages)
-      .where(and(isNull(packages.archivedAt), or(ilike(packages.name, like), ilike(packages.category, like))))
+      .where(and(isNull(packages.archivedAt), listedAt(packages, here), or(ilike(packages.name, like), ilike(packages.category, like))))
       .orderBy(asc(packages.name))
       .limit(8),
   ]);
@@ -339,20 +342,24 @@ export async function correctClosedTicket(input: ClosedEdit) {
 /* ------------------------------------------------------------------- taxes */
 
 export async function listTaxes() {
-  const { db } = await clinicRead("clinic.manage");
+  const { db, session } = await clinicRead("clinic.manage");
   return db
     .select({
       id: clinicTaxes.id, name: clinicTaxes.name, rateBps: clinicTaxes.rateBps, archivedAt: clinicTaxes.archivedAt,
       services: sql<number>`(select count(*) from clinic.service_taxes s where s.tax_id = "clinic"."taxes"."id")::int`,
     })
     .from(clinicTaxes)
+    .where(listedAt(clinicTaxes, session.branch.id))
     .orderBy(sql`${clinicTaxes.archivedAt} is not null`, asc(clinicTaxes.name));
 }
 
 export async function writeTax(input: Parameters<typeof saveTax>[1]) {
   return clinicWrite(
     "clinic.manage",
-    (tx) => saveTax(tx, input),
+    async (tx, session) => {
+      await assertKnown(tx, session, clinicTaxes, [input.id], "tax_not_found");
+      return saveTax(tx, input, session.branch.id);
+    },
     (tax) => ({ action: input.id ? "tax_edited" : "tax_added", entityType: "taxes", entityId: tax.id, after: { name: tax.name, rateBps: tax.rateBps } }),
   );
 }
@@ -361,7 +368,8 @@ export async function writeTax(input: Parameters<typeof saveTax>[1]) {
 export async function switchTax(id: string, off: boolean) {
   return clinicWrite(
     "clinic.manage",
-    async (tx) => {
+    async (tx, session) => {
+      await assertKnown(tx, session, clinicTaxes, [id], "tax_not_found");
       const [tax] = await tx.update(clinicTaxes).set({ archivedAt: off ? new Date() : null }).where(eq(clinicTaxes.id, id)).returning();
       if (!tax) throw new ClinicError("tax_not_found");
       return tax;
@@ -391,7 +399,10 @@ export async function voidClosedTicket(input: {
 export async function editBalance(input: { clientId: string; delta: number; comment: string }) {
   return clinicWrite(
     "clinic.balance",
-    (tx, session) => adjustBalance(tx, input, session.user.id),
+    async (tx, session) => {
+      await assertKnown(tx, session, clients, [input.clientId], "client_not_found");
+      return adjustBalance(tx, input, session.user.id);
+    },
     (balance) => ({
       action: "balance_adjusted", entityType: "clients", entityId: input.clientId,
       after: { delta: input.delta, balance, comment: input.comment },
@@ -414,7 +425,7 @@ export function giftCardState(card: { disabledAt: Date | null; expiresOn: string
 }
 
 export async function listGiftCards(query: string, state?: GiftCardState) {
-  const { db } = await clinicRead("clinic.checkout");
+  const { db, session } = await clinicRead("clinic.checkout");
   const code = query.replace(/[\s-]/gu, "").toUpperCase();
   const rows = await db
     .select({
@@ -426,7 +437,7 @@ export async function listGiftCards(query: string, state?: GiftCardState) {
       lastClient: sql<string | null>`(select trim(c.first_name || ' ' || c.last_name) from clinic.gift_card_entries e join clinic.tickets t on t.id = e.ticket_id join clinic.clients c on c.id = t.client_id where e.gift_card_id = "clinic"."gift_cards"."id" order by e.created_at desc limit 1)`,
     })
     .from(giftCards)
-    .where(code ? ilike(giftCards.code, `%${code.replace(/[\\%_]/gu, "\\$&")}%`) : undefined)
+    .where(and(listedAt(giftCards, session.branch.id), code ? ilike(giftCards.code, `%${code.replace(/[\\%_]/gu, "\\$&")}%`) : undefined))
     .orderBy(desc(giftCards.createdAt))
     .limit(2000);
   const day = today();
@@ -437,10 +448,10 @@ export async function listGiftCards(query: string, state?: GiftCardState) {
     .slice(0, 200);
 }
 
-export async function lookUpGiftCard(codeInput: string) {
-  const { db } = await clinicRead("clinic.checkout");
+export async function lookUpGiftCard(codeInput: string, clinicId?: string) {
+  const { db, session } = await clinicRead("clinic.checkout");
   const code = normaliseCardCode(codeInput);
-  const [card] = await db.select().from(giftCards).where(sql`upper(${giftCards.code}) = ${code}`);
+  const [card] = await db.select().from(giftCards).where(and(sql`upper(${giftCards.code}) = ${code}`, listedAt(giftCards, clinicOf(session, clinicId).id)));
   if (!card || card.disabledAt) throw new ClinicError("gift_card_not_found");
   if (card.expiresOn && card.expiresOn < today()) throw new ClinicError("gift_card_expired");
   return { code: card.code, balance: await giftCardBalance(db, card.id) };
@@ -456,7 +467,7 @@ export async function registerGiftCard(input: { code: string; amount: number; ex
       const [card] = await tx
         .insert(giftCards)
         .values({
-          code: normaliseCardCode(input.code), expiresOn: input.expiresOn || null,
+          branchId: session.branch.id, code: normaliseCardCode(input.code), expiresOn: input.expiresOn || null,
           comment: input.comment.trim(), createdBy: session.user.id,
         })
         .onConflictDoNothing()
@@ -475,7 +486,8 @@ export async function registerGiftCard(input: { code: string; amount: number; ex
 export async function setGiftCardDisabled(id: string, disabled: boolean) {
   return clinicWrite(
     "clinic.balance",
-    async (tx) => {
+    async (tx, session) => {
+      await assertKnown(tx, session, giftCards, [id], "gift_card_not_found");
       const [card] = await tx
         .update(giftCards)
         .set({ disabledAt: disabled ? new Date() : null })

@@ -1,10 +1,11 @@
 import "server-only";
 
-import { and, asc, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { getTranslations } from "next-intl/server";
 import { categories, itemOrdering, items, purchaseOrders, suppliers } from "@/db/schema";
 import { can } from "@/lib/auth/permissions";
 import { branchCard } from "@/lib/branches/branches";
+import { listedAt } from "@/lib/branches/separate";
 import { runAlertJob } from "@/lib/alerts/job";
 import { ClinicError } from "@/lib/clinic/errors";
 import { composeMail, deliver, looksLikeEmail, mailSetup } from "@/lib/clinic/mail";
@@ -13,6 +14,7 @@ import {
 } from "@/lib/clinic/ordering";
 import { formatDate } from "@/lib/format/date";
 import { matchesItem } from "@/lib/stock/item-search";
+import { assertKnown, known } from "../branches";
 import { assertMine, clinicRead, clinicWrite, need } from "./write";
 
 /**
@@ -48,8 +50,8 @@ export async function orderChoices(ids: string[] = []) {
   const { db, session } = await clinicRead("clinic.manage");
   const [people, chosen] = await Promise.all([
     db.select({ id: suppliers.id, name: suppliers.name }).from(suppliers)
-      .where(and(eq(suppliers.isActive, true), eq(suppliers.isSystem, false))).orderBy(asc(suppliers.name)),
-    ids.length ? db.select(columns).from(items).where(inArray(items.id, ids)) : Promise.resolve([]),
+      .where(and(eq(suppliers.isActive, true), eq(suppliers.isSystem, false), listedAt(suppliers, session.branch.id))).orderBy(asc(suppliers.name)),
+    ids.length ? db.select(columns).from(items).where(and(inArray(items.id, ids), known(session, items))) : Promise.resolve([]),
   ]);
   const extra = await stockAndLast(db, ids, session.branch.shelfId);
   return { suppliers: people, items: chosen.map((i) => ({ ...i, ...extra(i.id) })) };
@@ -65,7 +67,7 @@ export async function searchOrderItems(query: string) {
   if (text.length < 2) return [];
   const like = `%${text.replace(/[\\%_]/gu, "\\$&")}%`;
   const rows = await db.select(columns).from(items)
-    .where(and(eq(items.status, "active"), or(ilike(items.genericName, like), ilike(items.brandName, like), ilike(items.code, like))))
+    .where(and(eq(items.status, "active"), listedAt(items, session.branch.id), or(ilike(items.genericName, like), ilike(items.brandName, like), ilike(items.code, like))))
     .orderBy(asc(items.genericName)).limit(12);
   const extra = await stockAndLast(db, rows.map((r) => r.id), session.branch.shelfId);
   return rows.map((r) => ({ ...r, ...extra(r.id) }));
@@ -77,23 +79,33 @@ export async function findProducts(query: string) {
   const text = query.trim().slice(0, 120);
   if (text.length < 2) return [];
   const rows = await db.select({ ...columns, code: items.code, packSize: items.packSize }).from(items)
-    .where(and(eq(items.status, "active"), matchesItem(text))).orderBy(asc(sql`lower(${items.genericName})`), asc(items.strength)).limit(12);
+    .where(and(eq(items.status, "active"), listedAt(items, session.branch.id), matchesItem(text))).orderBy(asc(sql`lower(${items.genericName})`), asc(items.strength)).limit(12);
   const extra = await stockAndLast(db, rows.map((r) => r.id), session.branch.shelfId);
   return rows.map((r) => ({ id: r.id, name: r.name, brand: r.brand, code: r.code, unit: r.unit, packSize: r.packSize, onHand: extra(r.id).onHand }));
 }
 
+export const PRODUCT_SORTS = ["name", "code", "category", "stockLow", "stockHigh", "priceLow", "priceHigh"] as const;
+export type ProductSort = (typeof PRODUCT_SORTS)[number];
+
 /** The pharmacy's products as the clinic lists them: what it is, how many are left, what it sells for. */
-export async function listProducts(input: { query?: string; categoryId?: string | null; archived?: boolean; page?: number }) {
+export async function listProducts(input: { query?: string; categoryId?: string | null; archived?: boolean; page?: number; sort?: ProductSort }) {
   const { db, session } = await clinicRead("items.view");
   const size = 50;
   const text = (input.query ?? "").trim().slice(0, 60);
   const where = and(
-    eq(items.status, input.archived ? "archived" : "active"), input.categoryId ? eq(items.categoryId, input.categoryId) : undefined,
+    listedAt(items, session.branch.id), eq(items.status, input.archived ? "archived" : "active"), input.categoryId ? eq(items.categoryId, input.categoryId) : undefined,
     text ? matchesItem(text) : undefined,
   );
+  // The same count `stockAndLast` shows: sellable units on the open clinic's shelf.
+  const onShelf = sql`(select coalesce(sum(b.qty_remaining), 0) from batches b where b.item_id = "items"."id" and b.branch_id = ${session.branch.shelfId} and b.status = 'active')`;
+  const byName = [asc(sql`lower(${items.genericName})`), asc(items.strength), asc(items.code)];
+  const first = {
+    name: [], code: [asc(items.code)], category: [sql`lower(${categories.name}) asc nulls last`],
+    stockLow: [asc(onShelf)], stockHigh: [desc(onShelf)], priceLow: [asc(items.defaultPrice)], priceHigh: [desc(items.defaultPrice)],
+  }[input.sort ?? "name"];
   const [rows, total] = await Promise.all([
     db.select({ ...columns, code: items.code, category: categories.name }).from(items).leftJoin(categories, eq(categories.id, items.categoryId))
-      .where(where).orderBy(asc(sql`lower(${items.genericName})`), asc(items.strength), asc(items.code)).limit(size).offset(((input.page ?? 1) - 1) * size),
+      .where(where).orderBy(...first, ...byName).limit(size).offset(((input.page ?? 1) - 1) * size),
     db.$count(items, where),
   ]);
   const extra = await stockAndLast(db, rows.map((r) => r.id), session.branch.shelfId);
@@ -146,7 +158,7 @@ export async function setOrderPaid(orderId: string, paid: boolean) {
 export async function setItemOrdering(input: { itemId: string; auto: boolean; holdUntil: string | null }) {
   return clinicWrite(
     "clinic.manage",
-    (tx, session) => saveItemOrdering(tx, input, session.user.id),
+    async (tx, session) => { await assertKnown(tx, session, items, [input.itemId], "item_not_found"); return saveItemOrdering(tx, input, session.user.id); },
     () => ({ action: "item_ordering", entityType: "items", entityId: input.itemId, after: { auto: input.auto, holdUntil: input.holdUntil } }),
   );
 }

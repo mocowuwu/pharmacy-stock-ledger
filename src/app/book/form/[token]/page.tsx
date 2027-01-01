@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
-import { formPage } from "@/lib/dal/clinic/portal";
-import { publicClinic } from "@/lib/dal/clinic/public";
+import { clinicOfLink, formPage } from "@/lib/dal/clinic/portal";
 import { DeadLink, Frame, Notice } from "../../_ui/Frame";
 import { LinkForm } from "./LinkForm";
 
@@ -12,7 +11,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function FormLinkPage({ params }: PageProps<"/book/form/[token]">) {
   const { token } = await params;
-  const [t, clinic, page] = [await getTranslations(), await publicClinic(), await formPage(token)];
+  const [t, clinic, page] = [await getTranslations(), await clinicOfLink(token), await formPage(token)];
   const brand = clinic.name ?? t("app.name");
   return (
     <Frame brand={brand} logo={clinic.logo} color={clinic.options.site.color} flush={page != null && !page.done}>

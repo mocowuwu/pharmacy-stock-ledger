@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useTranslations } from "next-intl";
 import { Field, inputClass } from "@/app/(clinic)/_ui/form";
+import { clinicPath } from "@/lib/branches/ids";
 import type { ClinicOptions } from "@/lib/clinic/options";
 import { CopyLine } from "../../../_ui/CopyLine";
 import { CountInput } from "../../../_ui/fields";
@@ -12,10 +13,10 @@ import { PictureField, type Picture } from "../../../_ui/PictureField";
 
 const PRESETS = ["#6d4bc4", "#2f62d9", "#0f766e", "#2f6f4e", "#b0476b", "#a8552b", "#374151"];
 
-export function DesignForm({ site, address, logo }: { site: ClinicOptions["site"]; address: string; logo: Picture | null }) {
+export function DesignForm({ clinic, site, address, logo }: { clinic: string | null; site: ClinicOptions["site"]; address: string; logo: Picture | null }) {
   const t = useTranslations();
   const [size, setSize] = useState({ width: 100, height: 800 });
-  const link = `${address}/book`;
+  const link = `${address}${clinicPath("/book", clinic)}`;
   return (
     <OptionForm section="site" initial={site}>
       {(value, set) => (

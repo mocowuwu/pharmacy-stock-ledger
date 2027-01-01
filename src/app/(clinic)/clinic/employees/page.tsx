@@ -37,7 +37,7 @@ export default async function EmployeesPage({ searchParams }: PageProps<"/clinic
         {clinics.length > 0 && <FilterSelect name="clinic" label={t("clinic.branch.one")} options={[{ value: "", label: t("clinic.branch.all") }, ...clinics.map((c) => ({ value: c.id, label: c.name }))]} />}
       </TitleBar>
       <div className="sm:px-6">
-        <Records
+        <Records find={false}
           columns={[
             { label: t("common.name") }, { label: t("clinic.employee.title") }, ...(clinics.length ? [{ label: t("clinic.branch.one") }] : []), { label: t("clinic.level.level") }, { label: t("clinic.employee.phone") }, { label: t("clinic.employee.email") }, { label: t("clinic.employee.onTheBook") },
           ]}

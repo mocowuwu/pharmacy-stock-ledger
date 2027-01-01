@@ -5,7 +5,8 @@ import { eq } from "drizzle-orm";
 import { cookies, headers } from "next/headers";
 import { z } from "zod";
 import type { Database } from "@/db";
-import { tickets } from "@/db/schema";
+import { clients, tickets } from "@/db/schema";
+import { listedIds } from "@/lib/branches/separate";
 import { cookieSecureFor } from "@/lib/auth/session";
 import { addDay } from "@/lib/attendance/schedule";
 import { ClinicError } from "@/lib/clinic/errors";
@@ -51,24 +52,36 @@ const doorKey = (password: string) => createHash("sha256").update(`door:${passwo
 async function doorOpen(password: string | null) {
   return !password || (await cookies()).get(DOOR)?.value === doorKey(password);
 }
-export async function openDoor(input: unknown) {
+export async function openDoor(input: unknown, at?: unknown) {
   const typed = shaped(z.string().max(60), input);
   await limited("door", 10, 15);
-  const { options } = await openClinic();
+  const { options } = await openClinic(shaped(clinic, at));
   const { password } = options.site;
   if (password && typed.trim() !== password) throw new ClinicError("wrong_password");
   if (password) (await cookies()).set(DOOR, doorKey(password), { httpOnly: true, sameSite: "lax", path: "/book", maxAge: 30 * 86_400, secure: cookieSecureFor((await headers()).get("x-forwarded-proto")) });
 }
 
+/**
+ * While the clinics are one this is one page, which asks where to come once more
+ * than one of them takes bookings. Kept separate, each has a page of its own that
+ * never speaks of another; only an address that names none asks which is meant.
+ */
 export async function bookingPage(wanted?: string) {
-  const clinic = await publicClinic();
-  const { name, phone, logo, options, bookingOn } = clinic;
-  const locked = bookingOn && !(await doorOpen(options.site.password));
-  const look = { name, phone, logo, color: options.site.color, analyticsId: options.site.analyticsId, accounts: options.site.accounts, gifts: options.onlineGifts.enabled, welcome: options.site.welcome, place: clinic.address, home: options.website.published };
+  const first = await publicClinic(wanted);
+  const named = first.own != null && first.own === wanted;
+  const places = first.on && !named && first.own ? await onlineClinics(first.db) : [];
+  const clinic = places.length === 1 ? await publicClinic(places[0].id) : first;
+  const choosing = places.length > 1;
+  const { phone, logo, options, bookingOn } = clinic;
+  const name = choosing ? clinic.business : clinic.name;
+  const locked = bookingOn && !choosing && !(await doorOpen(options.site.password));
+  const look = { own: clinic.own, name, phone, logo, color: options.site.color, analyticsId: options.site.analyticsId, accounts: options.site.accounts, gifts: options.onlineGifts.enabled, welcome: options.site.welcome, place: clinic.address, home: options.website.published };
+  if (choosing) return { ...look, locked, clinics: places, at: null, catalogue: null, me: null };
   if (!bookingOn || locked) return { ...look, locked, clinics: [], at: null, catalogue: null, me: null };
-  const clinics = await onlineClinics(clinic.db);
+  const clinics = (await onlineClinics(clinic.db)).filter((c) => !clinic.own || c.id === clinic.own);
   const at = clinics.find((c) => c.id === wanted) ?? (clinics.length === 1 ? clinics[0] : null);
-  const [catalogue, me] = [at ? await onlineCatalogue(clinic.db, at.id) : null, options.site.accounts ? await whoIs(clinic.db) : null];
+  const [catalogue, who] = [at ? await onlineCatalogue(clinic.db, at.id) : null, options.site.accounts ? await whoIs(clinic.db) : null];
+  const me = who && at && (await listedIds(clinic.db, clients, [who.id], at.id)).size ? who : null;
   // With several to choose between, each says where it is; with one, the page looks as it always has.
   return { ...look, locked, clinics, at: clinics.length > 1 ? at : null, catalogue, me };
 }
@@ -76,11 +89,14 @@ export type BookingLook = Omit<Awaited<ReturnType<typeof bookingPage>>, "catalog
 export type BookingCatalogue = NonNullable<Awaited<ReturnType<typeof bookingPage>>["catalogue"]>;
 
 async function openBooking(chosen: string | null | undefined) {
-  const open = await openClinic();
+  const first = await openClinic(chosen);
+  // Nobody said which, and only one takes bookings: that one.
+  const only = first.own && !chosen ? await onlineClinic(first.db) : null;
+  const open = only ? await openClinic(only.id) : first;
   if (!open.bookingOn) throw new ClinicError("online_off");
   if (!(await doorOpen(open.options.site.password))) throw new ClinicError("wrong_password");
-  const at = await onlineClinic(open.db, chosen);
-  if (!at) throw new ClinicError("clinic_required");
+  const at = await onlineClinic(open.db, chosen ?? only?.id);
+  if (!at || (open.own && open.own !== at.id)) throw new ClinicError("clinic_required");
   return { ...open, at };
 }
 

@@ -17,6 +17,8 @@ import {
   treatmentRecords,
   waitlist,
 } from "@/db/schema";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
+import { assertListed, listedAt } from "@/lib/branches/separate";
 import { today } from "@/lib/format/date";
 import { lockNumberSeries } from "@/lib/stock/numbering";
 import { OPEN_STATUSES } from "./enums";
@@ -106,13 +108,14 @@ function keyDates(list: Array<{ label: string; day: string }>) {
 }
 
 /** A number typed by hand, for a clinic that brings its own card numbers. */
-async function ownNumber(tx: Database, typed: string | null | undefined, clientId: string | null) {
+async function ownNumber(tx: Database, typed: string | null | undefined, client: { branchId: string; id?: string; clientNumber?: string }) {
   const number = typed?.trim().toUpperCase();
   if (!number) return null;
   if (!/^[A-Z0-9][A-Z0-9./-]{0,19}$/u.test(number)) throw new ClinicError("client_number_invalid");
+  if (number === client.clientNumber) return number;
   await lockNumberSeries(tx, "clinic_client", "all");
-  const [taken] = await tx.select({ id: clients.id }).from(clients).where(eq(clients.clientNumber, number));
-  if (taken && taken.id !== clientId) throw new ClinicError("client_number_taken", { number });
+  const taken = await tx.$count(clients, and(eq(clients.clientNumber, number), client.id ? ne(clients.id, client.id) : undefined, listedAt(clients, client.branchId)));
+  if (taken > 0) throw new ClinicError("client_number_taken", { number });
   return number;
 }
 
@@ -140,14 +143,14 @@ async function lockOpenTickets(tx: Database, clientIds: string[]) {
     .for("update");
 }
 
-async function nextClientNumber(tx: Database): Promise<string> {
+async function nextClientNumber(tx: Database, branchId: string): Promise<string> {
   // One series for good, not one per day: a client keeps their number.
   await lockNumberSeries(tx, "clinic_client", "all");
   const [last] = await tx
     .select({ number: clients.clientNumber })
     .from(clients)
     // Numbers typed by hand are not part of the count.
-    .where(sql`${clients.clientNumber} ~ '^P[0-9]{6}$'`)
+    .where(and(sql`${clients.clientNumber} ~ '^P[0-9]{6}$'`, listedAt(clients, branchId)))
     .orderBy(desc(clients.clientNumber))
     .limit(1);
   return `P${String(last ? Number(last.number.slice(1)) + 1 : 1).padStart(6, "0")}`;
@@ -161,22 +164,26 @@ async function nextClientNumber(tx: Database): Promise<string> {
 export async function createClient(
   tx: Database,
   input: ClientInput,
-  options: { actorId: string | null; allowDuplicate?: boolean; source?: "online" | "kiosk" },
+  /** `branchId` is the clinic adding them, whose list they are on. */
+  options: { actorId: string | null; branchId?: string; allowDuplicate?: boolean; source?: "online" | "kiosk" },
 ) {
   const values = parseClient(input);
+  const branchId = options.branchId ?? MAIN_BRANCH_ID;
+  await assertListed(tx, clients, [values.referredBy], branchId, "client_not_found");
   if (values.phone && !options.allowDuplicate) {
     const [twin] = await tx
       .select({ name: clients.firstName, last: clients.lastName, number: clients.clientNumber })
       .from(clients)
-      .where(and(eq(clients.phone, values.phone), isNull(clients.archivedAt)))
+      .where(and(eq(clients.phone, values.phone), isNull(clients.archivedAt), listedAt(clients, branchId)))
       .limit(1);
     if (twin) throw new ClinicError("client_phone_exists", { name: `${twin.name} ${twin.last}`.trim(), number: twin.number });
   }
-  const clientNumber = (await ownNumber(tx, input.clientNumber, null)) ?? (await nextClientNumber(tx));
+  const clientNumber = (await ownNumber(tx, input.clientNumber, { branchId })) ?? (await nextClientNumber(tx, branchId));
   const [client] = await tx
     .insert(clients)
     .values({
       ...values,
+      branchId,
       clientNumber,
       createdBy: options.actorId,
       source: options.actorId ? "staff" : (options.source ?? "online"),
@@ -191,7 +198,9 @@ export async function updateClient(tx: Database, clientId: string, input: Client
   if (values.referredBy === clientId) values.referredBy = null;
   const open = await lockOpenTickets(tx, [clientId]);
   const [before] = await tx.select().from(clients).where(eq(clients.id, clientId)).for("update");
-  const clientNumber = (await ownNumber(tx, input.clientNumber, clientId)) ?? undefined;
+  if (!before) throw new ClinicError("client_not_found");
+  if (values.referredBy !== before.referredBy) await assertListed(tx, clients, [values.referredBy], before.branchId, "client_not_found");
+  const clientNumber = (await ownNumber(tx, input.clientNumber, before)) ?? undefined;
   const [client] = await tx
     .update(clients)
     .set({ ...values, clientNumber, updatedAt: new Date() })
@@ -225,6 +234,8 @@ export async function mergeClients(tx: Database, input: { keepId: string; mergeI
   const keep = rows.find((r) => r.id === input.keepId);
   const gone = rows.find((r) => r.id === input.mergeId);
   if (!keep || !gone || keep.mergedInto || gone.mergedInto) throw new ClinicError("client_not_found");
+  // Two clinics that keep to themselves do not fold their patients together.
+  await assertListed(tx, clients, [gone.id], keep.branchId, "client_not_found");
 
   const running = [await runningMembership(tx, keep.id), await runningMembership(tx, gone.id)];
   // One of them has to be ended by somebody who knows which: the client is
@@ -314,7 +325,8 @@ export function clientMatches(query: string): SQL | undefined {
   );
 }
 
-export async function searchClients(tx: Database, query: string, limit = 12) {
+/** Clients on a clinic's list. */
+export async function searchClients(tx: Database, query: string, branchId: string, limit = 12) {
   const match = clientMatches(query);
   return tx
     .select({
@@ -326,7 +338,7 @@ export async function searchClients(tx: Database, query: string, limit = 12) {
       email: clients.email,
     })
     .from(clients)
-    .where(and(isNull(clients.archivedAt), match))
+    .where(and(isNull(clients.archivedAt), match, listedAt(clients, branchId)))
     .orderBy(asc(sql`lower(${clients.firstName})`), asc(sql`lower(${clients.lastName})`))
     .limit(limit);
 }

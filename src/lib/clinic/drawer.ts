@@ -132,7 +132,7 @@ async function stretch(tx: Database, branchId: string, options: ClinicOptions["d
 
 /** What the drawer should hold, for the person about to count it. */
 export async function drawerNow(tx: Database, branchId: string, span: CountSpan | null = null) {
-  const { drawer } = await loadOptions(tx);
+  const { drawer } = await loadOptions(tx, branchId);
   const { from, to, starting } = await stretch(tx, branchId, drawer, span);
   const money = await drawerMoney(tx, branchId, from, to, drawer);
   return { from, to, starting, money, expected: starting + total(money) };

@@ -16,7 +16,8 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function MyVisitPage({ params }: PageProps<"/book/account/visits/[id]">) {
   const { id } = await params;
-  const [t, clinic, visit] = [await getTranslations(), await publicClinic(), isUuid(id) ? await visitPage({ ticketId: id }) : null];
+  const [t, visit] = [await getTranslations(), isUuid(id) ? await visitPage({ ticketId: id }) : null];
+  const clinic = await publicClinic(visit?.branchId);
   return (
     <Frame brand={clinic.name ?? t("app.name")} logo={clinic.logo} color={clinic.options.site.color} action={<Link href="/book/account" className={plain}>{t("clinic.account.title")}</Link>}>
       {visit ? <VisitCard visit={visit} by={{ ticketId: id }} today={today()} brand={clinic.name ?? t("app.name")} place={clinic.address} phone={clinic.phone} payWords={clinic.options.site.payWords} /> : (

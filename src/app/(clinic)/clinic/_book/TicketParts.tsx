@@ -15,7 +15,10 @@ export function TicketHistory({ log }: { log: TicketDetail["log"] }) {
     <ol className="flex flex-col gap-1.5 text-sm">
       {log.map((entry) => (
         <li key={entry.id} className="flex flex-wrap justify-between gap-x-4 border-b border-rule pb-1.5 last:border-0">
-          <span>{t(`clinic.log.${entry.action}`)}</span>
+          <span>
+            {t(`clinic.log.${entry.action}`)}
+            {entry.detail?.formerNumber && <span className="tabular block text-muted">{t("clinic.log.formerNumber", { number: String(entry.detail.formerNumber) })}</span>}
+          </span>
           <span className="tabular text-muted">{entry.by ?? t("clinic.ticket.byClient")} · {formatDateTime(entry.at, locale)}</span>
         </li>
       ))}

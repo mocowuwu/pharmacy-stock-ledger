@@ -30,7 +30,8 @@ import {
  * there, and how fast it sells is how fast it sells on that shelf. The main
  * clinic's shelf answers for the whole catalogue; any other only for what it has
  * ever kept, or opening a second clinic would raise an "out of stock" for
- * everything the business sells.
+ * everything the business sells. Clinics that are kept separate each answer for
+ * their own products, and for whatever else they have kept.
  */
 
 /** Key for matching a computed alert against a stored one. */
@@ -92,6 +93,7 @@ export async function runAlertJob(
   const itemRows = await db
     .select({
       id: items.id,
+      branchId: items.branchId,
       reorderPoint: items.reorderPoint,
       reorderQty: items.reorderQty,
       status: items.status,
@@ -153,6 +155,7 @@ export async function runAlertJob(
     for (const row of rates) soldAt.set(place(row.branchId, row.itemId), Math.max(0, row.sold));
   }
 
+  const separate = config?.clinicsSeparate ?? false;
   const open = await allBranches(db);
   const everything = open.find((branch) => branch.id === MAIN_BRANCH_ID)?.shelfId ?? MAIN_BRANCH_ID;
   const computed = shelvesOf(open).flatMap((shelfId) => {
@@ -161,7 +164,7 @@ export async function runAlertJob(
     return computeAlerts({
       today: on,
       items: itemRows
-        .filter((item) => shelfId === everything || kept.has(item.id))
+        .filter((item) => (separate ? item.branchId === shelfId : shelfId === everything) || kept.has(item.id))
         .map((i) => ({
           ...i,
           lastSoldOn: lastSoldAt.get(place(shelfId, i.id)) ?? null,
@@ -189,14 +192,14 @@ export async function runAlertJob(
   const existingByKey = new Map(existing.map((row) => [keyOf(row), row]));
   const now = new Date();
 
-  let opened = 0;
-  let refreshed = 0;
+  const fresh: Array<typeof alerts.$inferInsert> = [];
+  const still: Array<{ id: string; severity: string; context: unknown; lapsed: boolean }> = [];
 
   for (const alert of computed) {
     const match = existingByKey.get(keyOf(alert));
 
     if (!match) {
-      await db.insert(alerts).values({
+      fresh.push({
         type: alert.type,
         severity: alert.severity,
         branchId: alert.branchId,
@@ -206,28 +209,34 @@ export async function runAlertJob(
         firstSeenAt: now,
         lastSeenAt: now,
       });
-      opened += 1;
       continue;
     }
 
     // An expired snooze returns the alert to the open list rather than leaving
     // it hidden: snoozing is a delay, not a dismissal.
-    const snoozeLapsed =
+    const lapsed =
       match.status === "snoozed" && match.snoozedUntil !== null && match.snoozedUntil <= now;
-
-    await db
-      .update(alerts)
-      .set({
-        lastSeenAt: now,
-        severity: alert.severity,
-        context: alert.context,
-        ...(snoozeLapsed ? { status: "open" as const, snoozedUntil: null } : {}),
-      })
-      .where(eq(alerts.id, match.id));
-
-    refreshed += 1;
+    still.push({ id: match.id, severity: alert.severity, context: alert.context, lapsed });
     existingByKey.delete(keyOf(alert));
   }
+
+  // One statement each, not one per alert: the clinic's Orders page runs this
+  // job when it opens, and a statement per alert was a round trip and a disk
+  // flush for everything the pharmacy is short of.
+  for (let i = 0; i < fresh.length; i += 500) await db.insert(alerts).values(fresh.slice(i, i + 500));
+  if (still.length > 0) {
+    await db.execute(sql`
+      update alerts a set
+        last_seen_at = ${now.toISOString()}::timestamptz,
+        severity = s.severity::alert_severity,
+        context = s.context,
+        status = case when s.lapsed then 'open'::alert_status else a.status end,
+        snoozed_until = case when s.lapsed then null else a.snoozed_until end
+      from jsonb_to_recordset(${JSON.stringify(still)}::jsonb) as s(id uuid, severity text, context jsonb, lapsed boolean)
+      where a.id = s.id`);
+  }
+  const opened = fresh.length;
+  const refreshed = still.length;
 
   // Whatever is left was true yesterday and is not true now. Resolving is
   // automatic: receive stock and the out-of-stock alert closes itself, with the

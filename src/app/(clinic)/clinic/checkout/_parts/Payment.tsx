@@ -20,8 +20,10 @@ import { CheckoutBody } from "./Frame";
 import { Sum } from "./Summary";
 
 /** Step 2: how it is paid, who gets a tip, and closing. For one ticket or several. */
-export function Payment({ ticketIds, payerClientId, bill, total, paid, people, employees, options, tipOffer, servicesTotal, balance, hasClient, onBack, onPaid }: {
+export function Payment({ ticketIds, clinicId, payerClientId, bill, total, paid, people, employees, options, tipOffer, servicesTotal, balance, hasClient, onBack, onPaid }: {
   ticketIds: string[];
+  /** Where the ticket is: a gift card is looked up on that clinic's list. */
+  clinicId: string;
   payerClientId: string | null;
   /** The order summary above the totals. */
   bill: ReactNode;
@@ -161,7 +163,7 @@ export function Payment({ ticketIds, payerClientId, bill, total, paid, people, e
             <button
               type="button" className={outline} disabled={busy || !code.trim()}
               onClick={() => start(async () => {
-                const result = await giftCardLookupAction(code);
+                const result = await giftCardLookupAction(code, clinicId);
                 if (!result.ok) return setFailure(result);
                 setFailure(null); setCard(result.data); setAmount(Math.min(result.data.balance, owed));
               })}

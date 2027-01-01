@@ -321,7 +321,7 @@ describe("loyalty points", () => {
   it("are earned on spend, given for a referral, spent, and undone by a void", async () => {
     await inTx((tx) => saveOptions(tx, "loyalty", {
       enabled: true, servicePer: 10_000, servicePoints: 1, productPer: 0, productPoints: 0, referralPoints: 5,
-    }, c.ownerId));
+    }, c.ownerId, MAIN_BRANCH_ID));
     const service = await c.service({ price: 100_000 });
     const client = await c.client("Citra");
     const friend = await inTx((tx) => createClient(tx, { firstName: "Teman", referredBy: client.id }, { actorId: c.ownerId }));
@@ -343,7 +343,7 @@ describe("loyalty points", () => {
     await undo(first.id);
     expect(await pointsBalance(ex(), client.id)).toBe(5);
     expect((await db.select().from(loyaltyEntries).where(eq(loyaltyEntries.clientId, client.id))).length).toBe(5);
-    await inTx((tx) => saveOptions(tx, "loyalty", { enabled: false }, c.ownerId));
+    await inTx((tx) => saveOptions(tx, "loyalty", { enabled: false }, c.ownerId, MAIN_BRANCH_ID));
   });
 });
 
@@ -473,7 +473,7 @@ describe("gift card options", () => {
     const spend = await desk(null, [did(service.id)]);
     await pay(spend.id, 100_000, { tender: "gift_card", giftCardCode: "GIFT0001" });
     expect(await refusal(desk(null, [card(50_000)]))).toBe("gift_card_code_taken");
-    await inTx((tx) => saveOptions(tx, "giftCards", { allowResell: true, autoExpiryMonths: 6 }, c.ownerId));
+    await inTx((tx) => saveOptions(tx, "giftCards", { allowResell: true, autoExpiryMonths: 6 }, c.ownerId, MAIN_BRANCH_ID));
     const second = await desk(null, [card(50_000)]);
     await pay(second.id, 50_000);
     const [row] = await db.select().from(giftCards).where(eq(giftCards.code, "GIFT0001"));
@@ -483,7 +483,7 @@ describe("gift card options", () => {
     const [after] = await db.select().from(giftCards).where(eq(giftCards.id, row.id));
     expect([await giftCardBalance(ex(), row.id), after.disabledAt]).toEqual([0, null]);
     expect(await refusal(undo(first.id))).toBe("gift_card_used");
-    await inTx((tx) => saveOptions(tx, "giftCards", { requireExpiry: true }, c.ownerId));
+    await inTx((tx) => saveOptions(tx, "giftCards", { requireExpiry: true }, c.ownerId, MAIN_BRANCH_ID));
     expect(await refusal(desk(null, [{ ...card(1_000), code: "GIFT0002" } as ExtraLine]))).toBe("gift_card_expiry_required");
     await db.update(clinicSettings).set({ options: {} });
   });
@@ -496,11 +496,11 @@ describe("PPN and the clinic's own taxes on a ticket", () => {
     const service = await c.service({ price: 100_000, taxable: true });
     const { saveTax } = await import("@/lib/clinic/taxes");
     const { serviceTaxes } = await import("@/db/schema");
-    const levy = await inTx((tx) => saveTax(tx, { name: "Service", rateBps: 500 }));
+    const levy = await inTx((tx) => saveTax(tx, { name: "Service", rateBps: 500 }, MAIN_BRANCH_ID));
     await db.insert(serviceTaxes).values({ serviceId: service.id, taxId: levy.id });
     const t = await desk(null, [did(service.id, { discount: 10_000 })]);
     expect([t.tax, t.extraTax, t.total]).toEqual([9_900, 4_500, 104_400]);
-    await inTx((tx) => saveTax(tx, { id: levy.id, name: "Service", rateBps: 2_000 }));
+    await inTx((tx) => saveTax(tx, { id: levy.id, name: "Service", rateBps: 2_000 }, MAIN_BRANCH_ID));
     await pay(t.id, 104_400);
     const [row] = await db.select().from(tickets).where(eq(tickets.id, t.id));
     expect(row).toMatchObject({ extraTax: 4_500, servicesTax: 9_900, total: 104_400 });

@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createSupplier, updateSupplier } from "@/lib/dal/catalogue";
 import { PermissionError } from "@/lib/dal/session";
+import { ClinicError } from "@/lib/clinic/errors";
 import { supplierInput } from "@/lib/catalogue/validation";
 
 export type SupplierFormState = {
@@ -32,6 +33,7 @@ export async function saveSupplier(
     else await createSupplier(parsed.data);
   } catch (error) {
     if (error instanceof PermissionError) return { formError: "not_allowed" };
+    if (error instanceof ClinicError) return { formError: error.code };
     console.error(error);
     return { formError: "unknown" };
   }

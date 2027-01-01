@@ -22,6 +22,7 @@ import { revokeAllSessions } from "@/lib/auth/session";
 import { isValidUsername, normaliseUsername } from "@/lib/accounts/rules";
 import { can, type Grant, type Permission } from "@/lib/auth/permissions";
 import { clinicsWithHeadcount, dayBoard, periodReport } from "@/lib/attendance/board";
+import { suggestStaff } from "@/lib/attendance/match";
 import { formatClock, parseClock } from "@/lib/attendance/schedule";
 import {
   AttendanceRefusal,
@@ -367,7 +368,11 @@ function choosePassword(chosen: string, username: string, mustChange: boolean) {
   return { password: chosen, mustChange, generated: false };
 }
 
-export async function createAttendee(input: AttendeeInput & { password: string; mustChange: boolean }) {
+/**
+ * Every new account is on the staff list from the start: as the staff member
+ * `staff` names, or else as a new one.
+ */
+export async function createAttendee(input: AttendeeInput & { password: string; mustChange: boolean; staff?: string }) {
   const session = await assertPermission("attendance.manage");
   const db = await getDb();
   const values = await parseAttendee(input);
@@ -378,6 +383,9 @@ export async function createAttendee(input: AttendeeInput & { password: string; 
     .limit(1);
   if (taken) throw new AttendanceFormError("username_taken", "username");
   const chosen = choosePassword(input.password, values.username, input.mustChange);
+  const staff = input.staff ?? "";
+  // Refused before the account exists, or its password would be lost with the error.
+  if (staff && !(await linkChoices()).some((c) => c.id === staff)) throw new AttendanceFormError("employee_taken", "staff");
 
   const created = await db.transaction(async (tx) => {
     const [user] = await tx
@@ -399,6 +407,11 @@ export async function createAttendee(input: AttendeeInput & { password: string; 
       graceMinutes: values.graceMinutes,
       createdBy: session.user.id,
     });
+    // The clinic's schedule cannot hold a shift past midnight: somebody at such a place waits on the locations list.
+    const week = await weekFor(tx as unknown as typeof db, values.clinicId, user.id);
+    if (!staff && !Object.values(week).some((slot) => slot && slot.end <= slot.start)) {
+      await putOnStaff(tx as unknown as typeof db, user.id, values.fullName, session.user.id);
+    }
     return user;
   });
 
@@ -411,6 +424,7 @@ export async function createAttendee(input: AttendeeInput & { password: string; 
     // Never the password, here or anywhere.
     after: { ...values, passwordChosenByOwner: !chosen.generated, mustChangePassword: chosen.mustChange },
   });
+  if (staff) await setAttendeeEmployee(created.id, staff);
   return { userId: created.id, temporaryPassword: chosen.generated ? chosen.password : null };
 }
 
@@ -786,6 +800,17 @@ export async function attendanceLinks() {
     .leftJoin(clinicEmployees, eq(clinicEmployees.userId, attendanceProfiles.employeeId));
 }
 
+/** Attendance accounts still in use that are nobody on the staff list, each with who they probably are. */
+export async function unlinkedAttendees() {
+  await assertPermission("attendance.view");
+  const [people, links, choices] = [await listAttendees(), await attendanceLinks(), await linkChoices()];
+  const linked = new Set(links.filter((l) => l.employeeId).map((l) => l.userId));
+  // Without a clinic there is no profile to hold the link; their settings give them one first.
+  const open = people.filter((p) => p.status === "active" && p.clinicId && !linked.has(p.id));
+  const suggested = suggestStaff(open, choices);
+  return { people: open.map((p) => ({ id: p.id, fullName: p.fullName, username: p.username, suggested: suggested.get(p.id) ?? "" })), choices };
+}
+
 export async function setAttendeeEmployee(attendeeId: string, employeeId: string | null) {
   const session = await assertPermission("attendance.manage");
   const db = await getDb();
@@ -810,37 +835,40 @@ export async function setAttendeeEmployee(attendeeId: string, employeeId: string
 }
 
 /**
- * Puts somebody who only had an attendance account on the staff list, so their
- * hours are paid. The week they had here becomes their clinic schedule.
+ * Makes an attendance account its own staff member, so its hours are paid. The
+ * week it had in attendance becomes the clinic schedule.
  */
+async function putOnStaff(tx: Awaited<ReturnType<typeof getDb>>, attendeeId: string, fullName: string, actorId: string) {
+  const [profile] = await tx
+    .select({ employeeId: attendanceProfiles.employeeId, clinicId: attendanceProfiles.clinicId, branchId: attendanceClinics.branchId })
+    .from(attendanceProfiles)
+    .innerJoin(attendanceClinics, eq(attendanceClinics.id, attendanceProfiles.clinicId))
+    .where(eq(attendanceProfiles.userId, attendeeId));
+  if (!profile || profile.employeeId) throw new AttendanceFormError("not_found");
+  const branchId = profile.branchId ?? MAIN_BRANCH_ID;
+  const [added] = await tx
+    .insert(clinicEmployees)
+    .values({ userId: attendeeId, displayName: fullName, branchId, onBook: false, onSite: false, onlineBookable: false, createdBy: actorId })
+    .onConflictDoNothing()
+    .returning({ id: clinicEmployees.userId });
+  if (added) {
+    const week = await weekFor(tx, profile.clinicId, attendeeId);
+    const rows = Object.entries(week).flatMap(([weekday, slot]) =>
+      // The clinic's schedule ends on the day it starts.
+      slot && slot.end > slot.start ? [{ userId: attendeeId, weekday: Number(weekday), startMinute: slot.start, endMinute: slot.end }] : [],
+    );
+    if (rows.length > 0) await tx.insert(clinicShifts).values(rows);
+  }
+  await tx.update(attendanceProfiles).set({ employeeId: attendeeId, updatedAt: new Date() }).where(eq(attendanceProfiles.userId, attendeeId));
+}
+
+/** For an account that was taken off the staff list, or left for a person to decide. */
 export async function addAttendeeToStaff(attendeeId: string) {
   const session = await assertPermission("attendance.manage");
   assertMay(session, "clinic.manage");
   const db = await getDb();
   const user = await requireAttendee(attendeeId);
-  await db.transaction(async (tx) => {
-    const [profile] = await tx
-      .select({ employeeId: attendanceProfiles.employeeId, clinicId: attendanceProfiles.clinicId, branchId: attendanceClinics.branchId })
-      .from(attendanceProfiles)
-      .innerJoin(attendanceClinics, eq(attendanceClinics.id, attendanceProfiles.clinicId))
-      .where(eq(attendanceProfiles.userId, attendeeId));
-    if (!profile || profile.employeeId) throw new AttendanceFormError("not_found");
-    const branchId = profile.branchId ?? MAIN_BRANCH_ID;
-    const [added] = await tx
-      .insert(clinicEmployees)
-      .values({ userId: attendeeId, displayName: user.fullName, branchId, onBook: false, onSite: false, onlineBookable: false, createdBy: session.user.id })
-      .onConflictDoNothing()
-      .returning({ id: clinicEmployees.userId });
-    if (added) {
-      const week = await weekFor(tx as unknown as typeof db, profile.clinicId, attendeeId);
-      const rows = Object.entries(week).flatMap(([weekday, slot]) =>
-        // The clinic's schedule ends on the day it starts.
-        slot && slot.end > slot.start ? [{ userId: attendeeId, weekday: Number(weekday), startMinute: slot.start, endMinute: slot.end }] : [],
-      );
-      if (rows.length > 0) await tx.insert(clinicShifts).values(rows);
-    }
-    await tx.update(attendanceProfiles).set({ employeeId: attendeeId, updatedAt: new Date() }).where(eq(attendanceProfiles.userId, attendeeId));
-  });
+  await db.transaction((tx) => putOnStaff(tx as unknown as typeof db, attendeeId, user.fullName, session.user.id));
   await recordAudit({
     userId: session.user.id, actorLabel: session.user.username, action: "attendance.added_to_staff",
     entityType: "users", entityId: attendeeId, after: { fullName: user.fullName },

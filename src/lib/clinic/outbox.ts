@@ -1,12 +1,12 @@
 import { and, asc, eq, lte, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
-import { messages, settings, tickets } from "@/db/schema";
+import { clients, messages, settings, tickets } from "@/db/schema";
 import { adoptPharmacyTimezone } from "@/lib/format/date";
 import { writeLog } from "./book";
 import { runCampaigns } from "./campaigns";
 import { ClinicError } from "./errors";
 import { createLink, LINK_PATH } from "./links";
-import { composeMail, deliver, mailSetup, type MailSetup } from "./mail";
+import { composeMail, deliver, mailSetup, mailSetupOf, type MailSetup } from "./mail";
 import { queueReminders, queueReviews, skipStale } from "./messages";
 import { whatsappLink } from "./phone";
 import { toPlain } from "./words";
@@ -35,6 +35,18 @@ async function withLinks(db: Database, row: Row, site: string | null): Promise<s
   return text;
 }
 
+/**
+ * The clinic a message speaks for: the one the visit is at, or the one that wrote
+ * it, or the client's own. So a reply goes to the right desk, and a link opens the
+ * right site.
+ */
+async function senderOf(db: Database, row: Row): Promise<MailSetup> {
+  const [visit] = row.ticketId ? await db.select({ at: tickets.branchId }).from(tickets).where(eq(tickets.id, row.ticketId)) : [];
+  if (visit) return mailSetup(db, visit.at);
+  const [client] = !row.branchId && row.clientId ? await db.select({ at: clients.branchId }).from(clients).where(eq(clients.id, row.clientId)) : [];
+  return mailSetupOf(db, row.branchId ?? client?.at);
+}
+
 async function finish(db: Database, row: Row, actorId: string | null) {
   await db.update(messages).set({ status: "sent", sentAt: new Date(), sentBy: actorId, error: null }).where(eq(messages.id, row.id));
   if (row.ticketId) await writeLog(db, row.ticketId, actorId, "message_sent", { kind: row.kind, channel: row.channel });
@@ -50,12 +62,10 @@ export async function sendEmail(db: Database, id: string, setup: MailSetup, acto
     .returning();
   if (!row) return "gone";
   try {
-    const text = await withLinks(db, row, setup.site);
-    // Signed by the clinic the message is about, so a reply goes to the right desk.
-    const [visit] = row.ticketId ? await db.select({ at: tickets.branchId }).from(tickets).where(eq(tickets.id, row.ticketId)) : [];
-    const from = visit ? await mailSetup(db, visit.at) : setup;
+    const from = await senderOf(db, row);
+    const text = await withLinks(db, row, from.site);
     const footer = [from.clinic, from.address, from.phone].filter(Boolean).join(" · ");
-    const result = await deliver(setup, await composeMail(db, setup, { to: row.recipient, subject: row.subject || setup.brand, text, footer }));
+    const result = await deliver(from, await composeMail(db, from, { to: row.recipient, subject: row.subject || from.brand, text, footer }));
     if (result === "demo") {
       await db.update(messages).set({ status: "skipped", error: "demo" }).where(eq(messages.id, id));
       return "demo";
@@ -77,8 +87,7 @@ export async function sendEmail(db: Database, id: string, setup: MailSetup, acto
 export async function openWhatsApp(tx: Database, id: string, actorId: string): Promise<string> {
   const [row] = await tx.select().from(messages).where(eq(messages.id, id)).for("update");
   if (!row || row.channel !== "whatsapp" || row.status !== "queued") throw new ClinicError("message_gone");
-  const setup = await mailSetup(tx);
-  const text = toPlain(await withLinks(tx, row, setup.site), "whatsapp");
+  const text = toPlain(await withLinks(tx, row, (await senderOf(tx, row)).site), "whatsapp");
   await finish(tx, row, actorId);
   return whatsappLink(row.recipient, text);
 }

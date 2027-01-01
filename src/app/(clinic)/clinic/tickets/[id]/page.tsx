@@ -56,9 +56,9 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/c
   const sending = await sendingState();
   const [refunds, options, choices, look, paper] = await Promise.all([
     mayRefund ? readRefunds(id) : null,
-    readClinicOptions(),
+    readClinicOptions(ticket.branchId),
     mayCorrect ? bookingChoices(ticket.branchId) : null,
-    clinicLook(),
+    clinicLook(ticket.branchId),
     paperOf(ticket.branchId),
   ]);
   const line = "flex justify-between gap-3";

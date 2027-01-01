@@ -20,7 +20,8 @@ export default async function EditProductPage({ params }: PageProps<"/clinic/pro
   const session = await requirePermission("items.edit");
   const { id } = await params;
   if (!isUuid(id)) notFound();
-  const [t, item, categories, settings] = [await getTranslations(), await getItem(id), await listCategories(), await getSettings()];
+  const product = await getItem(id);
+  const [t, item, categories, settings] = [await getTranslations(), product, await listCategories(product ?? undefined), await getSettings()];
   if (!item) notFound();
   const text = (value: number | null) => (value == null ? "" : String(value));
   return (

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, useTransition, type Component
 import { useTranslations } from "next-intl";
 import { Field, inputClass } from "@/app/(clinic)/_ui/form";
 import { formatClock } from "@/lib/attendance/schedule";
+import { clinicPath } from "@/lib/branches/ids";
 import type { BookingCatalogue, BookingLook } from "@/lib/dal/clinic/online";
 import { formatMoney } from "@/lib/format/money";
 import type { Failure } from "@/app/(clinic)/clinic/result";
@@ -21,7 +22,9 @@ type Step = "services" | "time" | "details" | "done";
 /** Four short screens for someone who has never seen the app and never will again. */
 export function BookingFlow({ catalogue, brand, look, service }: { catalogue: BookingCatalogue; brand: string; look: BookingLook; service: string | null }) {
   const t = useTranslations();
-  const { me, at } = look;
+  const { me, at, own } = look;
+  const clinic = at?.id ?? own;
+  const account = clinicPath("/book/account", own);
   const phone = at?.phone ?? look.phone;
   const place = <PlaceCard name={at?.name ?? brand} address={at ? at.address : look.place} />;
   const [step, setStep] = useState<Step>("services");
@@ -60,7 +63,7 @@ export function BookingFlow({ catalogue, brand, look, service }: { catalogue: Bo
 
   const send = () =>
     start(async () => {
-      const result = await sendBookingAction({ clinic: at?.id, day: slot!.day, minute: slot!.minute, choices, client, notes, address: catalogue.askAddress ? address : null, acceptPolicy: agreed });
+      const result = await sendBookingAction({ clinic, day: slot!.day, minute: slot!.minute, choices, client, notes, address: catalogue.askAddress ? address : null, acceptPolicy: agreed });
       if (result.ok) { setSent(result.data); setFailure(null); setStep("done"); return; }
       setFailure(result);
       if (result.code === "slot_taken") { setSlot(null); setStep("time"); }
@@ -106,8 +109,8 @@ export function BookingFlow({ catalogue, brand, look, service }: { catalogue: Bo
         {place}
         {sent.meetingUrl && <a href={sent.meetingUrl} target="_blank" rel="noreferrer" className={outline}><Icon name="video" size={20} />{t("clinic.public.videoLink")}</a>}
         {deposit > 0 && <Deposit amount={deposit} words={catalogue.payWords} number={sent.number} />}
-        {look.accounts && !me && <MakeAccount email={client.email} />}
-        {me && <Link href="/book/account" className={outline}>{t("clinic.account.title")}</Link>}
+        {look.accounts && !me && <MakeAccount email={client.email} clinic={own} />}
+        {me && <Link href={account} className={outline}>{t("clinic.account.title")}</Link>}
         <button type="button" className={plain} onClick={() => { setPicked([]); setSlot(null); setSent(null); setNotes(""); setAgreed(false); setStep("services"); }}>{t("clinic.public.another")}</button>
         {phone && <p className="text-center text-sm text-muted">{t("clinic.public.contact", { phone })}</p>}
       </div>
@@ -120,7 +123,7 @@ export function BookingFlow({ catalogue, brand, look, service }: { catalogue: Bo
         {heading(t("clinic.public.selectTime"), "services")}
         <Refusal failure={failure} />
         <Times
-          firstDay={catalogue.firstDay} lastDay={catalogue.lastDay} asked={asked} clinic={at?.id ?? null} value={slot} who={who} onPick={(s) => { setSlot(s); setFailure(null); }}
+          firstDay={catalogue.firstDay} lastDay={catalogue.lastDay} asked={asked} clinic={clinic} value={slot} who={who} onPick={(s) => { setSlot(s); setFailure(null); }}
           staff={able.length > 1 || employee ? { options: able, value: employee, onChange: (id) => { setEmployee(id); setSlot(null); } } : undefined}
         />
         {foot(t("clinic.public.toReview"), slot != null, () => setStep("details"))}
@@ -185,7 +188,7 @@ export function BookingFlow({ catalogue, brand, look, service }: { catalogue: Bo
       {look.accounts && (
         <div className="mt-4 flex items-center justify-between gap-3 bg-accent-soft px-4 py-3">
           <p className="min-w-0 text-sm"><span className="block font-semibold">{t(me ? "clinic.public.welcomeTitle" : "clinic.public.haveAccount")}</span>{t(me ? "clinic.public.welcomeHint" : "clinic.public.haveAccountHint")}</p>
-          <Link href="/book/account" className={primary}>{t(me ? "clinic.public.myProfile" : "clinic.account.signIn")}</Link>
+          <Link href={account} className={primary}>{t(me ? "clinic.public.myProfile" : "clinic.account.signIn")}</Link>
         </div>
       )}
       {look.welcome && <p className="mt-4 whitespace-pre-line">{look.welcome}</p>}
@@ -263,7 +266,7 @@ function Deposit({ amount, words, number }: { amount: number; words: string | nu
 }
 
 /** Offered after booking. The answer is the same for everybody, so it says nothing about who is already a client. */
-function MakeAccount({ email: known }: { email: string }) {
+function MakeAccount({ email: known, clinic }: { email: string; clinic: string | null }) {
   const t = useTranslations();
   const [email, setEmail] = useState(known);
   const [done, setDone] = useState(false);
@@ -271,7 +274,7 @@ function MakeAccount({ email: known }: { email: string }) {
   const [busy, start] = useTransition();
   if (done) return <p role="status" className="rounded-xl bg-accent-soft p-4 text-sm">{t("clinic.account.linkSent")}</p>;
   return (
-    <form className={`${card} p-4`} onSubmit={(e) => { e.preventDefault(); start(async () => { const r = await accountLinkAction(email); if (r.ok) setDone(true); else setFailure(r); }); }}>
+    <form className={`${card} p-4`} onSubmit={(e) => { e.preventDefault(); start(async () => { const r = await accountLinkAction(email, clinic); if (r.ok) setDone(true); else setFailure(r); }); }}>
       <p className="font-semibold">{t("clinic.account.make")}</p>
       <p className="mt-1 mb-3 text-sm text-muted">{t("clinic.account.makeHint")}</p>
       <Field label={t("clinic.client.email")}><input type="email" required value={email} maxLength={200} autoComplete="email" onChange={(e) => setEmail(e.target.value)} className={inputClass} /></Field>

@@ -8,6 +8,7 @@ import {
   type CountSpan, type DrawerEntryInput, type ExpenseInput,
 } from "@/lib/clinic/drawer";
 import { loadOptions } from "@/lib/clinic/options";
+import { happenedAt, staffListedAt } from "@/lib/branches/separate";
 import { pharmacyTimezone } from "@/lib/format/date";
 import { assertMine, clinicRead, clinicWrite } from "./write";
 
@@ -32,7 +33,7 @@ export async function readDrawer() {
         comment: drawerEntries.comment, createdAt: drawerEntries.createdAt, voidedAt: drawerEntries.voidedAt, by: users.fullName,
       })
       .from(drawerEntries).innerJoin(users, eq(users.id, drawerEntries.createdBy)).where(eq(drawerEntries.branchId, session.branch.id)).orderBy(desc(drawerEntries.createdAt)).limit(200),
-    await loadOptions(db),
+    await loadOptions(db, session.branch.id),
   ];
   const last = counts.find((c) => c.voidedAt == null)?.id ?? null;
   return {
@@ -84,7 +85,8 @@ export async function undoCashMove(id: string) {
 export type TipFilter = { from: string; to: string; kind?: "direct" | "withheld"; employeeId?: string; settled?: boolean };
 
 export async function listTips(filter: TipFilter) {
-  const { db } = await clinicRead("clinic.payroll");
+  const { db, session } = await clinicRead("clinic.payroll");
+  const here = session.branch.id;
   const local = sql`(${ticketTips.createdAt} at time zone ${pharmacyTimezone()})::date`;
   const rows = await db
     .select({
@@ -96,14 +98,14 @@ export async function listTips(filter: TipFilter) {
     .innerJoin(tickets, eq(tickets.id, ticketTips.ticketId))
     .innerJoin(clinicEmployees, eq(clinicEmployees.userId, ticketTips.employeeId))
     .where(and(
-      isNull(ticketTips.removedAt), eq(tickets.status, "closed"), sql`${local} between ${filter.from}::date and ${filter.to}::date`,
+      isNull(ticketTips.removedAt), eq(tickets.status, "closed"), happenedAt(tickets.branchId, here), sql`${local} between ${filter.from}::date and ${filter.to}::date`,
       filter.kind ? eq(ticketTips.kind, filter.kind) : undefined,
       filter.employeeId ? eq(ticketTips.employeeId, filter.employeeId) : undefined,
       filter.settled == null ? undefined : filter.settled ? isNotNull(ticketTips.settledAt) : and(isNull(ticketTips.settledAt), eq(ticketTips.kind, "withheld")),
     ))
     .orderBy(desc(ticketTips.createdAt))
     .limit(500);
-  const people = await db.select({ id: clinicEmployees.userId, name: clinicEmployees.displayName }).from(clinicEmployees).orderBy(asc(clinicEmployees.displayName));
+  const people = await db.select({ id: clinicEmployees.userId, name: clinicEmployees.displayName }).from(clinicEmployees).where(staffListedAt(here)).orderBy(asc(clinicEmployees.displayName));
   return { rows, people };
 }
 
@@ -129,7 +131,7 @@ export async function listExpenses(filter: { from: string; to: string; category?
     .where(and(eq(expenses.branchId, session.branch.id), gte(expenses.day, filter.from), lte(expenses.day, filter.to), filter.category ? eq(expenses.category, filter.category) : undefined))
     .orderBy(desc(expenses.day), desc(expenses.createdAt))
     .limit(500);
-  const words = await db.selectDistinct({ category: expenses.category, vendor: expenses.vendor }).from(expenses).where(isNull(expenses.voidedAt));
+  const words = await db.selectDistinct({ category: expenses.category, vendor: expenses.vendor }).from(expenses).where(and(isNull(expenses.voidedAt), happenedAt(expenses.branchId, session.branch.id)));
   const unique = (list: Array<string | null>) => [...new Set(list.filter((w) => w != null))].sort((a, b) => a.localeCompare(b));
   return { rows, categories: unique(words.map((w) => w.category)), vendors: unique(words.map((w) => w.vendor)) };
 }

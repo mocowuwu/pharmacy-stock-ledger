@@ -57,7 +57,7 @@ export default async function AppointmentListPage({ searchParams }: PageProps<"/
         {!blocks && rows.length === 0 && <p className="p-10 text-center text-sm text-muted italic">{t("clinic.list.empty")}</p>}
         {days.map((day) => (
           <section key={day} className="mb-6 break-inside-avoid-page">
-            <h2 className="px-3 pb-1 text-[0.9375rem] text-accent"><Link href={`/clinic?day=${day}`} className="hover:underline">{longDay(day, locale)}</Link></h2>
+            <h2 className="px-3 pb-1 text-[0.9375rem] text-accent"><Link prefetch={false} href={`/clinic?day=${day}`} className="hover:underline">{longDay(day, locale)}</Link></h2>
             <Records
               columns={[{ label: t("clinic.client.one") }, { label: t("clinic.book.at") }, { label: t("clinic.nav.services") }, { label: t("clinic.book.with") }, { label: t("clinic.client.phone") }, { label: t("common.status") }]}
               empty=""

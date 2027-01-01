@@ -373,7 +373,12 @@
     "transfer_clinic": "Pilih lokasi yang masih dipakai.",
     "branch_not_found": "Lokasi tidak ditemukan.",
     "branch_not_yours": "Anda tidak ditugaskan di lokasi itu.",
-    "branch_not_chosen": "Pilih lokasi dulu."
+    "branch_not_chosen": "Pilih lokasi dulu.",
+    "transfer_separate": "Lokasi sedang dipisahkan, jadi stok tidak bisa dikirim antarlokasi.",
+    "barcode_taken": "Barcode ini sudah dipakai barang lain.",
+    "name_taken": "Nama itu sudah ada di daftar.",
+    "category_not_found": "Kategori itu tidak ada di daftar. Pilih yang lain.",
+    "supplier_required": "Pilih pemasok dari daftar."
   },
   "itemsImport": {
     "title": "Impor Katalog",
@@ -772,6 +777,14 @@
       "none": "Belum ada staf yang diatur untuk kehadiran."
     },
     "appointmentsNone": "Tidak ada janji temu hari ini.",
+    "birthdays": {
+      "window": "Pasien dan staf, {days} hari ke depan",
+      "none": "Belum ada ulang tahun dalam waktu dekat.",
+      "today": "Hari ini",
+      "tomorrow": "Besok",
+      "staff": "Staf",
+      "turns": "ke-{age}"
+    },
     "customize": "Sesuaikan"
   },
   "returns": {
@@ -3062,7 +3075,18 @@
               "4": "Pindah ke lokasi itu dari menu di bawah nama Anda, lalu tambahkan ruangan, jam buka, dan stok pertamanya."
             },
             "tip": "Layanan tersedia di semua lokasi sampai Anda mencentang lokasi di Tersedia Di pada layanan itu.",
-            "warn": "Pasien, harga, stok minimum, voucher, dan akun sama di semua lokasi. Yang terpisah hanya kejadian di tiap lokasi."
+            "warn": "Pasien, harga, stok minimum, voucher, dan akun sama di semua lokasi, kecuali lokasinya Anda pisahkan."
+          },
+          "separate": {
+            "title": "Memisahkan lokasi",
+            "steps": {
+              "1": "Pemilik membuka Pengaturan, Lokasi, lalu menekan Pisahkan. Baca apa yang berubah, lalu setujui.",
+              "2": "Pindah ke lokasi lain dari menu di bawah nama Anda.",
+              "3": "Masukkan pasien, layanan, dan produknya sendiri lewat Pengaturan, Impor. Semuanya hanya masuk ke lokasi itu.",
+              "4": "Periksa Pengaturan di sana: jam buka, pesan, booking online, dan situs web kini milik lokasi itu sendiri."
+            },
+            "tip": "Yang sudah pernah dipakai di kedua lokasi tetap ada di kedua daftar, jadi tidak ada riwayat yang hilang. Akun masuk, PPN, dan akun email tetap dipakai bersama.",
+            "warn": "Terima dulu stok yang masih di jalan antarlokasi. Setelah dipisahkan, stok tidak bisa dikirim lagi."
           }
         }
       },
@@ -3643,6 +3667,8 @@
       "clinic_visitsHint": "Tiket, tidak hadir, dan pembatalan.",
       "appointments_today": "Janji temu hari ini",
       "appointments_todayHint": "Siapa yang dijadwalkan hari ini, berurutan.",
+      "birthdays": "Ulang tahun terdekat",
+      "birthdaysHint": "Pasien dan staf yang berulang tahun dalam dua minggu ke depan.",
       "attendance_today": "Kehadiran hari ini",
       "attendance_todayHint": "Siapa yang sudah masuk, terlambat, atau belum datang."
     }
@@ -4151,6 +4177,19 @@
       "save": "Simpan",
       "add": "Tambahkan ke Staf",
       "addHelp": "Membuat data staf dengan nama ini. Jadwal mingguannya di sini menjadi jadwal kliniknya."
+    },
+    "connect": {
+      "title": "{count, plural, other {# akun}} belum ada di daftar staf",
+      "help": "Absensinya belum digaji sampai tiap akun dihubungkan ke staf. Tidak ada yang berubah sebelum Anda menekan Hubungkan.",
+      "sameName": "nama yang sama ditemukan",
+      "later": "Nanti saja",
+      "addNew": "Tambahkan ke daftar staf",
+      "save": "Hubungkan",
+      "chip": "Belum di daftar staf",
+      "newHint": "Staf baru, kecuali orang ini sudah ada di daftar staf.",
+      "account": "Akun Absensi",
+      "choose": "Pilih akun",
+      "newStaff": "Staf baru"
     }
   },
   "clinic": {
@@ -4404,7 +4443,9 @@
       "sorts": {
         "name": "Nama",
         "recent": "Kunjungan terakhir",
-        "newest": "Pasien terbaru"
+        "newest": "Pasien terbaru",
+        "lastName": "Nama belakang",
+        "away": "Paling lama tidak datang"
       },
       "mergeDetails": "Data mana yang benar?",
       "mergeField": {
@@ -4507,6 +4548,7 @@
     },
     "log": {
       "booked": "Janji dibuat",
+      "formerNumber": "Sebelumnya {number} di lokasi lain",
       "edited": "Janji diubah",
       "booked_online": "Dipesan online",
       "policy_accepted": "Kebijakan disetujui",
@@ -4592,7 +4634,11 @@
       "allTypes": "Semua jenis",
       "reason": "Keterangan",
       "length": "Lama",
-      "madeBy": "Dibuat Oleh"
+      "madeBy": "Dibuat Oleh",
+      "find": "Cari di daftar ini",
+      "found": "{n} dari {total}",
+      "sortBy": "Urutkan",
+      "noneFound": "Tidak ada yang cocok."
     },
     "settings": {
       "hours": "Jam Buku Janji",
@@ -4744,7 +4790,8 @@
       "websiteUrl": "Alamat Situs",
       "timezone": "Zona Waktu",
       "mailHint": "Pesan, struk, dan kampanye klinik dikirim lewat server ini, begitu juga email pagi apotek.",
-      "sampleClinic": "Pasien, tiket, dan layanan klinik juga tetap ada. Produk yang dipilih di layanan dan paket perlu dipilih ulang."
+      "sampleClinic": "Pasien, tiket, dan layanan klinik juga tetap ada. Produk yang dipilih di layanan dan paket perlu dipilih ulang.",
+      "sampleEvery": "Produk di semua lokasi ikut dihapus, bukan hanya di lokasi yang sedang dibuka."
     },
     "errors": {
       "service_required": "Pilih setidaknya satu layanan.",
@@ -4878,6 +4925,7 @@
       "clock_not_in": "Belum absen masuk.",
       "clock_overlap": "Jam ini bertumpuk dengan jam lain orang yang sama.",
       "payroll_overlap": "Tanggal ini bertumpuk dengan penggajian sebelumnya.",
+      "payroll_shared": "Penggajian ini dihitung untuk semua lokasi sekaligus sebelum dipisahkan, jadi tidak bisa diubah dari satu lokasi.",
       "payroll_empty": "Tidak ada yang perlu digaji pada periode ini.",
       "payroll_not_last": "Hanya penggajian terakhir yang bisa diubah.",
       "payroll_too_long": "Satu penggajian paling lama tiga bulan.",
@@ -4965,7 +5013,15 @@
       "main_stays": "Lokasi utama tidak bisa diarsipkan.",
       "owner_everywhere": "Pemilik bisa membuka semua lokasi.",
       "own_clinics": "Lokasi yang boleh Anda buka harus diubah oleh orang lain.",
-      "clinic_needed": "Setiap orang perlu minimal satu lokasi."
+      "clinic_needed": "Setiap orang perlu minimal satu lokasi.",
+      "orchid_not_a_backup": "Itu bukan cadangan Orchid. Pilih file .zip buatan Orchid.",
+      "orchid_unreadable": "Cadangan ini tidak bisa dibaca. Mungkin dari versi Orchid lain, atau rusak.",
+      "orchid_nothing": "Pilih minimal satu yang akan diimpor.",
+      "separate_shelf_shared": "Ada lokasi yang masih menjual dari stok lokasi lain. Beri lokasi itu stok sendiri dulu, lalu pisahkan.",
+      "separate_stock_moving": "{transfers, plural, other {# kiriman stok antarlokasi}} masih di jalan. Terima atau batalkan dulu kirimannya.",
+      "shelf_while_separate": "Lokasi yang dipisahkan tidak bisa memakai stok bersama.",
+      "barcode_taken": "Barcode ini sudah dipakai produk lain.",
+      "campaign_not_found": "Kampanye itu sudah tidak ada di sini."
     },
     "page": "Halaman {page} dari {pages}",
     "line": {
@@ -6836,6 +6892,7 @@
       "replaced": "Tidak dihitung: memakai aplikasi absensi"
     },
     "payroll": {
+      "together": "Dihitung untuk semua lokasi sekaligus sebelum dipisahkan. Yang tampil hanya orang di lokasi ini, dan isinya tidak bisa diubah lagi.",
       "runs": "Penggajian",
       "rates": "Tarif",
       "past": "Penggajian sebelumnya",
@@ -7539,7 +7596,9 @@
       "makeCard": "Buat dan kirim voucher",
       "payHint": "Voucher {amount} dibuat, dikirim ke pasien, dan dihitung sebagai penerimaan hari ini.",
       "cancelOrder": "Batalkan pesanan",
-      "cancelHint": "Pesanan {amount} ditutup dan voucher tidak dibuat."
+      "cancelHint": "Pesanan {amount} ditutup dan voucher tidak dibuat.",
+      "whichClinic": "Voucher ini untuk lokasi mana?",
+      "goodAt": "Voucher ini berlaku di {clinic}."
     },
     "kiosk": {
       "title": "Tablet resepsionis",
@@ -7974,7 +8033,9 @@
         "review_shown": "Ulasan ditampilkan di situs web",
         "review_hidden": "Ulasan dihapus dari situs web",
         "export_taken": "Daftar diunduh",
-        "clinics_given": "Lokasi yang boleh dibuka diubah"
+        "clinics_given": "Lokasi yang boleh dibuka diubah",
+        "clinics_separated": "Memisahkan semua lokasi",
+        "clinics_shared": "Menggabungkan lagi daftar semua lokasi"
       },
       "details": "Rincian",
       "about": "Pasien atau Tiket",
@@ -8013,7 +8074,25 @@
       "at": "Di {name}",
       "closeAll": "Tutup semua lokasi pada hari itu",
       "offered": "Tersedia Di",
-      "offeredHint": "Jika tidak ada yang dicentang, layanan tersedia di semua lokasi."
+      "offeredHint": "Jika tidak ada yang dicentang, layanan tersedia di semua lokasi.",
+      "hintSeparate": "Tiap lokasi berjalan sendiri: pasien, layanan, produk, daftar staf, buku janji temu, stok, laci kas, nomor tiket, pengaturan, situs web, penggajian, dan laporannya. Hanya akun dan beberapa data perusahaan yang dipakai bersama.",
+      "separate": "Pisahkan Lokasi",
+      "separateOff": "Semua lokasi berjalan sebagai satu usaha. Pasien, layanan, produk, pemasok, promo, voucher, pengaturan, penggajian, dan nomor tiket dipakai bersama.",
+      "separateOn": "Tiap lokasi berjalan sendiri, dengan pasien, layanan, produk, tiket, pengaturan, situs web, dan penggajian sendiri. Yang ditambahkan di satu lokasi tidak muncul di lokasi lain.",
+      "separateOwner": "Hanya pemilik yang bisa mengubahnya.",
+      "separateDo": "Pisahkan",
+      "separateUndo": "Gabungkan Lagi",
+      "separateAsk": "Pisahkan semua lokasi?",
+      "separateUndoAsk": "Pakai semua daftar bersama lagi?",
+      "separateWhat": "Mulai sekarang, tiap lokasi hanya memakai pasien, layanan, produk, pemasok, paket, keanggotaan, promo, voucher, formulir, dan kampanye miliknya sendiri. Impor, termasuk cadangan Orchid, hanya masuk ke lokasi yang sedang dibuka.",
+      "separateNumbers": "Tiap lokasi menomori tiket dan struknya sendiri, serta punya pengaturan, situs web, dan penggajian sendiri. Awalnya disalin dari yang ada sekarang, dan situs web lokasi lain dimatikan sampai Anda menerbitkannya.",
+      "separateBoth": "Data yang sudah ada tetap di lokasi yang memakainya. Yang pernah dipakai di kedua lokasi, misalnya pasien yang datang ke keduanya, tetap ada di kedua daftar, jadi tidak ada riwayat yang hilang.",
+      "separateStays": "Tetap dipakai bersama karena milik perusahaan: akun dan tingkat akses, PPN, akun email pengirim pesan, zona waktu, dan aturan peringatan apotek. Anda yang menentukan lokasi mana yang boleh dibuka tiap orang.",
+      "separateStock": "Stok tidak bisa lagi dikirim dari satu lokasi ke lokasi lain.",
+      "separateUndoWhat": "Semua lokasi akan melihat pasien, layanan, produk, dan promo lokasi lain, dan pengaturan serta situs web lokasi utama berlaku untuk semua. Tidak ada yang digabung atau dihapus, jadi pasien atau produk yang ditambahkan di kedua lokasi akan muncul dua kali. Anda bisa memisahkannya lagi nanti, dan pengaturan tiap lokasi kembali seperti semula.",
+      "separateUndoPay": "Hitung dulu penggajian sampai tanggal yang sama di semua lokasi, supaya penggajian berikutnya mulai dari hari yang sama untuk semua orang.",
+      "separatedDone": "{count, plural, =0 {Lokasi sekarang terpisah. Tidak ada data yang pernah dipakai di lebih dari satu lokasi.} other {Lokasi sekarang terpisah. # data yang pernah dipakai di kedua lokasi tetap ada di kedua daftar.}}",
+      "sharedDone": "Semua lokasi memakai daftar yang sama lagi."
     },
     "consult": {
       "none": "Belum ada konsultasi video berikutnya.",
@@ -8120,7 +8199,9 @@
       "passwords": "Cetak atau salin kata sandi ini sekarang. Hanya ditampilkan sekali, dan tiap orang memilih kata sandinya sendiri saat pertama masuk.",
       "password": "Kata sandi sementara",
       "products": "Produk punya impor sendiri, lengkap dengan stok dan tanggal kedaluwarsa.",
-      "productsOpen": "Impor produk"
+      "productsOpen": "Impor produk",
+      "intoSeparate": "Data ini hanya masuk ke {name}. Untuk memasukkan daftar lokasi lain, pindah dulu ke lokasi itu.",
+      "intoShared": "Lokasi Anda memakai daftar bersama, jadi pasien, layanan, dan produk muncul di semua lokasi. Agar tiap lokasi punya daftar sendiri, pisahkan dulu di Pengaturan, Lokasi sebelum mengimpor."
     },
     "label": {
       "title": "Label harga",
@@ -8183,7 +8264,16 @@
       "noStock": "Tidak ada stok di rak.",
       "ordering": "Pemesanan",
       "order": "Pesan",
-      "lastFrom": "Terakhir dari {name}"
+      "lastFrom": "Terakhir dari {name}",
+      "sorts": {
+        "name": "Nama",
+        "code": "Kode",
+        "category": "Kategori",
+        "stockLow": "Stok paling sedikit",
+        "stockHigh": "Stok paling banyak",
+        "priceLow": "Harga termurah",
+        "priceHigh": "Harga termahal"
+      }
     },
     "stock": {
       "group": {
@@ -8258,6 +8348,27 @@
     },
     "till": {
       "short": "Kurang {amount}"
+    },
+    "orchid": {
+      "title": "Cadangan Orchid",
+      "intro": "Ambil pasien, layanan, produk, staf, dan penjualan produk lama langsung dari file cadangan Orchid (.zip). Stok tidak ditambah. Kata sandi dan nomor kartu tidak dibaca.",
+      "choose": "Pilih file cadangan",
+      "what": "Yang dipindahkan",
+      "part": {
+        "clients": "Pasien",
+        "services": "Layanan",
+        "products": "Produk",
+        "employees": "Staf",
+        "sales": "Penjualan produk lama (untuk laporan)"
+      },
+      "about": "Saldo dan kunjungan prabayar tidak diimpor. Setiap produk masuk sebagai barang habis pakai tanpa stok: ubah golongan produk yang merupakan obat. Penjualan lama tampil di laporan Penjualan dan Laba kotor, di lokasi ini.",
+      "owed": "{count, plural, other {# pasien}} punya saldo atau kunjungan prabayar di cadangan.",
+      "download": "Unduh daftarnya",
+      "owes": "Berutang",
+      "credit": "Kredit",
+      "prepaid": "Sisa kunjungan prabayar",
+      "run": "Impor",
+      "left": "Tidak masuk"
     }
   },
   "transfers": {

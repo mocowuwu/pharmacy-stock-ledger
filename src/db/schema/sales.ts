@@ -85,7 +85,7 @@ export const sales = pgTable(
     createdAt: ts("created_at").notNull().defaultNow(),
   },
   (t) => [
-    uniqueIndex("sales_number_idx").on(t.saleNumber),
+    uniqueIndex("sales_number_idx").on(t.saleNumber, t.branchId),
     uniqueIndex("sales_offline_client_idx").on(t.offlineClientId),
     check(
       "sales_offline_is_complete",
@@ -155,6 +155,8 @@ export const returns = pgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     returnNumber: text("return_number").notNull(),
+    /** The sale's clinic, here because the number is that clinic's. */
+    branchId: branchId(),
     saleId: uuid("sale_id")
       .notNull()
       .references(() => sales.id),
@@ -170,7 +172,7 @@ export const returns = pgTable(
     notes: text("notes"),
   },
   (t) => [
-    uniqueIndex("returns_number_idx").on(t.returnNumber),
+    uniqueIndex("returns_number_idx").on(t.returnNumber, t.branchId),
     index("returns_sale_idx").on(t.saleId),
     index("returns_returned_at_idx").on(t.returnedAt),
   ],

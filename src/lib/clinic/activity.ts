@@ -1,6 +1,8 @@
 import { and, desc, eq, gte, inArray, like, lt, sql, type SQL } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import { auditLog, clients, clinicEmployees, tickets, users } from "@/db/schema";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
+import { happenedAt, LISTED, listedAs, staffListedAt, type Listed } from "@/lib/branches/separate";
 
 /** What was touched, sorted into the few heaps somebody would look in. */
 export const ACTIVITY_GROUPS = {
@@ -16,7 +18,20 @@ export const ACTIVITY_GROUP_KEYS: readonly ActivityGroup[] = [...(Object.keys(AC
 /** The page shows this many and offers the ones before them. */
 export const ACTIVITY_PAGE = 100;
 
-export type ActivityFilter = { from: Date; to: Date; userId?: string | null; group?: ActivityGroup | null; before?: { at: Date; id: string } | null };
+export type ActivityFilter = { from: Date; to: Date; /** Whose entries, once the clinics are kept separate. */ branchId?: string; userId?: string | null; group?: ActivityGroup | null; before?: { at: Date; id: string } | null };
+
+/**
+ * What belongs to one clinic once they are kept separate, by what the entry is
+ * about. The rest -- settings, accounts, payroll -- is the business's.
+ */
+const entryOf = (table: Listed) => (at: string) => sql`exists (select 1 from ${table} x where x.id = ${auditLog.entityId} and ${listedAs("x", at)})`;
+const OF_CLINIC: ReadonlyArray<readonly [string, (at: string) => SQL]> = [
+  ["tickets", (at) => sql`exists (select 1 from ${tickets} x where x.id = ${auditLog.entityId} and ${happenedAt(sql`x.branch_id`, at)})`],
+  ["clients", entryOf(LISTED.clients)], ["services", entryOf(LISTED.services)], ["service_categories", entryOf(LISTED.serviceCategories)], ["packages", entryOf(LISTED.packages)],
+  ["forms", entryOf(LISTED.forms)], ["gift_cards", entryOf(LISTED.giftCards)], ["membership_plans", entryOf(LISTED.membershipPlans)], ["promotions", entryOf(LISTED.promotions)],
+  ["loyalty_rewards", entryOf(LISTED.loyaltyRewards)], ["campaigns", entryOf(LISTED.campaigns)], ["items", entryOf(LISTED.items)],
+  ["employees", (at) => sql`exists (select 1 from ${clinicEmployees} where ${clinicEmployees.userId} = ${auditLog.entityId} and ${staffListedAt(at)})`],
+];
 
 /**
  * Who did what in the clinic, newest first.
@@ -32,6 +47,19 @@ export async function readActivity(tx: Database, filter: ActivityFilter) {
     : filter.group ? inArray(auditLog.entityType, kinds(ACTIVITY_GROUPS[filter.group]))
     : undefined;
   const at = sql`date_trunc('milliseconds', ${auditLog.createdAt})`;
+  // The page is chosen from the log alone, so names are looked up for a hundred entries and not for the whole stretch.
+  const page = tx
+    .select({ id: auditLog.id })
+    .from(auditLog)
+    .where(and(
+      like(auditLog.action, "clinic.%"), gte(auditLog.createdAt, filter.from), lt(auditLog.createdAt, filter.to),
+      filter.userId ? eq(auditLog.userId, filter.userId) : undefined, group,
+      ...OF_CLINIC.map(([entity, here]) => sql`(${auditLog.entityType} <> ${`clinic.${entity}`} or ${here(filter.branchId ?? MAIN_BRANCH_ID)})`),
+      // The address carries milliseconds, the database keeps microseconds.
+      filter.before ? sql`(${at}, ${auditLog.id}) < (${filter.before.at.toISOString()}::timestamptz, ${filter.before.id}::uuid)` : undefined,
+    ))
+    .orderBy(desc(at), desc(auditLog.id))
+    .limit(ACTIVITY_PAGE + 1);
   const rows = await tx
     .select({
       id: auditLog.id, at: auditLog.createdAt, action: sql<string>`substr(${auditLog.action}, 8)`, entity: sql<string>`substr(${auditLog.entityType}, 8)`, entityId: auditLog.entityId, after: auditLog.after,
@@ -43,14 +71,8 @@ export async function readActivity(tx: Database, filter: ActivityFilter) {
     .leftJoin(tickets, and(eq(auditLog.entityType, "clinic.tickets"), eq(tickets.id, auditLog.entityId)))
     .leftJoin(clients, sql`${clients.id} = coalesce(${tickets.clientId}, case when ${auditLog.entityType} = 'clinic.clients' then ${auditLog.entityId} end)`)
     .leftJoin(clinicEmployees, and(inArray(auditLog.entityType, ["clinic.employees", "clinic.users"]), eq(clinicEmployees.userId, auditLog.entityId)))
-    .where(and(
-      like(auditLog.action, "clinic.%"), gte(auditLog.createdAt, filter.from), lt(auditLog.createdAt, filter.to),
-      filter.userId ? eq(auditLog.userId, filter.userId) : undefined, group,
-      // The address carries milliseconds, the database keeps microseconds.
-      filter.before ? sql`(${at}, ${auditLog.id}) < (${filter.before.at.toISOString()}::timestamptz, ${filter.before.id}::uuid)` : undefined,
-    ))
-    .orderBy(desc(at), desc(auditLog.id))
-    .limit(ACTIVITY_PAGE + 1);
+    .where(inArray(auditLog.id, page))
+    .orderBy(desc(at), desc(auditLog.id));
   return { rows: rows.slice(0, ACTIVITY_PAGE).map(({ after, ...r }) => ({ ...r, detail: safeDetail(after) })), more: rows.length > ACTIVITY_PAGE };
 }
 export type ActivityRow = Awaited<ReturnType<typeof readActivity>>["rows"][number];

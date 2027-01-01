@@ -1,9 +1,11 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { Database } from "@/db";
-import { batches, items, stockMovements } from "@/db/schema";
+import { batches, items, stockMovements, suppliers } from "@/db/schema";
 import { isExpired } from "@/lib/format/date";
 import { MOVEMENT_TYPES, RESTRICTED_DRUG_CLASSES } from "@/lib/catalogue/enums";
 import { shelfOf } from "@/lib/branches/branches";
+import { assertListed, suppliersAt } from "@/lib/branches/separate";
+import { ClinicError } from "@/lib/clinic/errors";
 
 /**
  * The ledger.
@@ -287,6 +289,11 @@ export async function receiveStock(
   if (isExpired(input.expiryDate)) {
     throw new LedgerError("batch_expired", "That stock has already expired.");
   }
+
+  // Nothing comes onto a clinic's shelf that is not on its list.
+  await assertListed(tx, items, [input.itemId], input.branchId, "item_not_found");
+  const [supplier] = await tx.select({ id: suppliers.id }).from(suppliers).where(and(eq(suppliers.id, input.supplierId), suppliersAt(input.branchId)));
+  if (!supplier) throw new ClinicError("supplier_required");
 
   const [batch] = await tx
     .insert(batches)

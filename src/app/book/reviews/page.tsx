@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 import { reviewsPage } from "@/lib/dal/clinic/website";
+import { clinicIn } from "../_ui/clinic";
 import { brandStyle } from "../_ui/Frame";
 import { Said } from "../_ui/Said";
 
@@ -12,8 +13,8 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 /** Nothing but the reviews, to be put inside another website. */
-export default async function ReviewsPage() {
-  const page = await reviewsPage();
+export default async function ReviewsPage({ searchParams }: PageProps<"/book/reviews">) {
+  const page = await reviewsPage(await clinicIn(searchParams));
   if (!page) notFound();
   const t = await getTranslations();
   return (

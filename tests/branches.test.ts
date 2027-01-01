@@ -91,7 +91,7 @@ beforeAll(async () => {
   patient = (await c.client("Ayu")).id;
   await db.insert(settings).values({ id: 1, clinicEnabled: true, businessName: "Orchid", businessAddress: "Jl. Pusat 1", businessPhone: "0361 111" })
     .onConflictDoUpdate({ target: settings.id, set: { clinicEnabled: true, businessName: "Orchid", businessAddress: "Jl. Pusat 1", businessPhone: "0361 111" } });
-  await loadSettings(ex());
+  await loadSettings(ex(), MAIN_BRANCH_ID);
   await db.update(clinicSettings).set({ onlineEnabled: true });
   north = (await saveBranch(ex(), { name: "Utara", address: "Jl. Utara 9", online: true })).id;
 });

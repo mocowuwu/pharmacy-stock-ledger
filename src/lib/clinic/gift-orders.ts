@@ -1,18 +1,21 @@
 import { randomInt } from "node:crypto";
-import { and, desc, eq, isNull, like, sql } from "drizzle-orm";
+import { and, desc, eq, like, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import { clinicImages, giftCardOrders, giftCards } from "@/db/schema";
 import { addDay } from "@/lib/attendance/schedule";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
+import { listedAt, seriesAt } from "@/lib/branches/separate";
 import { formatExpiry, today } from "@/lib/format/date";
 import { formatMoney } from "@/lib/format/money";
 import { lockNumberSeries } from "@/lib/stock/numbering";
 import { closeTicket, openTransaction, saveCheckoutLines, type CheckoutActor } from "./checkout";
 import type { Tender } from "./enums";
 import { ClinicError } from "./errors";
-import { looksLikeEmail, mailSetup } from "./mail";
+import { looksLikeEmail, mailSetupOf } from "./mail";
 import { enqueue, translator, wordsFor } from "./messages";
 import { loadOptions } from "./options";
 import { normalisePhone } from "./phone";
+import { picturesOf } from "./pictures";
 import { fill } from "./words";
 
 /**
@@ -41,8 +44,8 @@ export async function freshCardCode(tx: Database): Promise<string> {
   throw new ClinicError("gift_card_code_taken");
 }
 
-export async function placeGiftOrder(tx: Database, input: GiftOrderInput) {
-  const { onlineGifts, site } = await loadOptions(tx);
+export async function placeGiftOrder(tx: Database, input: GiftOrderInput, branchId: string = MAIN_BRANCH_ID) {
+  const { onlineGifts, site } = await loadOptions(tx, branchId);
   if (!onlineGifts.enabled) throw new ClinicError("online_off");
   const typed = !onlineGifts.amounts.includes(input.amount);
   if (!Number.isInteger(input.amount) || input.amount <= 0 || (typed && !onlineGifts.custom)) throw new ClinicError("invalid_amount");
@@ -58,7 +61,7 @@ export async function placeGiftOrder(tx: Database, input: GiftOrderInput) {
     return value.trim().toLowerCase();
   };
   const own = /^[0-9a-f-]{36}$/u.test(input.design)
-    ? await tx.$count(clinicImages, and(eq(clinicImages.id, input.design), eq(clinicImages.kind, "gift_card"), isNull(clinicImages.removedAt)))
+    ? await tx.$count(clinicImages, and(eq(clinicImages.id, input.design), eq(clinicImages.kind, "gift_card"), picturesOf(branchId)))
     : 0;
   const values = {
     amount: input.amount, design: own || (DESIGNS as readonly string[]).includes(input.design) ? input.design : "plain",
@@ -69,21 +72,22 @@ export async function placeGiftOrder(tx: Database, input: GiftOrderInput) {
   const day = today();
   const prefix = `GO-${day.slice(2).replaceAll("-", "")}-`;
   await lockNumberSeries(tx, "gift-orders", day);
-  const [last] = await tx.select({ number: giftCardOrders.orderNumber }).from(giftCardOrders).where(like(giftCardOrders.orderNumber, `${prefix}%`)).orderBy(desc(giftCardOrders.orderNumber)).limit(1);
+  const [last] = await tx.select({ number: giftCardOrders.orderNumber }).from(giftCardOrders).where(and(like(giftCardOrders.orderNumber, `${prefix}%`), seriesAt(giftCardOrders.branchId, branchId))).orderBy(desc(giftCardOrders.orderNumber)).limit(1);
   const orderNumber = `${prefix}${String(Number(last?.number.slice(prefix.length) ?? 0) + 1).padStart(3, "0")}`;
-  const [order] = await tx.insert(giftCardOrders).values({ ...values, orderNumber }).returning();
+  const [order] = await tx.insert(giftCardOrders).values({ ...values, orderNumber, branchId }).returning();
 
-  const setup = await mailSetup(tx);
+  const setup = await mailSetupOf(tx, branchId);
   if (setup.configured) {
     const words = wordsFor(translator(setup.locale), "gift_ordered", { subject: null, body: null });
-    const blanks = { client: order.senderName, clinic: setup.brand, phone: order.senderPhone, amount: formatMoney(order.amount), number: orderNumber, link: site.staffAddress ? `${site.staffAddress}/clinic/gift-cards/orders` : "" };
-    for (const recipient of site.notifyTo) await enqueue(tx, { kind: "gift_ordered", channel: "email", recipient, subject: fill(words.subject, blanks), body: fill(words.body, blanks) });
+    const blanks = { client: order.senderName, clinic: setup.clinic, phone: order.senderPhone, amount: formatMoney(order.amount), number: orderNumber, link: site.staffAddress ? `${site.staffAddress}/clinic/gift-cards/orders` : "" };
+    for (const recipient of site.notifyTo) await enqueue(tx, { kind: "gift_ordered", channel: "email", recipient, branchId, subject: fill(words.subject, blanks), body: fill(words.body, blanks) });
   }
   return order;
 }
 
-async function waitingOrder(tx: Database, id: string) {
-  const [order] = await tx.select().from(giftCardOrders).where(eq(giftCardOrders.id, id)).for("update");
+/** An order is decided by the clinic it was placed with, while the clinics are kept separate. */
+async function waitingOrder(tx: Database, id: string, branchId: string) {
+  const [order] = await tx.select().from(giftCardOrders).where(and(eq(giftCardOrders.id, id), listedAt(giftCardOrders, branchId))).for("update");
   if (!order) throw new ClinicError("not_found");
   if (order.status !== "waiting") throw new ClinicError("order_decided");
   return order;
@@ -91,8 +95,8 @@ async function waitingOrder(tx: Database, id: string) {
 
 /** The money is here: sells the card and sends it on its way. */
 export async function payGiftOrder(tx: Database, input: { branchId: string; orderId: string; tender: Tender; tenderName?: string | null }, actor: CheckoutActor) {
-  const order = await waitingOrder(tx, input.orderId);
-  const { onlineGifts, giftCards: rules, site } = await loadOptions(tx);
+  const order = await waitingOrder(tx, input.orderId, input.branchId);
+  const { onlineGifts, giftCards: rules } = await loadOptions(tx, input.branchId);
   const days = onlineGifts.expiryDays || (rules.requireExpiry ? 365 : 0);
   const expiresOn = days ? addDay(today(), days) : null;
   const code = await freshCardCode(tx);
@@ -105,13 +109,13 @@ export async function payGiftOrder(tx: Database, input: { branchId: string; orde
     .set({ status: "paid", giftCardId: card.id, ticketId: ticket.id, decidedAt: new Date(), decidedBy: actor.id })
     .where(eq(giftCardOrders.id, order.id));
 
-  const setup = await mailSetup(tx);
+  const setup = await mailSetupOf(tx, input.branchId);
   const t = translator(setup.locale);
   const picture = /^[0-9a-f-]{36}$/u.test(order.design) ? `![${setup.brand.replace(/[[\]\n]/gu, "")}](image:${order.design})\n\n` : "";
   const blanks = {
-    client: order.senderName, clinic: setup.brand, phone: setup.phone ?? "", amount: formatMoney(order.amount), number: order.orderNumber,
+    client: order.senderName, clinic: setup.clinic, phone: setup.phone ?? "", amount: formatMoney(order.amount), number: order.orderNumber,
     code: code.replace(/(.{4})(?=.)/gu, "$1-"), until: expiresOn ? formatExpiry(expiresOn, setup.locale) : t("clinic.giftCard.noExpiry"),
-    recipient: order.recipientName ?? order.senderName, message: order.message ?? "", link: site.address ? `${site.address}/book/gift-cards/balance` : "",
+    recipient: order.recipientName ?? order.senderName, message: order.message ?? "", link: setup.page("/book/gift-cards/balance"),
   };
   const send = async (kind: string, to: { email: string | null; phone: string | null }, lead = "") => {
     const words = wordsFor(t, kind, { subject: null, body: null });
@@ -126,13 +130,13 @@ export async function payGiftOrder(tx: Database, input: { branchId: string; orde
   return { ...order, code, ticketId: ticket.id };
 }
 
-export async function cancelGiftOrder(tx: Database, id: string, actorId: string) {
-  const order = await waitingOrder(tx, id);
+export async function cancelGiftOrder(tx: Database, id: string, branchId: string, actorId: string) {
+  const order = await waitingOrder(tx, id, branchId);
   await tx.update(giftCardOrders).set({ status: "cancelled", decidedAt: new Date(), decidedBy: actorId }).where(eq(giftCardOrders.id, id));
   return order;
 }
 
-export const listGiftOrders = (tx: Database) =>
+export const listGiftOrders = (tx: Database, branchId: string) =>
   tx
     .select({
       id: giftCardOrders.id, number: giftCardOrders.orderNumber, amount: giftCardOrders.amount, senderName: giftCardOrders.senderName, senderPhone: giftCardOrders.senderPhone,
@@ -141,5 +145,6 @@ export const listGiftOrders = (tx: Database) =>
     })
     .from(giftCardOrders)
     .leftJoin(giftCards, eq(giftCards.id, giftCardOrders.giftCardId))
+    .where(listedAt(giftCardOrders, branchId))
     .orderBy(sql`${giftCardOrders.status} <> 'waiting'`, desc(giftCardOrders.createdAt))
     .limit(200);

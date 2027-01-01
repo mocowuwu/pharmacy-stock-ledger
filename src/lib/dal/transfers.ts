@@ -8,6 +8,7 @@ import { batches, branches, items, stockTransfers, users } from "@/db/schema";
 import { can } from "@/lib/auth/permissions";
 import type { ActiveSession } from "@/lib/auth/session";
 import { allBranches, branchCard } from "@/lib/branches/branches";
+import { clinicsSeparate } from "@/lib/branches/separate";
 import { recordAudit } from "@/lib/audit";
 import { today } from "@/lib/format/date";
 import { matchesItem } from "@/lib/stock/item-search";
@@ -91,7 +92,8 @@ export async function getTransfer(id: string) {
 /** Where the clinic that is open can send to: every other shelf in the business. */
 export async function transferTargets() {
   const { branch } = await assertPermission("stock.transfer");
-  const all = await allBranches(await getDb());
+  const db = await getDb();
+  const all = (await clinicsSeparate(db)) ? [] : await allBranches(db);
   return { from: all.find((b) => b.id === branch.shelfId)?.name ?? branch.name, to: all.filter((b) => b.id === b.shelfId && b.id !== branch.shelfId).map(({ id, name }) => ({ id, name })) };
 }
 
@@ -172,9 +174,11 @@ export async function callBackTransfer(id: string, reason: string) {
   }, { reason });
 }
 
-/** Whether there is anywhere to send to: with one shelf there is no such thing as a transfer. */
+/** Whether there is anywhere to send to: with one shelf, or clinics that are kept separate, there is no such thing as a transfer. */
 export async function hasOtherShelves(): Promise<boolean> {
   const { branch } = await assertPermission("stock.transfer");
-  const all = await allBranches(await getDb());
+  const db = await getDb();
+  if (await clinicsSeparate(db)) return false;
+  const all = await allBranches(db);
   return all.some((b) => b.shelfId !== branch.shelfId);
 }

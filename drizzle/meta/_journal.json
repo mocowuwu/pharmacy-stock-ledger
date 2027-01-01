@@ -155,6 +155,27 @@
       "when": 1798701243428,
       "tag": "0021_clinic_main",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798703711112,
+      "tag": "0022_attendees_on_staff",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798779127836,
+      "tag": "0023_clinic_speed",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798813469356,
+      "tag": "0024_clinics_separate",
+      "breakpoints": true
     }
   ]
 }

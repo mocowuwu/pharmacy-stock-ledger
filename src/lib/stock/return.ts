@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
+import { seriesAt } from "@/lib/branches/separate";
 import {
   batches,
   items,
@@ -59,13 +60,13 @@ export type CommitReturnRequest = {
 };
 
 /** Sequential per day and never reused, like the sale number it mirrors. */
-export async function nextReturnNumber(tx: Database, on: string): Promise<string> {
+export async function nextReturnNumber(tx: Database, on: string, branchId: string): Promise<string> {
   await lockNumberSeries(tx, "return", on);
   const prefix = `R${on.replaceAll("-", "").slice(2)}`; // RYYMMDD
   const [last] = await tx
     .select({ number: returns.returnNumber })
     .from(returns)
-    .where(sql`${returns.returnNumber} like ${`${prefix}-%`}`)
+    .where(and(sql`${returns.returnNumber} like ${`${prefix}-%`}`, seriesAt(returns.branchId, branchId)))
     .orderBy(desc(returns.returnNumber))
     .limit(1);
 
@@ -198,12 +199,13 @@ export async function commitReturn(tx: Database, request: CommitReturnRequest) {
     }
   }
   const returnDate = today();
-  const returnNumber = await nextReturnNumber(tx, returnDate);
+  const returnNumber = await nextReturnNumber(tx, returnDate, sale.branchId);
 
   const [record] = await tx
     .insert(returns)
     .values({
       returnNumber,
+      branchId: sale.branchId,
       saleId: request.saleId,
       processedBy: request.actorId,
       pharmacistId:

@@ -12,7 +12,7 @@ import { myNav, splitNav } from "./nav";
 
 /** The menu of whoever is signed in, and where they start: the first icon in their own bar. */
 export const myMenu = cache(async (session: ActiveSession) => {
-  const [settings, own, clock] = [await getSettings(), await loadSettings(await getDb()), await myClock(session)];
+  const [settings, own, clock] = [await getSettings(), await loadSettings(await getDb(), session.branch.id), await myClock(session)];
   const flags = moduleFlags(settings);
   const entries = session.user.kind === "attendee" ? [] : myNav(session.grant, flags, clock != null);
   const { main, more } = splitNav(entries, readOptions(own.options).navigation.bar);

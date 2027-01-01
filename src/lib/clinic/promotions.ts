@@ -2,14 +2,19 @@ import { asc, eq, inArray } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import {
   clients,
+  items,
   loyaltyRewards,
+  packages,
   promotions,
+  services,
   ticketLines,
   ticketPromotions,
   ticketRewards,
   tickets,
 } from "@/db/schema";
 import { clockIn, localDay, parseClock } from "@/lib/attendance/schedule";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
+import { assertListed } from "@/lib/branches/separate";
 import { pharmacyTimezone } from "@/lib/format/date";
 import { promotionRefusal } from "./discounts";
 import { PROMOTION_SCOPES, type PromotionScope } from "./enums";
@@ -39,7 +44,14 @@ export type PromotionInput = {
 
 const isDay = (value: string | null) => value == null || /^\d{4}-\d{2}-\d{2}$/u.test(value);
 
-export async function savePromotion(tx: Database, input: PromotionInput, actorId: string) {
+/** What a promotion is for has to be on the same clinic's list. */
+async function assertChoices(tx: Database, input: Pick<PromotionInput, "serviceIds" | "itemIds" | "packageIds">, branchId: string) {
+  await assertListed(tx, services, input.serviceIds, branchId, "service_not_found");
+  await assertListed(tx, items, input.itemIds, branchId, "item_not_found");
+  await assertListed(tx, packages, input.packageIds, branchId, "package_not_found");
+}
+
+export async function savePromotion(tx: Database, input: PromotionInput, actorId: string, branchId: string = MAIN_BRANCH_ID) {
   const name = input.name.trim();
   if (!name) throw new ClinicError("name_required");
   if (!Number.isInteger(input.value) || input.value <= 0 || (input.percent && input.value > 10_000)) {
@@ -64,13 +76,15 @@ export async function savePromotion(tx: Database, input: PromotionInput, actorId
     startsOn, endsOn, fromMinute: from, toMinute: to, combinable: input.combinable,
   };
   if (!input.id) {
-    const [row] = await tx.insert(promotions).values({ ...values, createdBy: actorId }).returning();
+    await assertChoices(tx, values, branchId);
+    const [row] = await tx.insert(promotions).values({ ...values, branchId, createdBy: actorId }).returning();
     return row;
   }
   const [used] = await tx.select({ id: ticketPromotions.ticketId }).from(ticketPromotions).where(eq(ticketPromotions.promotionId, input.id)).limit(1);
   if (used) throw new ClinicError("promotion_used");
   const [row] = await tx.update(promotions).set(values).where(eq(promotions.id, input.id)).returning();
   if (!row) throw new ClinicError("promotion_not_found");
+  await assertChoices(tx, values, row.branchId);
   return row;
 }
 
@@ -131,6 +145,7 @@ export async function setTicketDiscounts(
   }
   const added = rows.filter((r) => !before.some((b) => b.promotionId === r.id));
   if (added.length > 0) {
+    await assertListed(tx, promotions, added.map((r) => r.id), ticket.branchId, "promotion_not_found");
     const lines = await tx.select().from(ticketLines).where(eq(ticketLines.ticketId, ticketId));
     const [client] = ticket.clientId
       ? await tx.select({ category: clients.category }).from(clients).where(eq(clients.id, ticket.clientId))
@@ -155,13 +170,14 @@ export async function setTicketDiscounts(
     );
   }
 
-  await tx.delete(ticketRewards).where(eq(ticketRewards.ticketId, ticketId));
+  const had = await tx.delete(ticketRewards).where(eq(ticketRewards.ticketId, ticketId)).returning({ id: ticketRewards.rewardId });
   const rewardIds = [...new Set(input.rewardIds)];
   if (rewardIds.length > 0) {
     if (!ticket.clientId) throw new ClinicError("client_required");
-    if (!(await loadOptions(tx)).loyalty.enabled) throw new ClinicError("loyalty_off");
+    if (!(await loadOptions(tx, ticket.branchId)).loyalty.enabled) throw new ClinicError("loyalty_off");
     const rewards = await tx.select().from(loyaltyRewards).where(inArray(loyaltyRewards.id, rewardIds));
     if (rewards.length !== rewardIds.length || rewards.some((r) => r.archivedAt)) throw new ClinicError("reward_not_found");
+    await assertListed(tx, loyaltyRewards, rewardIds.filter((id) => !had.some((r) => r.id === id)), ticket.branchId, "reward_not_found");
     // Checked again when the ticket closes, with the client's row held.
     if ((await pointsBalance(tx, ticket.clientId)) < rewards.reduce((sum, r) => sum + r.points, 0)) {
       throw new ClinicError("points_short");

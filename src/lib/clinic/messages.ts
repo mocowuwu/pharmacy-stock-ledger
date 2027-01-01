@@ -1,7 +1,7 @@
 import { and, asc, eq, exists, gt, gte, inArray, isNotNull, isNull, lt, lte, notExists, or, sql } from "drizzle-orm";
 import { createTranslator } from "next-intl";
 import type { Database } from "@/db/client";
-import { clients, clinicEmployees, formResponses, messages, reviews, ticketLines, tickets } from "@/db/schema";
+import { branches, clients, clinicEmployees, formResponses, messages, reviews, ticketLines, tickets } from "@/db/schema";
 import en from "@/i18n/messages/en.json";
 import id from "@/i18n/messages/id.json";
 import { addDay, clockIn, instantAt, localDay } from "@/lib/attendance/schedule";
@@ -109,10 +109,10 @@ export async function dropWaiting(tx: Database, ticketId: string, kinds: string[
 /** Tells the client, and staff who asked to be told, that something happened to a visit. */
 export async function queueVisit(tx: Database, kind: Exclude<VisitMessage, "reminder">, ticketId: string, actorId: string | null) {
   if (kind !== "scheduled" && kind !== "accepted") await dropWaiting(tx, ticketId, ["reminder", "scheduled", "changed", "accepted"]);
-  const options = await loadOptions(tx);
-  const rule = options.messages[kind];
   const visit = await readVisit(tx, ticketId);
   if (!visit?.ticket.startsAt || visit.ticket.startsAt <= new Date()) return;
+  const options = await loadOptions(tx, visit.ticket.branchId);
+  const rule = options.messages[kind];
   const setup = await mailSetup(tx, visit.ticket.branchId);
   const t = translator(setup.locale);
   const blanks = visitBlanks(visit, setup, "{link:visit}");
@@ -144,7 +144,7 @@ async function tellStaff(tx: Database, kind: string, visit: Visit, setup: MailSe
 /** Forms this visit needs that send themselves. One that is already filled in is not asked for again. */
 async function queueForms(tx: Database, visit: Visit, options: ClinicOptions, setup: MailSetup, t: Translate, actorId: string | null) {
   if (!visit.client || !setup.site) return;
-  const rules = (await activeForms(tx)).filter((f) => f.autoSend);
+  const rules = (await activeForms(tx, visit.ticket.branchId)).filter((f) => f.autoSend);
   const way = rules.length ? wayTo(visit.client, options.messages.form, setup.configured) : null;
   if (!way) return;
   const answers = await tx
@@ -164,9 +164,9 @@ async function queueForms(tx: Database, visit: Visit, options: ClinicOptions, se
 
 /** A booking that waits for approval, told to whoever should look at it. */
 export async function queueRequest(tx: Database, ticketId: string) {
-  const { site } = await loadOptions(tx);
   const visit = await readVisit(tx, ticketId);
   if (!visit) return;
+  const { site } = await loadOptions(tx, visit.ticket.branchId);
   const setup = await mailSetup(tx, visit.ticket.branchId);
   if (!setup.configured) return;
   const to = new Map<string, string | null>(site.notifyTo.map((address) => [address, null]));
@@ -188,21 +188,26 @@ export async function queueRequest(tx: Database, ticketId: string) {
  * when a reminder fell due sends it late, and only the nearest one.
  */
 export async function queueReminders(tx: Database, now = new Date()) {
-  const { messages: rules } = await loadOptions(tx);
-  if (!rules.reminder.email && !rules.reminder.whatsapp) return 0;
+  const ahead = and(eq(tickets.status, "scheduled"), gt(tickets.startsAt, now));
+  const rulesAt = new Map<string, ClinicOptions["messages"]>();
+  for (const { at } of await tx.selectDistinct({ at: tickets.branchId }).from(tickets).where(ahead)) {
+    const { messages: rules } = await loadOptions(tx, at);
+    if (rules.reminder.email || rules.reminder.whatsapp) rulesAt.set(at, rules);
+  }
+  if (rulesAt.size === 0) return 0;
   const zone = pharmacyTimezone();
-  const furthest = Math.max(...rules.reminderDays);
+  const furthest = Math.max(...[...rulesAt.values()].flatMap((r) => r.reminderDays));
   const rows = await tx
     .select({ id: tickets.id, branchId: tickets.branchId, startsAt: tickets.startsAt, createdAt: tickets.createdAt, client: { remindBy: clients.remindBy, phone: clients.phone, email: clients.email } })
     .from(tickets)
     .innerJoin(clients, eq(clients.id, tickets.clientId))
-    .where(and(eq(tickets.status, "scheduled"), gt(tickets.startsAt, now), lt(tickets.startsAt, instantAt(addDay(localDay(now, zone), furthest + 1), 0, zone))));
+    .where(and(ahead, inArray(tickets.branchId, [...rulesAt.keys()]), lt(tickets.startsAt, instantAt(addDay(localDay(now, zone), furthest + 1), 0, zone))));
   if (rows.length === 0) return 0;
   const setups = new Map<string, MailSetup>();
   let made = 0;
   for (const row of rows) {
     if (!setups.has(row.branchId)) setups.set(row.branchId, await mailSetup(tx, row.branchId));
-    const setup = setups.get(row.branchId)!;
+    const [setup, rules] = [setups.get(row.branchId)!, rulesAt.get(row.branchId)!];
     const words = wordsFor(translator(setup.locale), "reminder", rules.reminder);
     const day = localDay(row.startsAt!, zone);
     const due = [...rules.reminderDays].sort((a, b) => a - b).find((d) => now >= instantAt(addDay(day, -d), rules.from, zone));
@@ -219,11 +224,17 @@ export async function queueReminders(tx: Database, now = new Date()) {
   return made;
 }
 
-/** Asks for a review some days after a visit, never the same person too often. */
+/** Asks for a review some days after a visit, never the same person too often. Each clinic by its own rule. */
 export async function queueReviews(tx: Database, now = new Date()) {
-  const { reviews: rule, messages: window } = await loadOptions(tx);
+  const asked = new Set<string>();
+  for (const { id } of await tx.select({ id: branches.id }).from(branches).orderBy(asc(branches.sortOrder), asc(branches.id))) await reviewsAt(tx, id, asked, now);
+  return asked.size;
+}
+
+async function reviewsAt(tx: Database, branchId: string, asked: Set<string>, now: Date) {
+  const { reviews: rule, messages: window } = await loadOptions(tx, branchId);
   // Without a page to open there is nowhere to write one.
-  if (!rule.enabled || !(await mailSetup(tx)).site) return 0;
+  if (!rule.enabled || !(await mailSetup(tx, branchId)).site) return;
   const at = sql<Date>`coalesce(${tickets.startsAt}, ${tickets.closedAt})`;
   const until = new Date(now.getTime() - rule.afterDays * 86_400_000);
   const rows = await tx
@@ -232,7 +243,7 @@ export async function queueReviews(tx: Database, now = new Date()) {
     .innerJoin(clients, eq(clients.id, tickets.clientId))
     .where(
       and(
-        eq(tickets.status, "closed"), isNull(clients.archivedAt), isNull(clients.mergedInto), isNull(clients.unsubscribedAt),
+        eq(tickets.status, "closed"), eq(tickets.branchId, branchId), isNull(clients.archivedAt), isNull(clients.mergedInto), isNull(clients.unsubscribedAt),
         sql`${at} <= ${until.toISOString()}::timestamptz`, sql`${at} > ${new Date(until.getTime() - 7 * 86_400_000).toISOString()}::timestamptz`,
         exists(tx.select({ one: sql`1` }).from(ticketLines).where(and(eq(ticketLines.ticketId, tickets.id), eq(ticketLines.kind, "service")))),
         notExists(tx.select({ one: sql`1` }).from(reviews).where(eq(reviews.ticketId, tickets.id))),
@@ -241,18 +252,17 @@ export async function queueReviews(tx: Database, now = new Date()) {
     )
     .orderBy(sql`${at} desc`)
     .limit(200);
-  const asked = new Set<string>();
   for (const row of rows) {
     if (asked.has(row.client.id)) continue;
     if (await queueReview(tx, row.id, null, { dueAt: nextDue(window, now) })) asked.add(row.client.id);
   }
-  return asked.size;
 }
 
 /** The request for one visit; staff can send it again by hand. */
 export async function queueReview(tx: Database, ticketId: string, actorId: string | null, over: { dueAt?: Date; channel?: MessageChannel } = {}) {
-  const [visit, { reviews: rule }] = [await readVisit(tx, ticketId), await loadOptions(tx)];
+  const visit = await readVisit(tx, ticketId);
   if (!visit?.client) return null;
+  const { reviews: rule } = await loadOptions(tx, visit.ticket.branchId);
   const setup = await mailSetup(tx, visit.ticket.branchId);
   if (!setup.site) return null;
   const way = wayTo(visit.client, over.channel ? { email: over.channel === "email", whatsapp: over.channel === "whatsapp" } : rule, setup.configured);

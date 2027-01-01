@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { Field, inputClass } from "@/app/(clinic)/_ui/form";
+import { clinicPath } from "@/lib/branches/ids";
 import type { ClinicOptions } from "@/lib/clinic/options";
 import { CopyLine } from "../../../_ui/CopyLine";
 import { Check, MoneyInput } from "../../../_ui/fields";
@@ -11,8 +12,9 @@ import { iconButton, plain } from "../../../_ui/styles";
 import { OptionForm } from "../../../_ui/OptionForm";
 import { Panel } from "../../../_ui/parts";
 
-export function GiftSettings({ initial, address, payWords }: { initial: ClinicOptions["onlineGifts"]; address: string | null; payWords: boolean }) {
+export function GiftSettings({ clinic, initial, address, payWords }: { clinic: string | null; initial: ClinicOptions["onlineGifts"]; address: string | null; payWords: boolean }) {
   const t = useTranslations();
+  const page = clinicPath("/book/gift-cards", clinic);
   return (
     <OptionForm section="onlineGifts" initial={initial}>
       {(value, set) => (
@@ -21,10 +23,10 @@ export function GiftSettings({ initial, address, payWords }: { initial: ClinicOp
           <p className="text-sm">{t("clinic.gift.settingsHint")}</p>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Check checked={value.enabled} onChange={(enabled) => set({ enabled })}>{t("clinic.gift.enabled")}</Check>
-            {initial.enabled && <Link href="/book/gift-cards" target="_blank" className={plain}>{t("clinic.settings.openPage")}</Link>}
+            {initial.enabled && <Link href={page} target="_blank" className={plain}>{t("clinic.settings.openPage")}</Link>}
           </div>
           {value.enabled && !payWords && <p className="text-sm text-warning-ink">{t("clinic.gift.noPayWords")} <Link href="/clinic/online" className="font-semibold underline">{t("clinic.site.payWords")}</Link></p>}
-          {address && <CopyLine label={t("clinic.site.link")} value={`${address}/book/gift-cards`} />}
+          {address && <CopyLine label={t("clinic.site.link")} value={`${address}${page}`} />}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label={t("clinic.web.headline")}><input value={value.headline ?? ""} maxLength={120} onChange={(e) => set({ headline: e.target.value || null })} className={inputClass} /></Field>
             <Field label={t("clinic.site.color")}><input type="color" value={value.color} onChange={(e) => set({ color: e.target.value })} className="h-11 w-16 cursor-pointer rounded border border-line bg-surface p-1" /></Field>

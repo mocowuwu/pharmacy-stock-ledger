@@ -2,12 +2,15 @@ import "server-only";
 
 import { and, desc, eq, gt, inArray, isNull, ne, sql } from "drizzle-orm";
 import { getDb } from "@/db";
-import { batches, itemBarcodes, items, stockMovements, suppliers, users } from "@/db/schema";
+import { batches, items, stockMovements, suppliers, users } from "@/db/schema";
+import { addBarcode } from "./catalogue";
 import { assertPermission, assertSession } from "./session";
 import { shelvesOf } from "@/lib/branches/branches";
+import { clinicsSeparate } from "@/lib/branches/separate";
 import { recordAudit } from "@/lib/audit";
 import { receiveStock, type LedgerError } from "@/lib/stock/ledger";
-import { gtinVariants, parseScan, type ScanResult } from "@/lib/stock/gs1";
+import { parseScan, type ScanResult } from "@/lib/stock/gs1";
+import { itemByBarcode } from "@/lib/stock/item-search";
 import { today } from "@/lib/format/date";
 
 export type { LedgerError };
@@ -128,13 +131,15 @@ export async function onHandByItem(itemIds: string[]): Promise<Map<string, numbe
 
 /**
  * What is left of an item at the clinics this person may open, besides the one
- * they are in: the first question when the shelf here is empty.
+ * they are in: the first question when the shelf here is empty. Nobody asks it of
+ * a clinic that is kept separate: nothing can be sent over from there.
  */
 export async function onHandElsewhere(itemId: string): Promise<Array<{ clinic: string; qty: number }>> {
   const session = await assertPermission("items.view");
   const others = shelvesOf(session.branches).filter((shelf) => shelf !== session.branch.shelfId);
   if (others.length === 0) return [];
   const db = await getDb();
+  if (await clinicsSeparate(db)) return [];
   const rows = await db
     .select({ shelf: batches.branchId, qty: sql<number>`sum(${batches.qtyRemaining})::int` })
     .from(batches)
@@ -223,7 +228,7 @@ export type ScanLookup = {
  * someone typing it.
  */
 export async function lookupScan(raw: string): Promise<ScanLookup> {
-  await assertPermission("items.view");
+  const { branch } = await assertPermission("items.view");
   const db = await getDb();
 
   const scan = parseScan(raw);
@@ -232,42 +237,12 @@ export async function lookupScan(raw: string): Promise<ScanLookup> {
 
   if (!code) return { scan, item: null, packSize: null };
 
-  const [row] = await db
-    .select({
-      id: items.id,
-      code: items.code,
-      genericName: items.genericName,
-      strength: items.strength,
-      unit: items.unit,
-      packSize: items.packSize,
-      barcodePackSize: itemBarcodes.packSize,
-    })
-    .from(itemBarcodes)
-    .innerJoin(items, eq(items.id, itemBarcodes.itemId))
-    .where(inArray(itemBarcodes.barcode, gtinVariants(code)))
-    .limit(1);
-
+  const row = await itemByBarcode(db, code, branch.id);
   if (!row) return { scan, item: null, packSize: null };
 
-  const { barcodePackSize, ...item } = row;
-  return { scan, item, packSize: barcodePackSize ?? item.packSize };
+  const { id, genericName, strength, unit, packSize } = row.item;
+  return { scan, item: { id, code: row.item.code, genericName, strength, unit, packSize }, packSize: row.packSize ?? packSize };
 }
 
 /** Attaches a scanned code to an item, which is how the barcode table fills up. */
-export async function attachBarcode(itemId: string, barcode: string, packSize: number | null) {
-  const session = await assertPermission("items.edit");
-  const db = await getDb();
-  const [created] = await db
-    .insert(itemBarcodes)
-    .values({ itemId, barcode, packSize })
-    .returning();
-  await recordAudit({
-    userId: session.user.id,
-    actorLabel: session.user.username,
-    action: "item.barcode_added",
-    entityType: "items",
-    entityId: itemId,
-    after: created,
-  });
-  return created;
-}
+export const attachBarcode = (itemId: string, barcode: string, packSize: number | null) => addBarcode(itemId, { barcode, packSize, note: null });

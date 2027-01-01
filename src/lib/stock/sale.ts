@@ -16,6 +16,7 @@ import { dayOf, today } from "@/lib/format/date";
 import { saleTotals } from "./totals";
 import { RESTRICTED_DRUG_CLASSES } from "@/lib/catalogue/enums";
 import { shelfOf } from "@/lib/branches/branches";
+import { listedAt, seriesAt } from "@/lib/branches/separate";
 
 /**
  * The sale transaction.
@@ -102,13 +103,13 @@ export async function activeTax(tx: Database, on: string) {
  * the same number and the unique index refuses one of them, which reaches the
  * cashier as a failed sale rather than as a queue.
  */
-export async function nextSaleNumber(tx: Database, on: string): Promise<string> {
+export async function nextSaleNumber(tx: Database, on: string, branchId: string): Promise<string> {
   await lockNumberSeries(tx, "sale", on);
   const prefix = on.replaceAll("-", "").slice(2); // YYMMDD
   const [last] = await tx
     .select({ number: sales.saleNumber })
     .from(sales)
-    .where(sql`${sales.saleNumber} like ${`${prefix}-%`}`)
+    .where(and(sql`${sales.saleNumber} like ${`${prefix}-%`}`, seriesAt(sales.branchId, branchId)))
     .orderBy(desc(sales.saleNumber))
     .limit(1);
 
@@ -155,7 +156,7 @@ export async function commitSale(tx: Database, request: CommitSaleRequest) {
         status: items.status,
       })
       .from(items)
-      .where(eq(items.id, line.itemId))
+      .where(and(eq(items.id, line.itemId), listedAt(items, request.branchId)))
       .limit(1);
     if (!item) throw new SaleError("item_not_found");
     if (item.status !== "active") throw new SaleError("item_archived");
@@ -219,7 +220,7 @@ export async function commitSale(tx: Database, request: CommitSaleRequest) {
 
   // Numbered here rather than at the top: everything above can run
   // concurrently, and only this moment needs to be single-file.
-  const saleNumber = await nextSaleNumber(tx, saleDate);
+  const saleNumber = await nextSaleNumber(tx, saleDate, request.branchId);
 
   const [sale] = await tx
     .insert(sales)

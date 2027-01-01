@@ -1,4 +1,5 @@
 import { exportResponse } from "@/lib/clinic/export-route";
+import { paperOf } from "@/lib/dal/branches";
 import { readPayroll } from "@/lib/dal/clinic/staff";
 import { isUuid } from "@/lib/format/ids";
 
@@ -14,6 +15,7 @@ export async function GET(request: Request, { params }: RouteContext<"/clinic/pa
     const keys = ["wage", "fixed", "serviceSales", "productSales", "commission", "bonus", "tips", "total"] as const;
     const sum = (key: (typeof keys)[number]) => run.people.reduce((s, p) => s + p[key], 0);
     return {
+      ...(run.branchId && { business: (await paperOf(run.branchId)).business }),
       title: t("clinic.nav.payroll"), from: run.fromDay, to: run.toDay,
       model: {
         name: "gaji", compares: false,

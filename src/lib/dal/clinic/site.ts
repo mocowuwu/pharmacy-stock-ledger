@@ -4,32 +4,40 @@ import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { getTranslations } from "next-intl/server";
 import { clinicEmployees, clinicImages, giftCardOrders, kiosks, serviceCategories, services } from "@/db/schema";
 import { AuthEvents, recordAudit } from "@/lib/audit";
+import { listedAt, staffListedAt } from "@/lib/branches/separate";
 import { can } from "@/lib/auth/permissions";
 import { clearSessionCookie, revokeSession } from "@/lib/auth/session";
 import type { ImageKind, Tender } from "@/lib/clinic/enums";
+import { loadSettings } from "@/lib/clinic/book";
 import { ClinicError } from "@/lib/clinic/errors";
 import { IMAGE_MIMES, MAX_IMAGE_BYTES, sniff } from "@/lib/clinic/files";
 import { cancelGiftOrder, listGiftOrders, payGiftOrder } from "@/lib/clinic/gift-orders";
 import { createKiosk, listKiosks, revokeKiosk } from "@/lib/clinic/kiosk";
+import { picturesOf } from "@/lib/clinic/pictures";
+import { assertKnown } from "../branches";
 import { keepKioskKey } from "./desk";
 import { publicClinic } from "./public";
 import { assertMine, clinicRead, clinicWrite, sendSoon } from "./write";
 
-/** The clinic's name and logo as clients see them, and whether links to it can be sent. */
-export async function clinicLook() {
+/**
+ * A clinic's name and logo as clients see them, whether links to it can be sent,
+ * and which clinic such a link has to name while each has pages of its own.
+ */
+export async function clinicLook(at?: string) {
   const t = await getTranslations();
-  const { name, logo, options } = await publicClinic();
-  return { brand: name ?? t("app.name"), logo, links: options.site.address != null };
+  const { name, business, logo, options, own } = await publicClinic(at);
+  // The sign-in screen is everybody's, so it says the business.
+  return { brand: (at ? name : business) ?? t("app.name"), logo, links: options.site.address != null, own };
 }
 
 /* --------------------------------------------------------------- pictures */
 
 export async function listImages(kinds: readonly ImageKind[]) {
-  const { db } = await clinicRead("clinic.view");
+  const { db, session } = await clinicRead("clinic.view");
   return db
     .select({ id: clinicImages.id, kind: clinicImages.kind, ownerId: clinicImages.ownerId, caption: clinicImages.caption })
     .from(clinicImages)
-    .where(and(inArray(clinicImages.kind, [...kinds]), isNull(clinicImages.removedAt)))
+    .where(and(inArray(clinicImages.kind, [...kinds]), picturesOf(session.branch.id)))
     .orderBy(asc(clinicImages.sortOrder), asc(clinicImages.createdAt));
 }
 export type ImageRow = Awaited<ReturnType<typeof listImages>>[number];
@@ -47,14 +55,16 @@ export async function addImage(input: { kind: ImageKind; ownerId?: string | null
     "clinic.manage",
     async (tx, session) => {
       const ownerId = input.ownerId || null;
-      const alike = and(eq(clinicImages.kind, input.kind), ownerId ? eq(clinicImages.ownerId, ownerId) : isNull(clinicImages.ownerId), isNull(clinicImages.removedAt));
+      // A picture goes with the settings it belongs to: this clinic's own, or the ones they all share.
+      const { branchId } = await loadSettings(tx, session.branch.id);
+      const alike = and(eq(clinicImages.kind, input.kind), ownerId ? eq(clinicImages.ownerId, ownerId) : and(isNull(clinicImages.ownerId), eq(clinicImages.branchId, branchId)), isNull(clinicImages.removedAt));
       if (SINGLE.includes(input.kind)) await tx.update(clinicImages).set({ removedAt: new Date() }).where(alike);
       const count = await tx.$count(clinicImages, alike);
       const most = MOST[input.kind];
       if (most && count >= most) throw new ClinicError("too_many_pictures", { max: most });
       const [row] = await tx
         .insert(clinicImages)
-        .values({ kind: input.kind, ownerId, caption: input.caption?.trim().slice(0, 200) || null, mime, bytes: input.bytes, sortOrder: count, createdBy: session.user.id })
+        .values({ branchId, kind: input.kind, ownerId, caption: input.caption?.trim().slice(0, 200) || null, mime, bytes: input.bytes, sortOrder: count, createdBy: session.user.id })
         .returning({ id: clinicImages.id });
       return row;
     },
@@ -65,7 +75,7 @@ export async function addImage(input: { kind: ImageKind; ownerId?: string | null
 export async function removeImage(id: string) {
   return clinicWrite(
     "clinic.manage",
-    (tx) => tx.update(clinicImages).set({ removedAt: new Date() }).where(and(eq(clinicImages.id, id), isNull(clinicImages.removedAt))),
+    (tx, session) => tx.update(clinicImages).set({ removedAt: new Date() }).where(and(eq(clinicImages.id, id), picturesOf(session.branch.id))),
     () => ({ action: "picture_removed", entityType: "images", entityId: id }),
   );
 }
@@ -80,13 +90,14 @@ export async function publicImage(id: string) {
 
 /* ------------------------------------------------------ what is offered online */
 
-/** Every service in the order clients see it, and whether they see it at all. */
+/** Every service of the open clinic in the order clients see it, and whether they see it at all. */
 export async function onlineOffer() {
-  const { db } = await clinicRead("clinic.manage");
+  const { db, session } = await clinicRead("clinic.manage");
+  const at = session.branch.id;
   const [categories, rows, people] = await Promise.all([
-    db.select({ id: serviceCategories.id, name: serviceCategories.name }).from(serviceCategories).where(isNull(serviceCategories.archivedAt)).orderBy(asc(serviceCategories.sortOrder), asc(serviceCategories.name)),
-    db.select({ id: services.id, name: services.name, categoryId: services.categoryId, online: services.onlineBookable }).from(services).where(and(isNull(services.archivedAt), eq(services.days, 1))).orderBy(asc(services.sortOrder), asc(services.name)),
-    db.select({ id: clinicEmployees.userId, name: clinicEmployees.displayName, online: clinicEmployees.onlineBookable, onBook: clinicEmployees.onBook }).from(clinicEmployees).where(eq(clinicEmployees.active, true)).orderBy(asc(clinicEmployees.sortOrder), asc(clinicEmployees.displayName)),
+    db.select({ id: serviceCategories.id, name: serviceCategories.name }).from(serviceCategories).where(and(isNull(serviceCategories.archivedAt), listedAt(serviceCategories, at))).orderBy(asc(serviceCategories.sortOrder), asc(serviceCategories.name)),
+    db.select({ id: services.id, name: services.name, categoryId: services.categoryId, online: services.onlineBookable }).from(services).where(and(isNull(services.archivedAt), eq(services.days, 1), listedAt(services, at))).orderBy(asc(services.sortOrder), asc(services.name)),
+    db.select({ id: clinicEmployees.userId, name: clinicEmployees.displayName, online: clinicEmployees.onlineBookable, onBook: clinicEmployees.onBook }).from(clinicEmployees).where(and(eq(clinicEmployees.active, true), staffListedAt(at))).orderBy(asc(clinicEmployees.sortOrder), asc(clinicEmployees.displayName)),
   ]);
   return { categories: categories.map((c) => ({ ...c, services: rows.filter((s) => s.categoryId === c.id) })), people: people.filter((p) => p.onBook) };
 }
@@ -95,7 +106,9 @@ export async function onlineOffer() {
 export async function saveOnlineOffer(input: { categoryIds: string[]; services: Array<{ id: string; online: boolean }>; people: Array<{ id: string; online: boolean }> }) {
   return clinicWrite(
     "clinic.manage",
-    async (tx) => {
+    async (tx, session) => {
+      await assertKnown(tx, session, serviceCategories, input.categoryIds);
+      await assertKnown(tx, session, services, input.services.map((s) => s.id));
       // One order everywhere, so rows are locked the same way round each time.
       const place = new Map(input.categoryIds.map((id, i) => [id, i]));
       for (const id of [...place.keys()].sort()) await tx.update(serviceCategories).set({ sortOrder: place.get(id)! }).where(eq(serviceCategories.id, id));
@@ -138,14 +151,14 @@ export async function becomeKiosk(name: string) {
 
 export async function readGiftOrders() {
   const { session, db } = await clinicRead("clinic.checkout");
-  const rows = await listGiftOrders(db);
+  const rows = await listGiftOrders(db, session.branch.id);
   // The number is as good as money, so it is shown to those who look after balances.
   const codes = can(session.grant, "clinic.balance");
   return rows.map((r) => ({ ...r, code: codes ? r.code : null }));
 }
 export async function waitingGiftOrders() {
-  const { db } = await clinicRead("clinic.checkout");
-  return db.$count(giftCardOrders, eq(giftCardOrders.status, "waiting"));
+  const { db, session } = await clinicRead("clinic.checkout");
+  return db.$count(giftCardOrders, and(eq(giftCardOrders.status, "waiting"), listedAt(giftCardOrders, session.branch.id)));
 }
 export async function takeGiftPayment(input: { orderId: string; tender: Tender; tenderName?: string | null }) {
   const paid = await clinicWrite(
@@ -157,5 +170,5 @@ export async function takeGiftPayment(input: { orderId: string; tender: Tender; 
   return { ticketId: paid.ticketId };
 }
 export async function dropGiftOrder(id: string) {
-  return clinicWrite("clinic.checkout", (tx, session) => cancelGiftOrder(tx, id, session.user.id), (order) => ({ action: "gift_order_cancelled", entityType: "gift_card_orders", entityId: id, after: { number: order.orderNumber } }));
+  return clinicWrite("clinic.checkout", (tx, session) => cancelGiftOrder(tx, id, session.branch.id, session.user.id), (order) => ({ action: "gift_order_cancelled", entityType: "gift_card_orders", entityId: id, after: { number: order.orderNumber } }));
 }

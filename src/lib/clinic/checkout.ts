@@ -11,6 +11,7 @@ import {
   giftCardEntries,
   giftCards,
   items,
+  membershipPlans,
   packageItems,
   packageProducts,
   packages,
@@ -27,6 +28,7 @@ import {
   tickets,
 } from "@/db/schema";
 import { shelfOf } from "@/lib/branches/branches";
+import { assertListed, listedAt, listedIds } from "@/lib/branches/separate";
 import { today } from "@/lib/format/date";
 import { allocateFefo, fefoOrder, isSellable } from "@/lib/stock/fefo";
 import { applyMovement } from "@/lib/stock/ledger";
@@ -142,7 +144,8 @@ export async function openTransaction(
   input: { branchId: string; clientId: string | null },
   actorId: string,
 ) {
-  const ticketNumber = await nextTicketNumber(tx, today());
+  await assertListed(tx, clients, [input.clientId], input.branchId, "client_not_found");
+  const ticketNumber = await nextTicketNumber(tx, today(), input.branchId);
   const [ticket] = await tx
     .insert(tickets)
     .values({ ticketNumber, branchId: input.branchId, clientId: input.clientId, createdBy: actorId, status: "scheduled" })
@@ -174,6 +177,7 @@ export async function saveCheckoutLines(
   if (clientId !== ticket.clientId) {
     // A deposit was paid by, and belongs to, the client it was taken from.
     if ((await paidSoFar(tx, ticket.id)) !== 0) throw new ClinicError("client_has_deposit");
+    await assertListed(tx, clients, [clientId], ticket.branchId, "client_not_found");
     await tx.update(tickets).set({ clientId }).where(eq(tickets.id, ticket.id));
     // Points and discounts were the other client's.
     await setTicketDiscounts(tx, ticket.id, {
@@ -304,9 +308,9 @@ async function extraLine(
       return { kind: "credit" as const, name: "credit", unitPrice: extra.amount };
     }
     const code = normaliseCardCode(extra.code);
-    const { giftCards: rules } = await loadOptions(tx);
+    const { giftCards: rules } = await loadOptions(tx, branchId);
     const [card] = await tx.select().from(giftCards).where(sql`upper(${giftCards.code}) = ${code}`);
-    if (card && !(await resellable(tx, card, rules.allowResell))) throw new ClinicError("gift_card_code_taken");
+    if (card && !(await resellable(tx, card, rules.allowResell, branchId))) throw new ClinicError("gift_card_code_taken");
     const expiresOn = extra.expiresOn || (rules.autoExpiryMonths > 0 ? addMonths(today(), rules.autoExpiryMonths) : null);
     if (!expiresOn && rules.requireExpiry) throw new ClinicError("gift_card_expiry_required");
     if (expiresOn && expiresOn < today()) throw new ClinicError("invalid_date");
@@ -320,6 +324,7 @@ async function extraLine(
   }
 
   if (extra.kind === "membership") {
+    if (!before.some((l) => l.membershipPlanId === extra.planId)) await assertListed(tx, membershipPlans, [extra.planId], branchId, "plan_not_found");
     const sold = await membershipLine(tx, extra, clientId);
     return {
       kind: "membership" as const,
@@ -336,6 +341,7 @@ async function extraLine(
   if (extra.kind === "product") {
     const [item] = await tx.select().from(items).where(eq(items.id, extra.itemId));
     if (!item || item.status !== "active") throw new ClinicError("item_not_found");
+    if (!before.some((l) => l.itemId === item.id)) await assertListed(tx, items, [item.id], branchId, "item_not_found");
     const { free, ...covered } = coverage(extra);
     if (covered.membershipId || covered.usesPrepaid) throw new ClinicError("package_not_theirs");
     const was = before.find((l) => l.itemId === item.id && !isCovered(l));
@@ -357,6 +363,7 @@ async function extraLine(
     const [service] = await tx.select().from(services).where(eq(services.id, extra.serviceId));
     if (!service || service.archivedAt) throw new ClinicError("service_not_found");
     const was = before.find((l) => l.prepaidServiceId === service.id && l.prepaidQty === extra.qty);
+    if (!was) await assertListed(tx, services, [service.id], branchId, "service_not_found");
     // The owner's price for exactly this many, or one visit's price times the count.
     const offer = service.prepaidOffers.find((o) => o.qty === extra.qty)?.price;
     const unitPrice = price(extra.amount, was?.unitPrice ?? offer ?? extra.qty * service.price);
@@ -375,6 +382,7 @@ async function extraLine(
     const [pack] = await tx.select().from(packages).where(eq(packages.id, extra.packageId));
     if (!pack || pack.archivedAt) throw new ClinicError("package_not_found");
     const was = before.find((l) => l.packageId === pack.id);
+    if (!was) await assertListed(tx, packages, [pack.id], branchId, "package_not_found");
     const unitPrice = price(extra.unitPrice, was?.unitPrice ?? (await priceOfPackage(tx, pack)));
     return {
       kind: "package" as const,
@@ -389,6 +397,7 @@ async function extraLine(
 
   const [service] = await tx.select().from(services).where(eq(services.id, extra.serviceId));
   if (!service || service.archivedAt) throw new ClinicError("service_not_found");
+  if (!before.some((l) => l.serviceId === service.id)) await assertListed(tx, services, [service.id], branchId, "service_not_found");
   const { free, ...covered } = coverage(extra);
   const was = before.find((l) => l.serviceId === service.id && !isCovered(l));
   const own = (await loadTerms(tx, [service.id]))(service, extra.employeeId);
@@ -402,7 +411,7 @@ async function extraLine(
     unitPrice,
     discount: free ? 0 : discount(extra.discount, was?.manualDiscount ?? 0, extra.qty * unitPrice),
     taxable: service.taxable,
-    extraTaxes: await taxesOf(tx, service.id),
+    extraTaxes: await taxesOf(tx, service.id, branchId),
     ...covered,
   };
 }
@@ -472,18 +481,18 @@ export async function giftCardBalance(tx: Database, cardId: string): Promise<num
   return Number(row?.sum ?? 0);
 }
 
-/** Whether a used-up card may be sold again under the number it has. */
-async function resellable(tx: Database, card: typeof giftCards.$inferSelect, allowed: boolean) {
-  return allowed && !card.disabledAt && (await giftCardBalance(tx, card.id)) === 0;
+/** Whether a used-up card may be sold again under the number it has. Another clinic's may not. */
+async function resellable(tx: Database, card: typeof giftCards.$inferSelect, allowed: boolean, branchId: string) {
+  return allowed && !card.disabledAt && (await giftCardBalance(tx, card.id)) === 0 && (await listedIds(tx, giftCards, [card.id], branchId)).size > 0;
 }
 
-/** Finds a card that may be spent, locked for the rest of the transaction. */
-async function lockSpendableCard(tx: Database, codeInput: string, amount: number) {
+/** Finds a card that may be spent at this clinic, locked for the rest of the transaction. */
+async function lockSpendableCard(tx: Database, codeInput: string, amount: number, branchId: string) {
   const code = normaliseCardCode(codeInput);
   const [card] = await tx
     .select()
     .from(giftCards)
-    .where(sql`upper(${giftCards.code}) = ${code}`)
+    .where(and(sql`upper(${giftCards.code}) = ${code}`, listedAt(giftCards, branchId)))
     .for("update")
     .limit(1);
   if (!card || card.disabledAt) throw new ClinicError("gift_card_not_found");
@@ -528,6 +537,7 @@ async function takePayment(
   tx: Database,
   input: {
     ticketId: string;
+    branchId: string;
     clientId: string | null;
     kind: "payment" | "deposit";
     payment: PaymentInput;
@@ -540,7 +550,7 @@ async function takePayment(
   const tenderName = payment.tender === "lainnya" ? payment.tenderName?.trim().slice(0, 40) || null : null;
 
   if (payment.tender === "gift_card") {
-    const card = await lockSpendableCard(tx, payment.giftCardCode ?? "", payment.amount);
+    const card = await lockSpendableCard(tx, payment.giftCardCode ?? "", payment.amount, input.branchId);
     giftCardId = card.id;
     await tx.insert(giftCardEntries).values({
       giftCardId: card.id,
@@ -585,7 +595,7 @@ export async function collectDeposit(
   if (input.payment.tender === "pay_later") throw new ClinicError("deposit_needs_payment");
   await takePayment(
     tx,
-    { ticketId: ticket.id, clientId: ticket.clientId, kind: "deposit", payment: input.payment },
+    { ticketId: ticket.id, branchId: ticket.branchId, clientId: ticket.clientId, kind: "deposit", payment: input.payment },
     actorId,
   );
   await writeLog(tx, ticket.id, actorId, "deposit", {
@@ -740,17 +750,17 @@ async function takeConsumables(
   return short;
 }
 
-async function sellGiftCard(tx: Database, ticketId: string, line: OwnLine, actorId: string) {
+async function sellGiftCard(tx: Database, { id: ticketId, branchId }: { id: string; branchId: string }, line: OwnLine, actorId: string) {
   const code = line.giftCardCode!;
   let [card] = await tx
     .insert(giftCards)
-    .values({ code, expiresOn: line.giftCardExpiresOn, ticketId, createdBy: actorId })
+    .values({ branchId, code, expiresOn: line.giftCardExpiresOn, ticketId, createdBy: actorId })
     .onConflictDoNothing()
     .returning();
   if (!card) {
     [card] = await tx.select().from(giftCards).where(sql`upper(${giftCards.code}) = ${code}`).for("update");
-    const { giftCards: rules } = await loadOptions(tx);
-    if (!card || !(await resellable(tx, card, rules.allowResell))) throw new ClinicError("gift_card_code_taken");
+    const { giftCards: rules } = await loadOptions(tx, branchId);
+    if (!card || !(await resellable(tx, card, rules.allowResell, branchId))) throw new ClinicError("gift_card_code_taken");
     await tx.update(giftCards).set({ expiresOn: line.giftCardExpiresOn }).where(eq(giftCards.id, card.id));
   }
   await tx.insert(giftCardEntries).values({ giftCardId: card.id, delta: line.unitPrice, ticketId, createdBy: actorId });
@@ -917,7 +927,7 @@ export async function closeTickets(
   for (const bill of bills) {
     const { ticket, lines } = bill;
     for (const payment of bill.payments) {
-      await takePayment(tx, { ticketId: ticket.id, clientId: payer ?? ticket.clientId, kind: "payment", payment }, actor.id);
+      await takePayment(tx, { ticketId: ticket.id, branchId: ticket.branchId, clientId: payer ?? ticket.clientId, kind: "payment", payment }, actor.id);
     }
     // A deposit larger than the bill becomes the client's credit, not a gift.
     if (bill.due < 0) {
@@ -954,7 +964,7 @@ export async function closeTickets(
       .where(and(inArray(batches.itemId, itemIds), eq(batches.status, "active"), eq(batches.branchId, await shelfOf(tx, bills[0].ticket.branchId))))
       .orderBy(asc(batches.itemId), asc(batches.id)).for("update");
   }
-  const { tickets: rules } = await loadOptions(tx);
+  const { tickets: rules } = await loadOptions(tx, bills[0].ticket.branchId);
   const groupId = group ? randomUUID() : null;
   for (const bill of bills) {
     const { ticket, totals } = bill;
@@ -1011,7 +1021,7 @@ export async function closeTickets(
 /** Redeems what the ticket uses up and gives the client what it sold them. */
 async function handOver(
   tx: Database,
-  ticket: { id: string; clientId: string | null },
+  ticket: { id: string; branchId: string; clientId: string | null },
   lines: readonly OwnLine[],
   actor: CheckoutActor,
 ) {
@@ -1056,7 +1066,7 @@ async function handOver(
         clientId: ticket.clientId!, delta: line.qty * line.unitPrice, kind: "credit_sold", ticketId: ticket.id, createdBy: actor.id,
       });
     }
-    if (line.kind === "gift_card") await sellGiftCard(tx, ticket.id, line, actor.id);
+    if (line.kind === "gift_card") await sellGiftCard(tx, ticket, line, actor.id);
     if (line.kind === "membership") {
       await sellMembership(tx, {
         clientId: ticket.clientId!, ticketId: ticket.id, planId: line.membershipPlanId!,
@@ -1082,7 +1092,7 @@ async function handOver(
     const net = (kinds: readonly string[]) =>
       lines.filter((l) => kinds.includes(l.kind)).reduce((sum, l) => sum + l.qty * l.unitPrice - l.discount, 0);
     await settlePoints(tx, {
-      ticketId: ticket.id, clientId: ticket.clientId, services: net(["service", "package"]), products: net(["product"]),
+      ticketId: ticket.id, branchId: ticket.branchId, clientId: ticket.clientId, services: net(["service", "package"]), products: net(["product"]),
     }, actor.id);
   }
 }

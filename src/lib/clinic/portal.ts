@@ -5,17 +5,17 @@ import { hashPassword, verifyPassword } from "@/lib/auth/password";
 import { checkPasswordPolicy } from "@/lib/auth/password-policy";
 import { clockIn, localDay } from "@/lib/attendance/schedule";
 import { clinicCards } from "@/lib/branches/branches";
+import { listedAt } from "@/lib/branches/separate";
 import { pharmacyTimezone } from "@/lib/format/date";
 import { checkIn, lockDay, lockOpenTicket, moveAppointment, paidSoFar, writeLog } from "./book";
 import { activeForms } from "./catalogue";
 import { ClinicError } from "./errors";
 import { formsNeeded } from "./forms";
 import { createLink, linkHash, readLink } from "./links";
-import { looksLikeEmail } from "./mail";
+import { looksLikeEmail, mailSetupOf } from "./mail";
 import { enqueue, queueVisit, translator, wordsFor } from "./messages";
-import type { MailSetup } from "./mail";
 import { fitsAt, onlineSlots, type OnlineChoice, type OwnVisit } from "./online";
-import { loadOptions } from "./options";
+import { loadOptions, type ClinicOptions } from "./options";
 import { normalisePhone } from "./phone";
 import { fill } from "./words";
 
@@ -28,25 +28,25 @@ import { fill } from "./words";
  */
 
 export async function visitsOf(tx: Database, clientId: string, input: { ticketId?: string; upcoming?: boolean; limit?: number } = {}) {
-  const [{ site }, rows] = [
-    await loadOptions(tx),
-    await tx
-      .select()
-      .from(tickets)
-      .where(
-        and(
-          eq(tickets.clientId, clientId),
-          input.ticketId ? eq(tickets.id, input.ticketId) : undefined,
-          input.upcoming === true ? and(gt(tickets.endsAt, new Date()), inArray(tickets.status, ["requested", "scheduled", "checked_in"])) : undefined,
-          input.upcoming === false ? and(lt(tickets.startsAt, new Date()), inArray(tickets.status, ["closed", "scheduled", "checked_in"])) : undefined,
-        ),
-      )
-      .orderBy(input.upcoming === false ? desc(tickets.startsAt) : asc(tickets.startsAt))
-      .limit(input.limit ?? 20),
-  ];
+  const rows = await tx
+    .select()
+    .from(tickets)
+    .where(
+      and(
+        eq(tickets.clientId, clientId),
+        input.ticketId ? eq(tickets.id, input.ticketId) : undefined,
+        input.upcoming === true ? and(gt(tickets.endsAt, new Date()), inArray(tickets.status, ["requested", "scheduled", "checked_in"])) : undefined,
+        input.upcoming === false ? and(lt(tickets.startsAt, new Date()), inArray(tickets.status, ["closed", "scheduled", "checked_in"])) : undefined,
+      ),
+    )
+    .orderBy(input.upcoming === false ? desc(tickets.startsAt) : asc(tickets.startsAt))
+    .limit(input.limit ?? 20);
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.id);
-  const [lines, rules, answers] = await Promise.all([
+  const at = [...new Set(rows.map((r) => r.branchId))];
+  const siteAt = new Map<string, ClinicOptions["site"]>();
+  for (const clinic of at) siteAt.set(clinic, (await loadOptions(tx, clinic)).site);
+  const [lines, formsAt, answers] = await Promise.all([
     tx
       .select({ ticketId: ticketLines.ticketId, serviceId: ticketLines.serviceId, name: ticketLines.name, employeeId: ticketLines.employeeId, employee: clinicEmployees.displayName, startsAt: ticketLines.startsAt, days: services.days })
       .from(ticketLines)
@@ -54,7 +54,7 @@ export async function visitsOf(tx: Database, clientId: string, input: { ticketId
       .leftJoin(clinicEmployees, eq(clinicEmployees.userId, ticketLines.employeeId))
       .where(and(inArray(ticketLines.ticketId, ids), eq(ticketLines.kind, "service")))
       .orderBy(asc(ticketLines.sortOrder)),
-    activeForms(tx),
+    Promise.all(at.map(async (clinic) => [clinic, await activeForms(tx, clinic)] as const)).then((lists) => new Map(lists)),
     tx.select({ formId: formResponses.formId, ticketId: formResponses.ticketId, createdAt: formResponses.createdAt }).from(formResponses).where(eq(formResponses.clientId, clientId)),
   ]);
   const clinics = await clinicCards(tx);
@@ -62,6 +62,7 @@ export async function visitsOf(tx: Database, clientId: string, input: { ticketId
   const now = Date.now();
   return rows.map((ticket) => {
     const mine = lines.filter((l) => l.ticketId === ticket.id);
+    const [rules, site] = [formsAt.get(ticket.branchId)!, siteAt.get(ticket.branchId)!];
     const live = ticket.status === "requested" || ticket.status === "scheduled";
     const inTime = ticket.startsAt != null && ticket.startsAt.getTime() - now > site.changeHours * 3_600_000;
     const needed = live && ticket.startsAt
@@ -153,7 +154,9 @@ export async function giveReview(tx: Database, input: { clientId: string; ticket
     .onConflictDoNothing()
     .returning({ id: reviews.id });
   if (!row) throw new ClinicError("already_reviewed");
-  const { reviews: rule } = await loadOptions(tx);
+  const [visit] = input.ticketId ? await tx.select({ at: tickets.branchId }).from(tickets).where(eq(tickets.id, input.ticketId)) : [];
+  const [client] = await tx.select({ at: clients.branchId }).from(clients).where(eq(clients.id, input.clientId));
+  const { reviews: rule } = await loadOptions(tx, visit?.at ?? client.at);
   return { id: row.id, google: rule.googleUrl && input.stars >= rule.googleFrom ? rule.googleUrl : null };
 }
 
@@ -178,14 +181,14 @@ export async function setAccountPassword(tx: Database, clientId: string, passwor
 }
 
 /** Who this is, by phone or email and password. A family may share a phone, so each match is tried. */
-export async function signInClient(tx: Database, input: { who: string; password: string }): Promise<{ clientId: string } | null> {
+export async function signInClient(tx: Database, input: { who: string; password: string }, at: string | null = null): Promise<{ clientId: string; branchId: string } | null> {
   const phone = normalisePhone(input.who);
   const email = input.who.trim().toLowerCase();
   const rows = await tx
-    .select({ clientId: clientAccounts.clientId, hash: clientAccounts.passwordHash, failed: clientAccounts.failedCount, lockedUntil: clientAccounts.lockedUntil })
+    .select({ clientId: clientAccounts.clientId, branchId: clients.branchId, hash: clientAccounts.passwordHash, failed: clientAccounts.failedCount, lockedUntil: clientAccounts.lockedUntil })
     .from(clientAccounts)
     .innerJoin(clients, eq(clients.id, clientAccounts.clientId))
-    .where(and(isNull(clientAccounts.disabledAt), isNull(clients.archivedAt), or(phone ? eq(clients.phone, phone) : undefined, eq(sql`lower(${clients.email})`, email))))
+    .where(and(isNull(clientAccounts.disabledAt), isNull(clients.archivedAt), at ? listedAt(clients, at) : undefined, or(phone ? eq(clients.phone, phone) : undefined, eq(sql`lower(${clients.email})`, email))))
     .limit(6);
   const open = rows.filter((r) => !r.lockedUntil || r.lockedUntil < new Date());
   if (open.length === 0) {
@@ -196,7 +199,7 @@ export async function signInClient(tx: Database, input: { who: string; password:
   for (const row of open) {
     if (!(await verifyPassword(row.hash, input.password))) continue;
     await tx.update(clientAccounts).set({ failedCount: 0, lockedUntil: null, lastLoginAt: new Date() }).where(eq(clientAccounts.clientId, row.clientId));
-    return { clientId: row.clientId };
+    return { clientId: row.clientId, branchId: row.branchId };
   }
   for (const row of open) {
     const locked = row.failed + 1 >= LOCK_AFTER;
@@ -228,19 +231,22 @@ export async function endClientSession(tx: Database, token: string) {
  * clinic already has. What the page answers is the same whether anyone was
  * found, so it cannot be used to ask who the clinic's clients are.
  */
-export async function sendAccountLink(tx: Database, typed: string, setup: MailSetup) {
-  if (!setup.configured || !setup.site || !looksLikeEmail(typed)) return;
+export async function sendAccountLink(tx: Database, typed: string, at: string | null = null) {
+  if (!looksLikeEmail(typed)) return;
   const rows = await tx
-    .select({ id: clients.id, firstName: clients.firstName, email: clients.email })
+    .select({ id: clients.id, firstName: clients.firstName, email: clients.email, branchId: clients.branchId })
     .from(clients)
-    .where(and(eq(sql`lower(${clients.email})`, typed.trim().toLowerCase()), isNull(clients.archivedAt)))
+    .where(and(eq(sql`lower(${clients.email})`, typed.trim().toLowerCase()), isNull(clients.archivedAt), at ? listedAt(clients, at) : undefined))
     .limit(5);
   for (const client of rows) {
     const recent = await tx.$count(messages, and(eq(messages.clientId, client.id), eq(messages.kind, "account"), gt(messages.createdAt, new Date(Date.now() - 3_600_000))));
     if (recent >= 3) continue;
-    const words = wordsFor(translator(setup.locale), "account", { subject: null, body: null });
-    const blanks = { client: client.firstName, clinic: setup.brand, phone: setup.phone ?? "", link: "{link:account}" };
-    await enqueue(tx, { kind: "account", channel: "email", recipient: client.email!, clientId: client.id, subject: fill(words.subject, { ...blanks, link: "" }), body: fill(words.body, blanks) });
+    // Somebody known to two separate clinics has a profile, and so an account, at each.
+    const from = await mailSetupOf(tx, client.branchId);
+    if (!from.configured || !from.site || !(await loadOptions(tx, client.branchId)).site.accounts) continue;
+    const words = wordsFor(translator(from.locale), "account", { subject: null, body: null });
+    const blanks = { client: client.firstName, clinic: from.clinic, phone: from.phone ?? "", link: "{link:account}" };
+    await enqueue(tx, { kind: "account", channel: "email", recipient: client.email!, clientId: client.id, branchId: client.branchId, subject: fill(words.subject, { ...blanks, link: "" }), body: fill(words.body, blanks) });
   }
 }
 

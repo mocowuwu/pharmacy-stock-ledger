@@ -252,7 +252,7 @@ export function BookScreen({ book, choices, waitlist, rights, day, view, people:
       )}
       {open?.kind === "ticket" && (
         <TicketDialog
-          ticketId={open.id} at={open.at} rights={rights} brand={brand} onClose={() => setOpen(null)} onChanged={() => router.refresh()}
+          ticketId={open.id} at={open.at} rights={rights} brand={brand} onClose={() => setOpen(null)}
           onEdit={(ticket) => setOpen({ kind: "book", seed: { slot: { day: ticket.day!, minute: ticket.start!, employeeId: null }, ticket }, at: open.at })}
           onMove={(ticket) => {
             const first = ticket.lines.find((l) => l.kind === "service")!;

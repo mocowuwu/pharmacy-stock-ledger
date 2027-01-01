@@ -6,6 +6,7 @@ import {
   clinicSettings,
   clinicShiftDays,
   clinicShifts,
+  clinicTaxes,
   closedDays,
   forms,
   formServices,
@@ -30,6 +31,7 @@ import {
 } from "@/db/schema";
 import { letIn, onlyAt } from "@/lib/branches/access";
 import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
+import { assertListed, clinicsSeparate, listedAt, type Listed } from "@/lib/branches/separate";
 import { branchHoldings } from "@/lib/branches/holdings";
 import { applyRateBps } from "@/lib/format/money";
 import { ClinicError } from "./errors";
@@ -63,18 +65,29 @@ const amount = (value: number) => {
   return value;
 };
 
+/** The clinic whose list a record is on: its own, or the one adding it. */
+async function homeOf(tx: Database, table: Listed, id: string | null | undefined, adding: string, code: string): Promise<string> {
+  if (!id) return adding;
+  const [row] = await tx.select({ branchId: table.branchId }).from(table as typeof services).where(eq(table.id, id));
+  if (!row) throw new ClinicError(code);
+  return row.branchId as string;
+}
+
 export async function saveCategory(
   tx: Database,
   input: { id?: string | null; name: string; color: string; sortOrder?: number },
+  branchId: string = MAIN_BRANCH_ID,
 ) {
+  const home = await homeOf(tx, serviceCategories, input.id, branchId, "category_not_found");
   const values = { name: named(input.name), color: colour(input.color), sortOrder: input.sortOrder ?? 0 };
-  const all = await tx.select({ id: serviceCategories.id, name: serviceCategories.name }).from(serviceCategories);
-  if (all.some((c) => c.id !== input.id && c.name.toLowerCase() === values.name.toLowerCase())) {
+  const all = await tx.select({ id: serviceCategories.id, name: serviceCategories.name }).from(serviceCategories).where(listedAt(serviceCategories, home));
+  const before = all.find((c) => c.id === input.id)?.name.toLowerCase();
+  if (values.name.toLowerCase() !== before && all.some((c) => c.id !== input.id && c.name.toLowerCase() === values.name.toLowerCase())) {
     throw new ClinicError("name_taken");
   }
   const [row] = input.id
     ? await tx.update(serviceCategories).set(values).where(eq(serviceCategories.id, input.id)).returning()
-    : await tx.insert(serviceCategories).values(values).returning();
+    : await tx.insert(serviceCategories).values({ ...values, branchId }).returning();
   if (!row) throw new ClinicError("category_not_found");
   return row;
 }
@@ -123,15 +136,19 @@ const minutesIn = (n: number, min: number, max: number) => {
 };
 const maybeColour = (value: string | null | undefined) => (value ? colour(value) : null);
 
-export async function saveService(tx: Database, input: ServiceInput, actorId: string) {
+export async function saveService(tx: Database, input: ServiceInput, actorId: string, branchId: string = MAIN_BRANCH_ID) {
   const code = named(input.code).toUpperCase();
   if (!Number.isInteger(input.durationMinutes) || input.durationMinutes < 5 || input.durationMinutes > 720) {
     throw new ClinicError("invalid_duration");
   }
   const depositValue = input.depositMode === "none" ? 0 : amount(input.depositValue);
   if (input.depositMode === "percent" && depositValue > 10_000) throw new ClinicError("invalid_deposit");
-  const used = await tx.select({ id: services.id, code: services.code }).from(services);
-  if (used.some((s) => s.id !== input.id && s.code.toUpperCase() === code)) throw new ClinicError("code_taken");
+  const home = await homeOf(tx, services, input.id, branchId, "service_not_found");
+  const used = await tx.select({ id: services.id, code: services.code }).from(services).where(listedAt(services, home));
+  // Its own code may stay, even where two lists that became one both have it.
+  const kept = used.some((s) => s.id === input.id && s.code.toUpperCase() === code);
+  if (!kept && used.some((s) => s.id !== input.id && s.code.toUpperCase() === code)) throw new ClinicError("code_taken");
+  await assertListed(tx, serviceCategories, [input.categoryId], home, "category_not_found");
 
   const values = {
     code,
@@ -159,7 +176,7 @@ export async function saveService(tx: Database, input: ServiceInput, actorId: st
   };
   const [service] = input.id
     ? await tx.update(services).set({ ...values, updatedAt: new Date() }).where(eq(services.id, input.id)).returning()
-    : await tx.insert(services).values({ ...values, createdBy: actorId }).returning();
+    : await tx.insert(services).values({ ...values, branchId, createdBy: actorId }).returning();
   if (!service) throw new ClinicError("service_not_found");
 
   await tx.delete(serviceEmployees).where(eq(serviceEmployees.serviceId, service.id));
@@ -178,7 +195,9 @@ export async function saveService(tx: Database, input: ServiceInput, actorId: st
     }
   }
   if (input.taxIds) {
-    await tx.delete(serviceTaxes).where(eq(serviceTaxes.serviceId, service.id));
+    await assertListed(tx, clinicTaxes, input.taxIds, branchId, "tax_not_found");
+    // Only this clinic's: a service two separate clinics both do is taxed by each as it says.
+    await tx.delete(serviceTaxes).where(and(eq(serviceTaxes.serviceId, service.id), inArray(serviceTaxes.taxId, tx.select({ id: clinicTaxes.id }).from(clinicTaxes).where(listedAt(clinicTaxes, branchId)))));
     if (input.taxIds.length) await tx.insert(serviceTaxes).values([...new Set(input.taxIds)].map((taxId) => ({ serviceId: service.id, taxId })));
   }
   if (input.branchIds) {
@@ -207,8 +226,7 @@ export async function saveService(tx: Database, input: ServiceInput, actorId: st
     recipe.set(c.itemId, (recipe.get(c.itemId) ?? 0) + c.qty);
   }
   if (recipe.size) {
-    const found = await tx.select({ id: items.id }).from(items).where(inArray(items.id, [...recipe.keys()]));
-    if (found.length !== recipe.size) throw new ClinicError("item_not_found");
+    await assertListed(tx, items, [...recipe.keys()], home, "item_not_found");
     await tx
       .insert(serviceConsumables)
       .values([...recipe].map(([itemId, qty]) => ({ serviceId: service.id, itemId, qty })));
@@ -315,6 +333,8 @@ async function mayShareShelf(tx: Database, id: string | null, shelf: string | nu
   // Deliveries on their way arrive on the shelf it has now.
   if (id && (await branchHoldings(tx, id)).transfers > 0) throw new ClinicError("branch_has_transfers");
   if (shelf == null) return;
+  // Two lists of products cannot stand on one shelf.
+  if (await clinicsSeparate(tx)) throw new ClinicError("shelf_while_separate");
   if (id === MAIN_BRANCH_ID) throw new ClinicError("main_own_shelf");
   const target = all.find((b) => b.id === shelf);
   if (!target || target.archivedAt || shelf === id) throw new ClinicError("branch_not_found");
@@ -375,7 +395,7 @@ export type PackageInput = {
   products?: Array<{ itemId: string; qty: number }>;
 };
 
-export async function savePackage(tx: Database, input: PackageInput, actorId: string) {
+export async function savePackage(tx: Database, input: PackageInput, actorId: string, branchId: string = MAIN_BRANCH_ID) {
   const count = (list: Array<{ id: string; qty: number }>) => {
     const contents = new Map<string, number>();
     for (const i of list) {
@@ -397,9 +417,12 @@ export async function savePackage(tx: Database, input: PackageInput, actorId: st
     // Only a visit can be used on the day; a product is simply handed over.
     autoRedeem: (input.autoRedeem ?? false) && visits.size > 0,
   };
+  const home = await homeOf(tx, packages, input.id, branchId, "package_not_found");
+  await assertListed(tx, services, [...visits.keys()], home, "service_not_found");
+  await assertListed(tx, items, [...products.keys()], home, "item_not_found");
   const [row] = input.id
     ? await tx.update(packages).set(values).where(eq(packages.id, input.id)).returning()
-    : await tx.insert(packages).values({ ...values, createdBy: actorId }).returning();
+    : await tx.insert(packages).values({ ...values, branchId, createdBy: actorId }).returning();
   if (!row) throw new ClinicError("package_not_found");
   // What was sold keeps its own copy of the contents, so this changes only
   // what the next buyer gets.
@@ -627,12 +650,12 @@ export async function clearShiftDay(tx: Database, userId: string, day: string) {
 
 /* ---------------------------------------------------------------- settings */
 
-export type ClinicSettingsInput = Omit<typeof clinicSettings.$inferInsert, "id" | "updatedBy" | "updatedAt">;
+export type ClinicSettingsInput = Omit<typeof clinicSettings.$inferInsert, "branchId" | "updatedBy" | "updatedAt">;
 
 const RULE_COLUMNS = ["ruleOverlap", "ruleNotWorking", "rulePast", "ruleOddHours", "ruleLimitation", "ruleResource"] as const;
 
 /** Reads each setting by name: this arrives as JSON from the settings screen. */
-export async function saveSettings(tx: Database, input: ClinicSettingsInput, actorId: string) {
+export async function saveSettings(tx: Database, input: ClinicSettingsInput, actorId: string, branchId: string) {
   const whole = (value: number | undefined, min: number, max: number) => {
     if (!Number.isInteger(value) || value! < min || value! > max) throw new ClinicError("invalid_setting");
     return value!;
@@ -647,7 +670,7 @@ export async function saveSettings(tx: Database, input: ClinicSettingsInput, act
       return [key, level];
     }),
   );
-  await loadSettings(tx);
+  const { branchId: whose } = await loadSettings(tx, branchId);
   const [row] = await tx
     .update(clinicSettings)
     .set({
@@ -666,7 +689,7 @@ export async function saveSettings(tx: Database, input: ClinicSettingsInput, act
       updatedBy: actorId,
       updatedAt: new Date(),
     })
-    .where(eq(clinicSettings.id, 1))
+    .where(eq(clinicSettings.branchId, whose))
     .returning();
   return row;
 }
@@ -715,7 +738,7 @@ export function cleanFields(fields: readonly FormField[], draft = false): FormFi
   });
 }
 
-export async function saveForm(tx: Database, input: FormInput, actorId: string) {
+export async function saveForm(tx: Database, input: FormInput, actorId: string, branchId: string = MAIN_BRANCH_ID) {
   if (!FORM_REQUIREMENTS.includes(input.requirement)) throw new ClinicError("form_invalid");
   const draft = input.draft === true;
   const fields = cleanFields(input.fields, draft);
@@ -736,9 +759,11 @@ export async function saveForm(tx: Database, input: FormInput, actorId: string) 
     showLogo: input.showLogo === true,
     draft,
   };
+  const home = await homeOf(tx, forms, input.id, branchId, "form_not_found");
+  await assertListed(tx, services, input.serviceIds, home, "service_not_found");
   const [row] = input.id
     ? await tx.update(forms).set({ ...values, updatedAt: new Date() }).where(eq(forms.id, input.id)).returning()
-    : await tx.insert(forms).values({ ...values, createdBy: actorId }).returning();
+    : await tx.insert(forms).values({ ...values, branchId, createdBy: actorId }).returning();
   if (!row) throw new ClinicError("form_not_found");
   await tx.delete(formServices).where(eq(formServices.formId, row.id));
   const ids = [...new Set(input.serviceIds)];
@@ -746,10 +771,10 @@ export async function saveForm(tx: Database, input: FormInput, actorId: string) 
   return row;
 }
 
-/** The forms in force, each with the services it is asked for. Drafts only for whoever is writing them. */
-export async function activeForms(tx: Database, options: { drafts?: boolean } = {}) {
+/** A clinic's forms in force, each with the services it is asked for. Drafts only for whoever is writing them. */
+export async function activeForms(tx: Database, branchId: string, options: { drafts?: boolean } = {}) {
   const [rows, links] = await Promise.all([
-    tx.select().from(forms).where(and(isNull(forms.archivedAt), options.drafts ? undefined : eq(forms.draft, false))).orderBy(asc(forms.name)),
+    tx.select().from(forms).where(and(isNull(forms.archivedAt), listedAt(forms, branchId), options.drafts ? undefined : eq(forms.draft, false))).orderBy(asc(forms.name)),
     tx.select().from(formServices),
   ]);
   return rows.map((f) => ({ ...f, serviceIds: links.filter((l) => l.formId === f.id).map((l) => l.serviceId) }));

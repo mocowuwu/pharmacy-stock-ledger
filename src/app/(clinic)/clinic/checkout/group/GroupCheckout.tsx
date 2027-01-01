@@ -62,7 +62,7 @@ export function GroupCheckout({ tickets, first, promotions, employees, options, 
       <>
         <CheckoutBar over={t("clinic.checkout.group")} title={title} step={2} back={() => setPaying(false)} />
         <Payment
-          ticketIds={ids} payerClientId={payerNow?.client?.id ?? null} bill={bill} total={total} paid={paid}
+          ticketIds={ids} clinicId={tickets[0].branchId} payerClientId={payerNow?.client?.id ?? null} bill={bill} total={total} paid={paid}
           people={here.flatMap((x) => x.lines.map((l) => l.employeeId)).filter((id): id is string => id != null)} employees={employees}
           options={options} tipOffer={tips} servicesTotal={here.flatMap((x) => x.lines).filter((l) => l.kind === "service").reduce((s, l) => s + (l.covered ? 0 : l.qty * l.unitPrice - l.discount), 0)} balance={payerNow?.client?.balance ?? null} hasClient={payerNow != null} onBack={() => setPaying(false)}
         />
@@ -75,7 +75,8 @@ export function GroupCheckout({ tickets, first, promotions, employees, options, 
       const result = await promoteGroupAction({ ticketIds: target.map((x) => x.id), promotionId, on });
       setFailure(result.ok ? null : result);
       setLeft(result.ok ? result.data.left : 0);
-      router.refresh();
+      // A change that went through brings the fresh page back with it.
+      if (!result.ok) router.refresh();
     });
   return (
     <>

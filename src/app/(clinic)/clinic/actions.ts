@@ -169,8 +169,8 @@ export async function switchTaxAction(...args: Args<typeof checkout.switchTax>) 
 export async function balanceAction(...args: Args<typeof checkout.editBalance>) {
   return change(() => checkout.editBalance(...args));
 }
-export async function giftCardLookupAction(code: string) {
-  return attempt(() => checkout.lookUpGiftCard(code));
+export async function giftCardLookupAction(...args: Args<typeof checkout.lookUpGiftCard>) {
+  return attempt(() => checkout.lookUpGiftCard(...args));
 }
 export async function giftCardRegisterAction(...args: Args<typeof checkout.registerGiftCard>) {
   return change(async () => void (await checkout.registerGiftCard(...args)));
@@ -350,8 +350,21 @@ export async function runImportAction(body: FormData) {
   return change(async () => imports.writeImport(JSON.parse(String(body.get("options"))), await uploaded(body)));
 }
 
+export async function readOrchidAction(body: FormData) {
+  return attempt(async () => imports.readOrchidBackup(await uploaded(body)));
+}
+export async function checkOrchidAction(body: FormData) {
+  return attempt(async () => imports.checkOrchidBackup(JSON.parse(String(body.get("parts"))), await uploaded(body)));
+}
+export async function runOrchidAction(body: FormData) {
+  return change(async () => imports.writeOrchidBackup(JSON.parse(String(body.get("parts"))), await uploaded(body)));
+}
+
 export async function saveBranchAction(...args: Args<typeof catalogue.writeBranch>) {
   return change(async () => (await catalogue.writeBranch(...args)).id);
+}
+export async function separateClinicsAction(...args: Args<typeof catalogue.writeSeparation>) {
+  return change(() => catalogue.writeSeparation(...args));
 }
 export async function saveUserClinicsAction(...args: Args<typeof catalogue.writeUserBranches>) {
   return change(() => catalogue.writeUserBranches(...args));

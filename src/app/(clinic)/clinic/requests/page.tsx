@@ -66,7 +66,7 @@ export default async function RequestsPage({ searchParams }: PageProps<"/clinic/
       <section id="log" className="border-t border-rule">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 bg-strip px-4 py-2 sm:px-6"><h2 className="text-lg">{t("clinic.request.log")}</h2><SearchBox placeholder={t("clinic.request.search")} /></div>
         <div className="sm:px-6">
-          <Records
+          <Records find={false}
             columns={[{ label: t("clinic.client.one") }, { label: t("clinic.request.time") }, { label: t("clinic.nav.services") }, { label: t("clinic.client.phone") }, { label: t("clinic.request.number") }, { label: t("common.status") }]}
             rows={past.map((r) => ({
               key: r.id, href: `/clinic?day=${localDay(r.startsAt ?? r.createdAt, zone)}&ticket=${r.id}`,

@@ -34,7 +34,7 @@ export default async function ReferralsPage({ searchParams }: PageProps<"/clinic
           rows={rows.map((r) => ({
             key: r.id, href: `/clinic/clients/${r.id}`,
             cells: [
-              r.name, <Link key="r" href={`/clinic/clients/${r.referrerId}`} className="text-accent hover:underline">{r.referrer}</Link>,
+              r.name, <Link prefetch={false} key="r" href={`/clinic/clients/${r.referrerId}`} className="text-accent hover:underline">{r.referrer}</Link>,
               <span key="d" className="tabular">{formatDate(r.createdAt, locale)}</span>, <span key="s" className="tabular">{formatMoney(r.spent)}</span>,
               r.creditedAt ? <span key="t" className="text-muted">{t("clinic.referral.done", { date: formatDate(r.creditedAt, locale) })}</span> : <ThankButton key="t" clientId={r.id} />,
             ],

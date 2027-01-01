@@ -9,7 +9,7 @@ export async function GET(request: Request, { params }: RouteContext<"/clinic/re
   return exportResponse(request, async (t, query) => {
     const opened = await openReport(report, query);
     if (!opened) return null;
-    const { key, params: p, result, clinic, clinicName } = opened;
-    return { model: reportModel(t, await getLocale(), key, result), title: [t(`clinic.report.names.${key}.title`), clinicName || (clinic && t("clinic.branch.all"))].filter(Boolean).join(" · "), from: p.from, to: p.to };
+    const { key, params: p, result, clinic, clinicName, card } = opened;
+    return { business: card?.name, model: reportModel(t, await getLocale(), key, result), title: [t(`clinic.report.names.${key}.title`), clinicName || (clinic && t("clinic.branch.all"))].filter(Boolean).join(" · "), from: p.from, to: p.to };
   });
 }

@@ -29,7 +29,7 @@ export default async function CheckoutTicketPage({ params, searchParams }: PageP
   const [settings, choices, offers] = await Promise.all([
     getSettings(),
     bookingChoices(ticket.branchId),
-    checkoutOffers({ promotionIds: ticket.offers.promotionIds, at: ticket.startsAt }),
+    checkoutOffers({ promotionIds: ticket.offers.promotionIds, at: ticket.startsAt, branchId: ticket.branchId }),
   ]);
   const ids = typeof group === "string" ? group.split(",").filter(isUuid) : [];
   return (

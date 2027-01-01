@@ -86,7 +86,7 @@ export default async function ClientPage({ params, searchParams }: PageProps<"/c
     return entries.map((e) => { const after = left; left -= e.delta; return { ...e, after }; });
   };
   const ledger = [{ label: t("clinic.profile.ticketId") }, { label: t("clinic.profile.when") }, { label: t("clinic.profile.adjustment"), end: true }, { label: t("clinic.profile.balanceShort"), end: true }, { label: t("clinic.book.with") }, { label: t("clinic.profile.comment") }];
-  const ticketLink = (e: { ticketId: string | null; ticket: string | null; opens?: boolean }) => (e.opens === false ? e.ticket : e.ticketId ? <Link key="ticket" className="tabular text-accent hover:underline" href={`/clinic/tickets/${e.ticketId}`}>{e.ticket}</Link> : "–");
+  const ticketLink = (e: { ticketId: string | null; ticket: string | null; opens?: boolean }) => (e.opens === false ? e.ticket : e.ticketId ? <Link prefetch={false} key="ticket" className="tabular text-accent hover:underline" href={`/clinic/tickets/${e.ticketId}`}>{e.ticket}</Link> : "–");
   const link = "inline-flex min-h-11 items-center gap-1.5 text-accent hover:underline pointer-fine:min-h-8";
   const section = (title: string, body: ReactNode, more?: ReactNode) => (
     <section className="mt-5">
@@ -99,7 +99,7 @@ export default async function ClientPage({ params, searchParams }: PageProps<"/c
     <>
       <ClientBar profile={profile} tab={tab} />
       <div className={column}>
-        {client.mergedInto && <Alert tone="warning">{t("clinic.client.mergedNote")} <Link className="font-medium underline" href={`/clinic/clients/${client.mergedInto}`}>{t("clinic.client.viewProfile")}</Link></Alert>}
+        {client.mergedInto && <Alert tone="warning">{t("clinic.client.mergedNote")} <Link prefetch={false} className="font-medium underline" href={`/clinic/clients/${client.mergedInto}`}>{t("clinic.client.viewProfile")}</Link></Alert>}
         {client.archivedAt && !client.mergedInto && <Alert tone="notice">{t("clinic.client.archivedNote")}</Alert>}
         {tab !== "notes" && profile.notes.filter((n) => n.popup).map((n) => (
           <p key={n.id} className="flex gap-2 rounded border border-warning/40 bg-warning-soft px-3 py-2 text-sm whitespace-pre-wrap text-warning-ink"><Icon name="note" size={18} /> {n.body}</p>
@@ -117,22 +117,22 @@ export default async function ClientPage({ params, searchParams }: PageProps<"/c
                 </div>
               </div>
               <dl className="grid flex-1 basis-64 grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 border-line text-sm sm:border-l sm:pl-6">
-                {points?.enabled && <><dt className="text-muted">{t("clinic.nav.loyalty")}</dt><dd className="tabular"><Link href={`${at}?tab=balance`} className="hover:text-accent">{t("clinic.loyalty.points", { n: points.balance })}</Link></dd></>}
-                <dt className="text-muted">{t("clinic.profile.balanceShort")}</dt><dd className={`tabular ${profile.balance < 0 ? "text-critical" : ""}`}><Link href={`${at}?tab=balance`} className="hover:text-accent">{formatMoney(profile.balance)}</Link></dd>
-                {member && <><dt className="text-muted">{t("clinic.line.membership")}</dt><dd><Link href={`/clinic/memberships/${member.id}`} className="text-accent hover:underline">{member.name}</Link></dd></>}
+                {points?.enabled && <><dt className="text-muted">{t("clinic.nav.loyalty")}</dt><dd className="tabular"><Link prefetch={false} href={`${at}?tab=balance`} className="hover:text-accent">{t("clinic.loyalty.points", { n: points.balance })}</Link></dd></>}
+                <dt className="text-muted">{t("clinic.profile.balanceShort")}</dt><dd className={`tabular ${profile.balance < 0 ? "text-critical" : ""}`}><Link prefetch={false} href={`${at}?tab=balance`} className="hover:text-accent">{formatMoney(profile.balance)}</Link></dd>
+                {member && <><dt className="text-muted">{t("clinic.line.membership")}</dt><dd><Link prefetch={false} href={`/clinic/memberships/${member.id}`} className="text-accent hover:underline">{member.name}</Link></dd></>}
                 <dt className="text-muted">{t("clinic.profile.stat.visits")}</dt><dd className="tabular">{stats.visits}{stats.noShows > 0 && ` · ${t("clinic.profile.stat.noShows")}: ${stats.noShows}`}</dd>
                 <dt className="text-muted">{t("clinic.profile.stat.spent")}</dt><dd className="tabular">{formatMoney(stats.spent)}</dd>
               </dl>
             </div>
             <div className="mt-2 flex flex-wrap gap-x-5 text-sm">
-              {!locked && can(session.grant, "clinic.book") && <Link className={link} href={`/clinic?book=${id}`}><Icon name="book" size={17} /> {t("clinic.client.book")}</Link>}
+              {!locked && can(session.grant, "clinic.book") && <Link prefetch={false} className={link} href={`/clinic?book=${id}`}><Icon name="book" size={17} /> {t("clinic.client.book")}</Link>}
               {!locked && sending.accounts && <SendBy what={{ kind: "invite", clientId: id }} label={t("clinic.message.invite")} phone={client.phone} email={client.email} mail={sending.mail} className={link} />}
               {!client.mergedInto && <ArchiveClient clientId={id} archived={client.archivedAt != null} />}
             </div>
-            {section(t("clinic.profile.recent"), visits(past.slice(0, 5), t("clinic.profile.noVisits")), past.length > 5 && <Link className="text-sm text-accent hover:underline" href={`${at}?tab=history`}>{t("clinic.profile.seeAll")}</Link>)}
+            {section(t("clinic.profile.recent"), visits(past.slice(0, 5), t("clinic.profile.noVisits")), past.length > 5 && <Link prefetch={false} className="text-sm text-accent hover:underline" href={`${at}?tab=history`}>{t("clinic.profile.seeAll")}</Link>)}
             {section(t("clinic.profile.upcoming"), visits(upcoming.slice(0, 5), t("clinic.profile.noUpcoming")))}
             {profile.sent.length > 0 && section(t("clinic.referral.sentBy", { n: profile.sent.length }), (
-              <p className="flex flex-wrap gap-x-4 text-sm">{profile.sent.slice(0, 20).map((s) => <Link key={s.id} href={`/clinic/clients/${s.id}`} className={link}>{s.name}</Link>)}</p>
+              <p className="flex flex-wrap gap-x-4 text-sm">{profile.sent.slice(0, 20).map((s) => <Link prefetch={false} key={s.id} href={`/clinic/clients/${s.id}`} className={link}>{s.name}</Link>)}</p>
             ))}
             {section(t("clinic.profile.messages"), written.length === 0 ? <p className="px-3 py-4 text-sm text-muted italic">{t("clinic.message.noneYet")}</p> : (
               <ul className="mt-1 flex flex-col gap-2 text-sm">
@@ -140,7 +140,7 @@ export default async function ClientPage({ params, searchParams }: PageProps<"/c
                   <li key={m.id} className="rounded bg-surface-2 px-3 py-2"><span className="tabular block text-xs text-muted">{formatDateTime(m.sentAt ?? m.createdAt, locale)} · {t(`clinic.channel.${m.channel}`)}</span>{t(`clinic.message.kind.${m.kind}`)}{m.subject ? `: ${m.subject}` : ""}</li>
                 ))}
               </ul>
-            ), <Link className="text-sm text-accent hover:underline" href={`${at}?tab=messages`}>{t("clinic.profile.conversation")}</Link>)}
+            ), <Link prefetch={false} className="text-sm text-accent hover:underline" href={`${at}?tab=messages`}>{t("clinic.profile.conversation")}</Link>)}
           </Panel>
         )}
         {tab === "history" && (

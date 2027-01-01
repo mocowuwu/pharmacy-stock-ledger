@@ -47,7 +47,7 @@ export function Tips({ rows, children }: { rows: Awaited<ReturnType<typeof listT
             key: r.id,
             lead: open.includes(r) && <Tick checked={picked.includes(r.id)} label={t("clinic.client.select", { name: `${r.employee} ${formatMoney(r.amount)}` })} onChange={(on) => setPicked(on ? [...picked, r.id] : picked.filter((x) => x !== r.id))} />,
             cells: [
-              r.employee, <span key="d" className="tabular">{formatDateTime(r.createdAt, locale)}</span>, <Link key="t" className="tabular text-accent hover:underline" href={`/clinic/tickets/${r.ticketId}`}>{r.ticket}</Link>,
+              r.employee, <span key="d" className="tabular">{formatDateTime(r.createdAt, locale)}</span>, <Link prefetch={false} key="t" className="tabular text-accent hover:underline" href={`/clinic/tickets/${r.ticketId}`}>{r.ticket}</Link>,
               r.kind === "direct" ? t("clinic.checkout.tipDirect") : r.settledAt ? t(r.payrollId ? "clinic.tips.byPayroll" : "clinic.tips.settled", { date: formatDateTime(r.settledAt, locale) }) : t("clinic.tips.held"),
               <span key="a" className="tabular">{formatMoney(r.amount)}</span>,
             ],

@@ -10,7 +10,11 @@ import { Refusal } from "@/app/(clinic)/_ui/parts";
 import { outline, primary, plain } from "../_ui/look";
 import { accountLinkAction, clientSignInAction, clientSignOutAction, joinAction, saveMyDetailsAction } from "../actions";
 
-export function SignIn({ mail, phone }: { mail: boolean; phone: string | null }) {
+export function SignIn({ mail, phone, clinic }: {
+  mail: boolean; phone: string | null;
+  /** The clinic the address names, whose clients alone sign in here. */
+  clinic: string | null;
+}) {
   const t = useTranslations();
   const router = useRouter();
   const [who, setWho] = useState("");
@@ -21,7 +25,7 @@ export function SignIn({ mail, phone }: { mail: boolean; phone: string | null })
   const [busy, start] = useTransition();
   if (asking) {
     return (
-      <form className="m-auto flex w-full max-w-sm flex-col gap-3 pb-24" onSubmit={(e) => { e.preventDefault(); start(async () => { const r = await accountLinkAction(who); if (r.ok) setSent(true); else setFailure(r); }); }}>
+      <form className="m-auto flex w-full max-w-sm flex-col gap-3 pb-24" onSubmit={(e) => { e.preventDefault(); start(async () => { const r = await accountLinkAction(who, clinic); if (r.ok) setSent(true); else setFailure(r); }); }}>
         <h1 className="text-2xl font-semibold">{t("clinic.account.getLink")}</h1>
         {sent ? <p role="status" className="rounded-lg bg-accent-soft p-4 text-sm">{t("clinic.account.linkSent")}</p> : (
           <>
@@ -36,7 +40,7 @@ export function SignIn({ mail, phone }: { mail: boolean; phone: string | null })
     );
   }
   return (
-    <form className="m-auto flex w-full max-w-sm flex-col gap-3 pb-24" onSubmit={(e) => { e.preventDefault(); start(async () => { const r = await clientSignInAction({ who, password }); if (r.ok) { setFailure(null); router.refresh(); } else setFailure(r); }); }}>
+    <form className="m-auto flex w-full max-w-sm flex-col gap-3 pb-24" onSubmit={(e) => { e.preventDefault(); start(async () => { const r = await clientSignInAction({ clinic, who, password }); if (r.ok) { setFailure(null); router.refresh(); } else setFailure(r); }); }}>
       <h1 className="text-2xl font-semibold">{t("clinic.account.signIn")}</h1>
       <Field label={t("clinic.account.who")}><input value={who} required maxLength={200} autoComplete="username" autoCapitalize="none" onChange={(e) => setWho(e.target.value)} className={inputClass} /></Field>
       <Field label={t("clinic.account.password")}><input type="password" required value={password} maxLength={200} autoComplete="current-password" onChange={(e) => setPassword(e.target.value)} className={inputClass} /></Field>

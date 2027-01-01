@@ -3,6 +3,7 @@ import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type { Database } from "@/db/client";
 import { branches, branchUsers, clinicEmployees, settings } from "@/db/schema";
 import { MAIN_BRANCH_ID } from "./ids";
+import { whileSeparate } from "./separate";
 
 /**
  * Which clinics there are, who may open them, and whose shelf each sells from.
@@ -80,7 +81,12 @@ export async function shelfOf(tx: Database, branchId: string): Promise<string> {
   return row.shelfId;
 }
 
-/** Name, address and phone as a receipt or a message gives them. */
+const apart = whileSeparate(sql`true`, sql`false`) as SQL<boolean>;
+
+/**
+ * Name, address and phone as a receipt or a message gives them. Clinics kept
+ * separate go by their own names alone, and by nobody else's phone.
+ */
 export async function branchCard(tx: Database, branchId: string) {
   const [row] = await tx
     .select({
@@ -93,21 +99,23 @@ export async function branchCard(tx: Database, branchId: string) {
       businessAddress: settings.businessAddress,
       businessPhone: settings.businessPhone,
       businessLicence: settings.licenceNumber,
+      apart,
     })
     .from(branches)
     .leftJoin(settings, eq(settings.id, 1))
     .where(eq(branches.id, branchId));
   if (!row) throw new BranchError("branch_not_found");
+  const main = row.id === MAIN_BRANCH_ID;
   return {
     id: row.id,
     /** The business; the clinic's own name comes under it, when it has one. */
-    name: row.businessName ?? "",
-    branch: row.name || null,
+    name: (row.apart && row.name) || (row.businessName ?? ""),
+    branch: row.apart ? null : row.name || null,
     // The business's address and licence are the main clinic's. Another one that
     // has not given its own says nothing rather than somebody else's.
-    address: row.address ?? (row.id === MAIN_BRANCH_ID ? row.businessAddress : null) ?? null,
-    phone: row.phone ?? row.businessPhone ?? null,
-    licenceNumber: row.licenceNumber ?? (row.id === MAIN_BRANCH_ID ? row.businessLicence : null) ?? null,
+    address: row.address ?? (main ? row.businessAddress : null) ?? null,
+    phone: row.phone ?? (main || !row.apart ? row.businessPhone : null) ?? null,
+    licenceNumber: row.licenceNumber ?? (main ? row.businessLicence : null) ?? null,
   };
 }
 export type BranchCard = Awaited<ReturnType<typeof branchCard>>;
@@ -121,15 +129,15 @@ export function clinicTitle(brand: string, clinic: string | null | undefined): s
 /** Every clinic in use with where it is, for people who have to find it. */
 export async function clinicCards(tx: Database) {
   const rows = await tx
-    .select({ id: branches.id, name: branchNameSql, address: branches.address, phone: branches.phone, online: branches.online, businessAddress: settings.businessAddress, businessPhone: settings.businessPhone })
+    .select({ id: branches.id, name: branchNameSql, address: branches.address, phone: branches.phone, online: branches.online, businessAddress: settings.businessAddress, businessPhone: settings.businessPhone, apart })
     .from(branches)
     .leftJoin(settings, eq(settings.id, 1))
     .where(isNull(branches.archivedAt))
     .orderBy(asc(branches.sortOrder), asc(branches.name));
-  return rows.map(({ businessAddress, businessPhone, ...row }) => ({
+  return rows.map(({ businessAddress, businessPhone, apart, ...row }) => ({
     ...row,
     address: row.address?.trim() || (row.id === MAIN_BRANCH_ID ? businessAddress?.trim() : null) || null,
-    phone: row.phone?.trim() || businessPhone?.trim() || null,
+    phone: row.phone?.trim() || (row.id === MAIN_BRANCH_ID || !apart ? businessPhone?.trim() : null) || null,
   }));
 }
 

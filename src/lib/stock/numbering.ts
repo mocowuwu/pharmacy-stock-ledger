@@ -24,6 +24,11 @@ import type { Database } from "@/db/client";
  * number: everything before that point can still run concurrently, and only
  * the moment of numbering is single-file. It is always the last lock taken in
  * a transaction, so it cannot be half of a deadlock cycle.
+ *
+ * Which numbers a new one follows is `seriesAt` in `src/lib/branches/separate.ts`:
+ * clinics that are kept separate each count on their own. The lock stays the
+ * whole business's either way, so that turning the switch back cannot fall
+ * between one clinic reading and another writing.
  */
 export async function lockNumberSeries(
   tx: Database,

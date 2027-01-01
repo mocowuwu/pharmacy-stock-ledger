@@ -18,10 +18,10 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function FormResponsePage({ params }: PageProps<"/clinic/forms/responses/[id]">) {
-  await requirePermission("clinic.records");
+  const session = await requirePermission("clinic.records");
   const { id } = await params;
   if (!isUuid(id)) notFound();
-  const look = await clinicLook();
+  const look = await clinicLook(session.branch.id);
   const t = await getTranslations();
   const locale = (await getLocale()) as "id" | "en";
   const row = await readFormResponse(id);

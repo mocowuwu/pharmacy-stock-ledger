@@ -11,6 +11,7 @@ import {
   users,
 } from "@/db/schema";
 import type { ActiveSession } from "@/lib/auth/session";
+import { listedAt } from "@/lib/branches/separate";
 import { onMyShelves } from "./branches";
 import { assertPermission } from "./session";
 import { recordAudit } from "@/lib/audit";
@@ -221,6 +222,7 @@ export async function countableCategories() {
       batches,
       and(eq(batches.itemId, items.id), eq(batches.branchId, branch.shelfId), sql`${batches.status} in ('active','quarantined','expired')`),
     )
+    .where(listedAt(categories, branch.id))
     .groupBy(categories.id, categories.name)
     .orderBy(asc(categories.name));
 }

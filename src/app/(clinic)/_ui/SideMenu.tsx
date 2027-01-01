@@ -43,7 +43,7 @@ export function SideMenu({ label, groups, signOut }: { label: string; groups: Me
               <ul className="pb-1">
                 {g.items.map((i) => (
                   <li key={i.href}>
-                    <Link href={i.href} aria-current={i.href === at ? "page" : undefined} className={`flex min-h-11 items-center justify-between gap-2 border-l-2 py-1.5 pr-4 pl-8 text-sm pointer-fine:min-h-9 ${i.href === at ? "border-accent bg-accent-soft text-accent" : "border-transparent text-muted hover:text-foreground"}`}>{i.label} {count(i.badge, i.alarm)}</Link>
+                    <Link prefetch={false} href={i.href} aria-current={i.href === at ? "page" : undefined} className={`flex min-h-11 items-center justify-between gap-2 border-l-2 py-1.5 pr-4 pl-8 text-sm pointer-fine:min-h-9 ${i.href === at ? "border-accent bg-accent-soft text-accent" : "border-transparent text-muted hover:text-foreground"}`}>{i.label} {count(i.badge, i.alarm)}</Link>
                   </li>
                 ))}
               </ul>

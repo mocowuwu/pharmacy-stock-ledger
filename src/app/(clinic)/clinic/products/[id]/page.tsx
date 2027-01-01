@@ -35,7 +35,7 @@ export default async function ProductPage({ params }: PageProps<"/clinic/product
   if (!item) notFound();
   const may = (permission: Permission) => can(session.grant, permission);
   const [batches, stock, categories, movements, witnesses, settings, elsewhere] = await Promise.all([
-    batchesForItem(id), productOrdering(id), listCategories(), movementsForItem(id, 50), may("stock.dispose") ? witnessOptions() : null, getSettings(), onHandElsewhere(id),
+    batchesForItem(id), productOrdering(id), listCategories(item), movementsForItem(id, 50), may("stock.dispose") ? witnessOptions() : null, getSettings(), onHandElsewhere(id),
   ]);
   const flags = moduleFlags(settings);
   const [manage, cost] = [may("clinic.manage"), may("reports.financial")];

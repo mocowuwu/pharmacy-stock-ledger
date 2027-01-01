@@ -21,7 +21,7 @@ export type ReportPeriod = "past" | "ahead" | "now";
 export type ReportFilter = "employee" | "category" | "itemCategory";
 type Entry = {
   category: ReportCategory; period?: ReportPeriod; filters?: readonly ReportFilter[]; needs?: readonly Permission[];
-  /** About something all the clinics share -- clients, balances, one payroll -- so it is never narrowed to one of them. */
+  /** About something all the clinics share -- clients, balances, one payroll -- so it is not narrowed to one of them unless they are kept separate. */
   shared?: boolean;
 };
 

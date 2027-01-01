@@ -29,14 +29,14 @@ import { TopBar, type ClinicNavItem, type Notice } from "./_ui/TopBar";
 export default async function ClinicLayout({ children }: LayoutProps<"/">) {
   const session = await requireSession({ allowAttendee: true });
   const t = await getTranslations();
-  const { main, more, settings, flags, clock, home } = await myMenu(session);
+  const { main, more, flags, clock, home } = await myMenu(session);
   const staff = session.user.kind !== "attendee";
   const may = (permission: Parameters<typeof can>[1]) => staff && can(session.grant, permission);
   const db = await getDb();
   const [waiting, unsent, look, stock, places, attendance, offline, orders] = await Promise.all([
     flags.clinic && may("clinic.requests") ? db.$count(tickets, and(eq(tickets.status, "requested"), eq(tickets.branchId, session.branch.id))) : 0,
     flags.clinic && may("clinic.book") ? countToSend() : null,
-    clinicLook(),
+    clinicLook(session.branch.id),
     may("alerts.view") ? alertBadge() : null,
     staff ? clinicChoices() : { open: session.branch.id, clinics: [] },
     may("attendance.approve") ? reviewCount() : 0,
@@ -62,7 +62,7 @@ export default async function ClinicLayout({ children }: LayoutProps<"/">) {
         more={more.map(item)}
         home={home}
         demo={isDemo()}
-        brand={settings.businessName || t("app.name")}
+        brand={look.brand}
         logo={look.logo}
         places={places}
         notices={notices}

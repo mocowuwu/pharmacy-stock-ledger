@@ -35,7 +35,7 @@ export default async function CheckoutPage({ searchParams }: PageProps<"/clinic/
   });
   return (
     <>
-      <TitleBar title={t("clinic.nav.checkout")} actions={<Link className={plain} href="/clinic/tickets">{t("clinic.checkout.allClosed")}</Link>}>
+      <TitleBar title={t("clinic.nav.checkout")} actions={<Link prefetch={false} className={plain} href="/clinic/tickets">{t("clinic.checkout.allClosed")}</Link>}>
         <NewTransaction canAdd={can(session.grant, "clinic.clients")} asked={query.new === "1"} />
       </TitleBar>
       <SelectAppointment key={select} rows={rows} day={day} today={today} searching={text !== ""} selected={select} />

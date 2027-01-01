@@ -14,12 +14,12 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function FillFormPage({ params, searchParams }: PageProps<"/clinic/forms/[id]/fill">) {
-  await requirePermission("clinic.view");
+  const session = await requirePermission("clinic.view");
   const { id } = await params;
   const { client: clientId, ticket } = await searchParams;
   if (!isUuid(id) || typeof clientId !== "string" || !isUuid(clientId)) notFound();
   const [look, forms, client] = await Promise.all([
-    clinicLook(),
+    clinicLook(session.branch.id),
     listForms(),
     readClientSummary(clientId).catch((error) => {
       if (error instanceof ClinicError) return null;

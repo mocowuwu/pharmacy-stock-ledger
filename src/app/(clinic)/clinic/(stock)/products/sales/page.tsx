@@ -44,7 +44,7 @@ export default async function SalesPage({ searchParams }: PageProps<"/clinic/pro
       </Head>
       {waiting > 0 && <div className="px-4 pt-4 sm:px-6"><Alert tone="warning"><Link href="/clinic/products/offline" className="font-medium hover:underline">{t("offlineReview.waiting", { count: waiting })}</Link></Alert></div>}
       <div className="sm:px-6">
-        <Records
+        <Records find={false}
           columns={[{ label: t("sales.number") }, { label: t("sales.when") }, { label: t("sales.cashier") }, { label: t("sales.method") }, { label: t("sales.status") }, { label: t("sales.total"), end: true }]}
           rows={rows.map((s) => ({
             key: s.id, href: `/clinic/products/sales/${s.id}`, faint: s.status === "voided",

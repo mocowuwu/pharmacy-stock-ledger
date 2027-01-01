@@ -373,7 +373,12 @@
     "transfer_clinic": "Choose a location that is still in use.",
     "branch_not_found": "Location not found.",
     "branch_not_yours": "You are not assigned to that location.",
-    "branch_not_chosen": "Choose a location first."
+    "branch_not_chosen": "Choose a location first.",
+    "transfer_separate": "The locations are kept separate, so stock cannot be sent between them.",
+    "barcode_taken": "Another item already has this barcode.",
+    "name_taken": "That name is already on the list.",
+    "category_not_found": "That category is not on the list. Choose another.",
+    "supplier_required": "Choose a supplier from the list."
   },
   "itemsImport": {
     "title": "Import Catalogue",
@@ -772,6 +777,14 @@
       "none": "Nobody is set up for attendance yet."
     },
     "appointmentsNone": "No appointments today.",
+    "birthdays": {
+      "window": "Patients and staff, next {days} days",
+      "none": "No birthdays coming up.",
+      "today": "Today",
+      "tomorrow": "Tomorrow",
+      "staff": "Staff",
+      "turns": "turns {age}"
+    },
     "customize": "Customize"
   },
   "returns": {
@@ -3062,7 +3075,18 @@
               "4": "Switch to it from the menu under your name, then add its rooms, opening hours and first stock."
             },
             "tip": "A service is offered everywhere until you tick locations under Offered At on that service.",
-            "warn": "Clients, prices, minimum stock levels, gift cards and accounts are the same at every location. Only what happens there is kept apart."
+            "warn": "Clients, prices, minimum stock levels, gift cards and accounts are the same at every location, unless you keep the locations separate."
+          },
+          "separate": {
+            "title": "Keeping locations separate",
+            "steps": {
+              "1": "The owner opens Settings, Locations and presses Keep Separate. Read what changes, then confirm.",
+              "2": "Switch to the other location from the menu under your name.",
+              "3": "Bring in its own clients, services and products under Settings, Import. They go only into that location.",
+              "4": "Go through Settings there: hours, messages, online booking and the website are that location's own now."
+            },
+            "tip": "What both locations had already used stays on both lists, so no history is lost. Sign-ins, PPN and the email account stay shared.",
+            "warn": "Receive any stock still on its way between locations first. Once they are separate, none can be sent."
           }
         }
       },
@@ -3643,6 +3667,8 @@
       "clinic_visitsHint": "Tickets, no-shows and cancellations.",
       "appointments_today": "Today's appointments",
       "appointments_todayHint": "Who is booked today, in order.",
+      "birthdays": "Upcoming birthdays",
+      "birthdaysHint": "Patients and staff with a birthday in the next two weeks.",
       "attendance_today": "Attendance today",
       "attendance_todayHint": "Who is checked in, late or missing."
     }
@@ -4151,6 +4177,19 @@
       "save": "Save",
       "add": "Add To Staff",
       "addHelp": "Makes a staff record with this name. Their week here becomes their clinic schedule."
+    },
+    "connect": {
+      "title": "{count, plural, one {# account} other {# accounts}} not on the staff list",
+      "help": "Their check-ins are not paid until each is connected to a staff member. Nothing changes until you press Connect.",
+      "sameName": "same name found",
+      "later": "Decide later",
+      "addNew": "Add them to the staff list",
+      "save": "Connect",
+      "chip": "Not on staff list",
+      "newHint": "A new staff member, unless this is somebody already on the staff list.",
+      "account": "Attendance Account",
+      "choose": "Choose an account",
+      "newStaff": "A new staff member"
     }
   },
   "clinic": {
@@ -4404,7 +4443,9 @@
       "sorts": {
         "name": "By name",
         "recent": "Last visit first",
-        "newest": "Newest first"
+        "newest": "Newest first",
+        "lastName": "By last name",
+        "away": "Longest since a visit"
       },
       "mergeDetails": "Which details are right?",
       "mergeField": {
@@ -4507,6 +4548,7 @@
     },
     "log": {
       "booked": "Booked",
+      "formerNumber": "Was {number} at the other location",
       "edited": "Edited",
       "booked_online": "Booked online",
       "policy_accepted": "Policy accepted",
@@ -4592,7 +4634,11 @@
       "allTypes": "All types",
       "reason": "Description",
       "length": "Length",
-      "madeBy": "Created By"
+      "madeBy": "Created By",
+      "find": "Find in this list",
+      "found": "{n} of {total}",
+      "sortBy": "Sort by",
+      "noneFound": "Nothing matches."
     },
     "settings": {
       "hours": "Appointment Book Hours",
@@ -4744,7 +4790,8 @@
       "websiteUrl": "Website URL",
       "timezone": "Time Zone",
       "mailHint": "The clinic's messages, receipts and campaigns go out through this server, and so does the pharmacy's morning email.",
-      "sampleClinic": "Clinic clients, tickets and services stay too. Products chosen on services and packages have to be chosen again."
+      "sampleClinic": "Clinic clients, tickets and services stay too. Products chosen on services and packages have to be chosen again.",
+      "sampleEvery": "The products of every location are cleared, not only those of the one that is open."
     },
     "errors": {
       "service_required": "Choose at least one service.",
@@ -4878,6 +4925,7 @@
       "clock_not_in": "Not clocked in.",
       "clock_overlap": "These hours overlap other hours of the same person.",
       "payroll_overlap": "These dates overlap an earlier payroll.",
+      "payroll_shared": "This payroll was worked out for every location together, before they were separated, so it cannot be changed from one of them.",
       "payroll_empty": "There is nobody to pay in this period.",
       "payroll_not_last": "Only the last payroll can be changed.",
       "payroll_too_long": "A payroll covers at most three months.",
@@ -4965,7 +5013,15 @@
       "main_stays": "The main location cannot be put away.",
       "owner_everywhere": "The owner opens every location.",
       "own_clinics": "Somebody else has to change which locations you may open.",
-      "clinic_needed": "Somebody needs at least one location."
+      "clinic_needed": "Somebody needs at least one location.",
+      "orchid_not_a_backup": "That is not an Orchid backup. Choose the .zip file Orchid made.",
+      "orchid_unreadable": "This backup cannot be read. It may be from another version of Orchid, or damaged.",
+      "orchid_nothing": "Choose at least one thing to import.",
+      "separate_shelf_shared": "One location still sells from another's shelf. Give it its own shelf first, then separate them.",
+      "separate_stock_moving": "{transfers, plural, one {# transfer between locations is} other {# transfers between locations are}} still on the way. Receive or call back what was sent first.",
+      "shelf_while_separate": "Locations that are kept separate cannot share a shelf.",
+      "barcode_taken": "Another product already has this barcode.",
+      "campaign_not_found": "That campaign is not here anymore."
     },
     "page": "Page {page} of {pages}",
     "line": {
@@ -6836,6 +6892,7 @@
       "replaced": "Not counted: attendance app used"
     },
     "payroll": {
+      "together": "Worked out for every location together, before they were separated. You see this location's people, and it can no longer be changed.",
       "runs": "Payroll",
       "rates": "Rates",
       "past": "Past payrolls",
@@ -7539,7 +7596,9 @@
       "makeCard": "Make and send the card",
       "payHint": "A card of {amount} is made, sent to the client and counted as received today.",
       "cancelOrder": "Cancel the order",
-      "cancelHint": "The order of {amount} is closed and no card is made."
+      "cancelHint": "The order of {amount} is closed and no card is made.",
+      "whichClinic": "Which location is it for?",
+      "goodAt": "This gift card can be used at {clinic}."
     },
     "kiosk": {
       "title": "Reception tablet",
@@ -7974,7 +8033,9 @@
         "review_shown": "Review shown on the website",
         "review_hidden": "Review taken off the website",
         "export_taken": "List exported",
-        "clinics_given": "Locations somebody may open changed"
+        "clinics_given": "Locations somebody may open changed",
+        "clinics_separated": "Kept the locations separate",
+        "clinics_shared": "Shared the lists between the locations again"
       },
       "details": "Details",
       "about": "Client or Ticket",
@@ -8013,7 +8074,25 @@
       "at": "At {name}",
       "closeAll": "Close all locations that day",
       "offered": "Offered At",
-      "offeredHint": "None ticked means every location."
+      "offeredHint": "None ticked means every location.",
+      "hintSeparate": "Each location runs on its own: its clients, services, products, staff list, appointment book, stock, cash drawer, ticket numbers, settings, website, payroll and reports. Only accounts and a few company details are shared.",
+      "separate": "Separate Locations",
+      "separateOff": "The locations work as one business. They share clients, services, products, suppliers, offers, gift cards, settings, payroll and ticket numbers.",
+      "separateOn": "Each location runs on its own, with its own clients, services, products, tickets, settings, website and payroll. Nothing added in one shows in another.",
+      "separateOwner": "Only the owner can change this.",
+      "separateDo": "Keep Separate",
+      "separateUndo": "Share Again",
+      "separateAsk": "Keep the locations separate?",
+      "separateUndoAsk": "Share everything again?",
+      "separateWhat": "From now on, each location works only with its own clients, services, products, suppliers, packages, memberships, promotions, gift cards, forms and campaigns. An import, an Orchid backup included, goes only into the location that is open.",
+      "separateNumbers": "Each location numbers its own tickets and receipts, and gets its own settings, website and payroll. They start as a copy of what you have now, with the other locations' websites switched off until you publish them.",
+      "separateBoth": "What you already have stays at the location that used it. Anything both have used, such as a client seen at each, stays on both lists, so no history is lost.",
+      "separateStays": "Still shared, because they belong to the company: accounts and access levels, PPN, the email account messages are sent from, the time zone, and the pharmacy's alert rules. You choose which locations each person may open.",
+      "separateStock": "Stock can no longer be sent from one location to another.",
+      "separateUndoWhat": "Every location will see the clients, services, products and offers of all the others, and the main location's settings and website apply to all. Nothing is merged or deleted, so a client or product both had added will be listed twice. You can separate them again later, and each gets its own settings back.",
+      "separateUndoPay": "Work out payroll to the same day at every location first, so that the next one starts from the same day for everybody.",
+      "separatedDone": "{count, plural, =0 {The locations are now separate. Nothing had been used at more than one.} one {The locations are now separate. # record both had used stays on both lists.} other {The locations are now separate. # records both had used stay on both lists.}}",
+      "sharedDone": "The locations share their lists again."
     },
     "consult": {
       "none": "No video visits coming up.",
@@ -8120,7 +8199,9 @@
       "passwords": "Print or copy these passwords now. They are shown only once, and each person chooses their own at first sign-in.",
       "password": "Temporary password",
       "products": "Products have their own import, with stock and expiry dates.",
-      "productsOpen": "Import products"
+      "productsOpen": "Import products",
+      "intoSeparate": "This goes only into {name}. To bring in another location's list, switch to that location first.",
+      "intoShared": "Your locations share their lists, so clients, services and products appear at all of them. To give each its own, separate them under Settings, Locations before you import."
     },
     "label": {
       "title": "Price Labels",
@@ -8183,7 +8264,16 @@
       "noStock": "Nothing on the shelf.",
       "ordering": "Ordering",
       "order": "Order",
-      "lastFrom": "Last came from {name}"
+      "lastFrom": "Last came from {name}",
+      "sorts": {
+        "name": "By name",
+        "code": "By code",
+        "category": "By category",
+        "stockLow": "Least stock first",
+        "stockHigh": "Most stock first",
+        "priceLow": "Cheapest first",
+        "priceHigh": "Dearest first"
+      }
     },
     "stock": {
       "group": {
@@ -8258,6 +8348,27 @@
     },
     "till": {
       "short": "{amount} short"
+    },
+    "orchid": {
+      "title": "Orchid backup",
+      "intro": "Bring your clients, services, products, staff and past product sales straight from an Orchid backup file (.zip). No stock is added. Passwords and card numbers are not read.",
+      "choose": "Choose the backup",
+      "what": "What to bring over",
+      "part": {
+        "clients": "Clients",
+        "services": "Services",
+        "products": "Products",
+        "employees": "Employees",
+        "sales": "Past product sales (for reports)"
+      },
+      "about": "Balances and prepaid visits are not imported. Every product comes in as a consumable with no stock: change the class of anything that is medicine. Past sales show under Sales and Gross profit, at this location.",
+      "owed": "{count, plural, one {# client has} other {# clients have}} a balance or prepaid visits in the backup.",
+      "download": "Download that list",
+      "owes": "Owes",
+      "credit": "Credit",
+      "prepaid": "Prepaid visits left",
+      "run": "Import",
+      "left": "Left out"
     }
   },
   "transfers": {

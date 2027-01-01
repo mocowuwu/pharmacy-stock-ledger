@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { Field, inputClass } from "@/app/(clinic)/_ui/form";
 import type { WeekHours } from "@/lib/clinic/enums";
+import { clinicPath } from "@/lib/branches/ids";
 import type { ClinicOptions } from "@/lib/clinic/options";
 import { CopyLine } from "../../../_ui/CopyLine";
 import { Check, WeekHoursField } from "../../../_ui/fields";
@@ -14,8 +15,9 @@ import { Panel } from "../../../_ui/parts";
 
 const SECTIONS = ["booking", "services", "team", "gallery", "reviews", "contact"] as const;
 
-export function WebsiteSettings({ initial, services, address }: { initial: ClinicOptions["website"]; services: Named[]; address: string | null }) {
+export function WebsiteSettings({ clinic, initial, services, address }: { clinic: string | null; initial: ClinicOptions["website"]; services: Named[]; address: string | null }) {
   const t = useTranslations();
+  const page = clinicPath("/book/home", clinic);
   return (
     <OptionForm section="website" initial={initial}>
       {(value, set) => (
@@ -24,9 +26,9 @@ export function WebsiteSettings({ initial, services, address }: { initial: Clini
           <p className="text-sm">{t("clinic.web.intro")}</p>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Check checked={value.published} onChange={(published) => set({ published })}>{t("clinic.web.published")}</Check>
-            <Link href="/book/home" target="_blank" className={plain}>{t("clinic.web.see")}</Link>
+            <Link href={page} target="_blank" className={plain}>{t("clinic.web.see")}</Link>
           </div>
-          {address && <CopyLine label={t("clinic.web.address")} value={`${address}/book/home`} />}
+          {address && <CopyLine label={t("clinic.web.address")} value={`${address}${page}`} />}
           <Field label={t("clinic.web.headline")}><input value={value.headline ?? ""} maxLength={120} onChange={(e) => set({ headline: e.target.value || null })} className={inputClass} /></Field>
           <Field label={t("clinic.web.about")}><textarea rows={5} value={value.about ?? ""} maxLength={3000} onChange={(e) => set({ about: e.target.value || null })} className={inputClass} /></Field>
           <Field label={t("clinic.web.font")}>
@@ -45,7 +47,7 @@ export function WebsiteSettings({ initial, services, address }: { initial: Clini
           {value.reviews && (
             <div>
               <p className="mb-2 text-sm text-muted">{t("clinic.web.reviewsHint")} <Link href="/clinic/reviews" className="font-medium text-accent underline">{t("clinic.nav.reviews")}</Link></p>
-              {address && <CopyLine rows={2} label={t("clinic.web.reviewsPlugin")} value={`<iframe src="${address}/book/reviews" width="100%" height="600" style="border:0" title="Reviews"></iframe>`} />}
+              {address && <CopyLine rows={2} label={t("clinic.web.reviewsPlugin")} value={`<iframe src="${address}${clinicPath("/book/reviews", clinic)}" width="100%" height="600" style="border:0" title="Reviews"></iframe>`} />}
             </div>
           )}
           {value.contact && (

@@ -29,7 +29,7 @@ export default async function FormsPage({ searchParams }: PageProps<"/clinic/for
         <SearchBox placeholder={t("clinic.form.search")} />
       </TitleBar>
       <div className="sm:px-6">
-        <Records
+        <Records find={false}
           columns={[{ label: t("clinic.builder.name") }, { label: t("clinic.form.asked") }, { label: t("clinic.nav.services") }, { label: t("common.status") }, ...(manage ? [{ label: "", end: true }] : [])]}
           rows={forms.filter((f) => f.name.toLowerCase().includes(text)).map((f) => ({
             key: f.id, href: manage ? `/clinic/forms/${f.id}` : undefined,

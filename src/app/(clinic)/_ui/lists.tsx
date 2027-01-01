@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
+import { compareShown } from "@/lib/format/sort";
 import { filled } from "./form";
 import { Icon } from "./icons";
 import { iconButton } from "./styles";
@@ -132,28 +133,102 @@ export type Row = {
 };
 
 /**
+ * The words each row shows, by row key: what a list is sorted and searched by.
+ * Read off the page, because a cell may be a tag or a component drawn on the
+ * server, whose words are not in the element handed over.
+ */
+function useShownWords() {
+  const [body, ref] = useState<HTMLTableSectionElement | null>(null);
+  const [seen, setSeen] = useState("{}");
+  useEffect(() => {
+    if (!body) return;
+    const read = () => setSeen(JSON.stringify(Object.fromEntries([...body.rows].map((row) => [row.dataset.key, [...row.cells].map((cell) => {
+      // A tick box or a picture before the name is not part of it.
+      const lead = cell.querySelector("[data-lead]")?.textContent ?? "";
+      return (cell.textContent ?? "").slice(lead.length).replace(/\s+/gu, " ").trim();
+    })]))));
+    const frame = requestAnimationFrame(read);
+    const watch = new MutationObserver(read);
+    watch.observe(body, { subtree: true, childList: true, characterData: true });
+    return () => { cancelAnimationFrame(frame); watch.disconnect(); };
+  }, [body]);
+  return [ref, JSON.parse(seen) as Record<string, string[] | undefined>] as const;
+}
+
+/** A list this long gets a box to find a row in it. */
+const FIND_FROM = 10;
+
+/**
  * A list: columns in grey, one line to a row, the whole row opening the record.
  * On a narrow box each row stands as a card (see `.records`).
  */
-export function Records({ columns, rows, empty, foot }: { columns: readonly Column[]; rows: readonly Row[]; empty: ReactNode; foot?: ReactNode[] }) {
+export function Records({ columns, rows, empty, foot, sortable = true, find = true }: {
+  columns: readonly Column[]; rows: readonly Row[]; empty: ReactNode; foot?: ReactNode[];
+  /** Off where the list comes a page at a time: sorting one page would mislead. */
+  sortable?: boolean;
+  /** Off where the screen has a search of its own. */
+  find?: boolean;
+}) {
+  const t = useTranslations();
+  const [order, setOrder] = useState<{ column: number; direction: 1 | -1 } | null>(null);
+  const [sought, setSought] = useState("");
+  const [body, texts] = useShownWords();
   if (rows.length === 0) return <p className="px-5 py-10 text-center text-sm text-muted italic">{empty}</p>;
+  const words = (row: Row, column: number) => texts[row.key]?.[column] ?? "";
+  // A column is worth sorting when its rows do not all say the same.
+  const sorts = columns.map((c, i) => sortable && c.label !== "" && new Set(rows.map((r) => words(r, i))).size > 1);
+  const sorted = order && sorts[order.column]
+    ? [...rows].sort((a, b) => compareShown(words(a, order.column), words(b, order.column), order.direction))
+    : rows;
+  // A foot adds up every row, so those lists are not narrowed.
+  const finds = find && !foot && rows.length >= FIND_FROM;
+  const term = finds ? sought.trim().toLocaleLowerCase() : "";
+  const out = (row: Row) => term !== "" && !(texts[row.key] ?? []).join(" ").toLocaleLowerCase().includes(term);
+  const left = rows.filter((r) => !out(r)).length;
+  // Up, down, then back to the order the list came in.
+  const turn = (column: number) => setOrder(order?.column !== column ? { column, direction: 1 } : order.direction === 1 ? { column, direction: -1 } : null);
   const first = (content: ReactNode, row?: Row) => {
-    if (row?.href) return <Link href={row.href} className="open">{content}</Link>;
+    if (row?.href) return <Link prefetch={false} href={row.href} className="open">{content}</Link>;
     if (row?.onOpen) return <button type="button" className="open text-left" onClick={(e) => row.onOpen!({ x: e.clientX, y: e.clientY })}>{content}</button>;
     return content;
   };
   const cell = (content: ReactNode, i: number, row?: Row) => (
     <td key={i} data-label={i === 0 ? "" : columns[i].label} className={columns[i].end ? "end" : columns[i].wide ? "wide" : undefined}>
-      {i === 0 && row?.lead ? <span className="flex min-w-0 items-center gap-3">{row.lead}{first(content, row)}</span> : i === 0 ? first(content, row) : content}
+      {i === 0 && row?.lead ? <span className="flex min-w-0 items-center gap-3"><span data-lead className="contents">{row.lead}</span>{first(content, row)}</span> : i === 0 ? first(content, row) : content}
     </td>
   );
   return (
     <div className="@container">
+      {(finds || (rows.length > 1 && sorts.some(Boolean))) && (
+        <div className={`flex flex-wrap items-center gap-2 px-4 py-2 print:hidden ${finds ? "" : "@[44rem]:hidden"}`}>
+          {finds && <input type="search" value={sought} onChange={(e) => setSought(e.target.value)} placeholder={t("clinic.list.find")} aria-label={t("clinic.list.find")} className={`${filled} w-full @[44rem]:w-72`} />}
+          {term && <span className="text-sm text-muted tabular" aria-live="polite">{t("clinic.list.found", { n: left, total: rows.length })}</span>}
+          {/* Cards have no column heads to press. */}
+          {sorts.some(Boolean) && (
+            <select
+              value={order ? `${order.column}:${order.direction}` : ""} aria-label={t("clinic.list.sortBy")} className={`${filled} ml-auto max-w-full @[44rem]:hidden`}
+              onChange={(e) => { const [column, direction] = e.target.value.split(":").map(Number); setOrder(e.target.value ? { column: column!, direction: direction as 1 | -1 } : null); }}
+            >
+              <option value="">{t("clinic.list.sortBy")}</option>
+              {columns.flatMap((c, i) => (sorts[i] ? ([1, -1] as const).map((d) => <option key={`${i}:${d}`} value={`${i}:${d}`}>{c.label} {d === 1 ? "↑" : "↓"}</option>) : []))}
+            </select>
+          )}
+        </div>
+      )}
       <table className="records">
-        <thead><tr>{columns.map((c, i) => <th key={i} scope="col" className={c.end ? "end" : undefined}>{c.label}</th>)}</tr></thead>
-        <tbody>{rows.map((row) => <tr key={row.key} className={row.faint ? "text-faint" : undefined}>{row.cells.map((c, i) => cell(c, i, row))}</tr>)}</tbody>
+        <thead><tr>{columns.map((c, i) => {
+          const on = order?.column === i ? order.direction : 0;
+          return (
+            <th key={i} scope="col" className={c.end ? "end" : undefined} aria-sort={on === 1 ? "ascending" : on === -1 ? "descending" : undefined}>
+              {sorts[i] ? <button type="button" className={`inline-flex items-center gap-1 hover:text-foreground ${on ? "text-foreground" : ""}`} onClick={() => turn(i)}>{c.label}<span aria-hidden="true" className={on ? "" : "opacity-40"}>{on === 1 ? "↑" : on === -1 ? "↓" : "↕"}</span></button> : c.label}
+            </th>
+          );
+        })}</tr></thead>
+        {/* Hidden on screen only: paper still gets every row, and a field in a hidden row still sends. */}
+        <tbody ref={body}>{sorted.map((row) => <tr key={row.key} data-key={row.key} data-out={out(row) || undefined} className={row.faint ? "text-faint" : undefined}>{row.cells.map((c, i) => cell(c, i, row))}</tr>)}</tbody>
         {foot && <tfoot><tr className="font-medium">{foot.map((c, i) => cell(c, i))}</tr></tfoot>}
       </table>
+      {term && left === 0 && <p className="px-5 py-8 text-center text-sm text-muted italic">{t("clinic.list.noneFound")}</p>}
     </div>
   );
 }

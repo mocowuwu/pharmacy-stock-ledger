@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import { addDay } from "@/lib/attendance/schedule";
+import { whileSeparate } from "@/lib/branches/separate";
 import { daysBetween } from "@/lib/format/date";
 import type { ClinicGoals } from "../options";
 import { add, atClinic, dayOf, rows, tz, within, type ReportParams } from "./facts";
@@ -17,7 +18,7 @@ async function liveCounts(tx: Database, p: ReportParams) {
   const here = atClinic(sql`t.branch_id`, p);
   // A client is new to the clinic they first came to, or to all of them until they have come at all.
   const first = p.scope?.branches
-    ? sql`coalesce((select ${atClinic(sql`o.branch_id`, p)} from clinic.tickets o where o.client_id = c.id order by o.created_at limit 1), true)`
+    ? whileSeparate(atClinic(sql`c.branch_id`, p), sql`coalesce((select ${atClinic(sql`o.branch_id`, p)} from clinic.tickets o where o.client_id = c.id order by o.created_at limit 1), true)`)
     : sql`true`;
   const [row] = await rows<{ appointments: number; added: number; online: number; waiting: number; noShows: number; cancelled: number }>(tx, sql`
     select (select count(*) from clinic.tickets t where t.status in ('scheduled', 'checked_in', 'closed') and t.starts_at is not null and ${within(sql`t.starts_at`, p)} and ${here})::int as appointments,

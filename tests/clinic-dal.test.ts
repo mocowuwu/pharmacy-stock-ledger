@@ -18,7 +18,7 @@ import {
 import { setClientContact } from "@/lib/dal/clinic/clients";
 import { sendReceipt } from "@/lib/dal/clinic/messages";
 import { editGiftCard, writePromotion } from "@/lib/dal/clinic/offers";
-import { listProducts, productOrdering } from "@/lib/dal/clinic/orders";
+import { listProducts, PRODUCT_SORTS, productOrdering } from "@/lib/dal/clinic/orders";
 import { addLogin, listTime, punchClock, readAccess, setAccessLevel, writeAccessLevel } from "@/lib/dal/clinic/staff";
 import { RESET_CONFIRMATION, resetDemoData } from "@/lib/dal/maintenance";
 import { createReturn, voidSale } from "@/lib/dal/sales";
@@ -308,6 +308,9 @@ describe("products", () => {
     for (let n = 0; n < 51; n++) await c.item(`Zed ${String(n).padStart(2, "0")}`);
     const [first, second] = [await listProducts({ query: "zed" }), await listProducts({ query: "zed", page: 2 })];
     expect([first.pages, first.rows.length, second.rows.map((r) => r.name)]).toEqual([2, 50, ["Zed 50"]]);
+    // Sorted across every page, not just the one on screen.
+    for (const sort of PRODUCT_SORTS) expect((await listProducts({ query: "zed", sort })).rows).toHaveLength(50);
+    expect((await listProducts({ query: "zed", sort: "code", page: 2 })).rows).toHaveLength(1);
   });
 });
 

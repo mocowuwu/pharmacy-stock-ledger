@@ -21,6 +21,7 @@ export default async function SamplePage() {
       <div className="flex flex-col gap-3 px-5 pb-5 text-sm">
         <p>{t("settings.demoHint", { items: held.items, batches: held.batches, sales: held.sales })}</p>
         <p className="text-muted">{t("settings.demoKeeps")} {t("clinic.settings.sampleClinic")}</p>
+        {session.branches.length > 1 && <p className="font-medium">{t("clinic.settings.sampleEvery")}</p>}
         <ClearSample phrase={RESET_CONFIRMATION} />
       </div>
     </Panel>

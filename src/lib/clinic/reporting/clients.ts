@@ -3,7 +3,7 @@ import type { Database } from "@/db/client";
 import { today } from "@/lib/format/date";
 import { normalisePhone } from "../phone";
 import {
-  add, average, bps, clientName, count, dayOf, facts, money, NET_OF_TICKET, rows, say, share, SOLD, text, ticketOfStaff, total, unknown, within,
+  add, atClinic, average, bps, clientName, count, dayOf, facts, money, NET_OF_TICKET, onList, rows, say, share, SOLD, text, ticketNo, ticketOfStaff, total, unknown, within,
   type ReportParams, type ReportResult,
 } from "./facts";
 
@@ -12,14 +12,16 @@ import {
 /** After this many days without a visit somebody counts as not coming back. */
 export const AWAY_DAYS = 90;
 const LIVE = sql`c.merged_into is null and c.archived_at is null`;
+/** A closed ticket, at the clinics the report is about. */
+const visit = (p: ReportParams) => sql`t.status = 'closed' and ${atClinic(sql`t.branch_id`, p)}`;
 const source = (heard: string | null, online: boolean) => heard ?? (online ? say("dash.onlineSource") : unknown);
 
 export async function newClients(tx: Database, p: ReportParams): Promise<ReportResult> {
   const list = await rows<{ day: string; name: string; phone: string | null; email: string | null; heard: string | null; online: boolean; visits: number; net: number }>(tx, sql`
     select ${dayOf(sql`c.created_at`)}::text as day, ${clientName} as name, c.phone, c.email, c.heard_from as heard, c.source = 'online' as online,
-      (select count(*) from clinic.tickets t where t.client_id = c.id and t.status = 'closed')::int as visits,
-      coalesce((select sum(${NET_OF_TICKET}) from clinic.tickets t where t.client_id = c.id and t.status = 'closed'), 0)::float8 as net
-    from clinic.clients c where c.merged_into is null and ${within(sql`c.created_at`, p)} order by c.created_at`);
+      (select count(*) from clinic.tickets t where t.client_id = c.id and ${visit(p)})::int as visits,
+      coalesce((select sum(${NET_OF_TICKET}) from clinic.tickets t where t.client_id = c.id and ${visit(p)}), 0)::float8 as net
+    from clinic.clients c where c.merged_into is null and ${onList("c", p)} and ${within(sql`c.created_at`, p)} order by c.created_at`);
   return {
     figures: [{ key: "clients", value: list.length, format: "int" }, { key: "cameIn", value: list.filter((x) => x.visits > 0).length, format: "int" }],
     tables: [{
@@ -83,15 +85,15 @@ export async function itemsSold(tx: Database, p: ReportParams): Promise<ReportRe
   };
 }
 
-export async function notReturning(tx: Database): Promise<ReportResult> {
+export async function notReturning(tx: Database, p: ReportParams): Promise<ReportResult> {
   const list = await rows<{ name: string; phone: string | null; email: string | null; last: string; away: number; visits: number; net: number }>(tx, sql`
     select ${clientName} as name, c.phone, c.email, v.last::text as last, (${today()}::date - v.last)::int as away, v.visits::int as visits, v.net::float8 as net
     from clinic.clients c join (
       select t.client_id, max(${dayOf(sql`t.closed_at`)}) as last, count(*) as visits, sum(${NET_OF_TICKET}) as net
-      from clinic.tickets t where t.status = 'closed' group by 1
+      from clinic.tickets t where ${visit(p)} group by 1
     ) v on v.client_id = c.id
-    where ${LIVE} and v.last < ${today()}::date - ${AWAY_DAYS}::int
-      and not exists (select 1 from clinic.tickets n where n.client_id = c.id and n.status in ('requested', 'scheduled', 'checked_in')) order by v.net desc, 1`);
+    where ${LIVE} and ${onList("c", p)} and v.last < ${today()}::date - ${AWAY_DAYS}::int
+      and not exists (select 1 from clinic.tickets n where n.client_id = c.id and n.status in ('requested', 'scheduled', 'checked_in') and ${atClinic(sql`n.branch_id`, p)}) order by v.net desc, 1`);
   return {
     figures: [{ key: "clients", value: list.length, format: "int" }],
     tables: [{
@@ -104,7 +106,7 @@ export async function notReturning(tx: Database): Promise<ReportResult> {
 
 export async function noShows(tx: Database, p: ReportParams): Promise<ReportResult> {
   const list = await rows<{ day: string; client: string | null; id: string | null; phone: string | null; number: string; staff: string | null; names: string | null; amount: number }>(tx, sql`
-    select ${dayOf(sql`coalesce(t.starts_at, t.ended_at)`)}::text as day, ${clientName} as client, t.client_id as id, c.phone, t.ticket_number as number,
+    select ${dayOf(sql`coalesce(t.starts_at, t.ended_at)`)}::text as day, ${clientName} as client, t.client_id as id, c.phone, ${ticketNo(p)} as number,
       (select string_agg(distinct e.display_name, ', ') from clinic.ticket_lines l join clinic.employees e on e.user_id = l.employee_id where l.ticket_id = t.id) as staff,
       (select string_agg(l.name, ', ' order by l.sort_order) from clinic.ticket_lines l where l.ticket_id = t.id and l.kind <> 'credit') as names,
       coalesce((select sum(l.qty * l.unit_price - l.discount) from clinic.ticket_lines l where l.ticket_id = t.id), 0)::float8 as amount
@@ -120,10 +122,10 @@ export async function noShows(tx: Database, p: ReportParams): Promise<ReportResu
   };
 }
 
-export async function clientBalances(tx: Database): Promise<ReportResult> {
+export async function clientBalances(tx: Database, p: ReportParams): Promise<ReportResult> {
   const list = await rows<{ name: string; phone: string | null; balance: number; last: string }>(tx, sql`
     select ${clientName} as name, c.phone, sum(b.delta)::float8 as balance, ${dayOf(sql`max(b.created_at)`)}::text as last
-    from clinic.balance_entries b join clinic.clients c on c.id = b.client_id group by c.id having sum(b.delta) <> 0 order by 3, 1`);
+    from clinic.balance_entries b join clinic.clients c on c.id = b.client_id where ${onList("c", p)} group by c.id having sum(b.delta) <> 0 order by 3, 1`);
   const owed = add(list.filter((x) => x.balance < 0), (x) => -x.balance);
   return {
     figures: [{ key: "owed", value: owed, format: "money" }, { key: "creditHeld", value: add(list.filter((x) => x.balance > 0), (x) => x.balance), format: "money" }],
@@ -132,11 +134,11 @@ export async function clientBalances(tx: Database): Promise<ReportResult> {
   };
 }
 
-export async function pointsBalances(tx: Database): Promise<ReportResult> {
+export async function pointsBalances(tx: Database, p: ReportParams): Promise<ReportResult> {
   const list = await rows<{ name: string; phone: string | null; earned: number; spent: number; points: number; last: string }>(tx, sql`
     select ${clientName} as name, c.phone, ${total(sql`e.delta`, sql`e.delta > 0`)} as earned, ${total(sql`-e.delta`, sql`e.delta < 0`)} as spent, sum(e.delta)::float8 as points,
       ${dayOf(sql`max(e.created_at)`)}::text as last
-    from clinic.loyalty_entries e join clinic.clients c on c.id = e.client_id group by c.id having sum(e.delta) <> 0 order by 5 desc, 1`);
+    from clinic.loyalty_entries e join clinic.clients c on c.id = e.client_id where ${onList("c", p)} group by c.id having sum(e.delta) <> 0 order by 5 desc, 1`);
   return {
     figures: [{ key: "points", value: add(list, (x) => x.points), format: "int" }, { key: "clients", value: list.length, format: "int" }],
     tables: [{ key: "main", columns: [text("client", 26), text("phone", 18), count("earned"), count("spentPoints"), count("points"), text("changed", 12)], rows: list.map((x) => [x.name, x.phone, x.earned, x.spent, x.points, x.last]) }],
@@ -146,8 +148,8 @@ export async function pointsBalances(tx: Database): Promise<ReportResult> {
 export async function heardFrom(tx: Database, p: ReportParams): Promise<ReportResult> {
   const list = await rows<{ heard: string | null; online: boolean; clients: number; came: number; net: number }>(tx, sql`
     select c.heard_from as heard, (c.heard_from is null and c.source = 'online') as online, count(*)::int as clients, count(*) filter (where v.visits > 0)::int as came, ${total(sql`v.net`)} as net
-    from clinic.clients c left join lateral (select count(*) as visits, sum(${NET_OF_TICKET}) as net from clinic.tickets t where t.client_id = c.id and t.status = 'closed') v on true
-    where c.merged_into is null and ${within(sql`c.created_at`, p)} group by 1, 2 order by 3 desc, 1`);
+    from clinic.clients c left join lateral (select count(*) as visits, sum(${NET_OF_TICKET}) as net from clinic.tickets t where t.client_id = c.id and ${visit(p)}) v on true
+    where c.merged_into is null and ${onList("c", p)} and ${within(sql`c.created_at`, p)} group by 1, 2 order by 3 desc, 1`);
   const clients = add(list, (x) => x.clients);
   return {
     figures: [{ key: "clients", value: clients, format: "int" }, { key: "spent", value: add(list, (x) => x.net), format: "money" }],
@@ -166,8 +168,8 @@ export async function clientReferrals(tx: Database, p: ReportParams): Promise<Re
       coalesce((select sum(e.delta) from clinic.loyalty_entries e where e.client_id = c.id and e.kind = 'referral' and ${within(sql`e.created_at`, p)}), 0)::float8 as points,
       string_agg(trim(n.first_name || ' ' || n.last_name), ', ' order by n.created_at) as names
     from clinic.clients n join clinic.clients c on c.id = n.referred_by
-    left join lateral (select count(*) as visits, sum(${NET_OF_TICKET}) as net from clinic.tickets t where t.client_id = n.id and t.status = 'closed') v on true
-    where n.merged_into is null and ${within(sql`n.created_at`, p)} group by c.id order by 3 desc, 5 desc`);
+    left join lateral (select count(*) as visits, sum(${NET_OF_TICKET}) as net from clinic.tickets t where t.client_id = n.id and ${visit(p)}) v on true
+    where n.merged_into is null and ${onList("n", p)} and ${within(sql`n.created_at`, p)} group by c.id order by 3 desc, 5 desc`);
   return {
     figures: [{ key: "clients", value: add(list, (x) => x.clients), format: "int" }, { key: "spent", value: add(list, (x) => x.net), format: "money" }],
     tables: [{
@@ -179,11 +181,11 @@ export async function clientReferrals(tx: Database, p: ReportParams): Promise<Re
 }
 
 /** Whose reminders are going nowhere: nothing to write to, not a real address, or it came back. */
-export async function badContacts(tx: Database): Promise<ReportResult> {
+export async function badContacts(tx: Database, p: ReportParams): Promise<ReportResult> {
   const list = await rows<{ name: string; phone: string | null; email: string | null; via: string; failed: string | null }>(tx, sql`
     select ${clientName} as name, c.phone, c.email, c.remind_by::text as via,
       (select m.error from clinic.messages m where m.client_id = c.id and m.status = 'failed' and m.recipient in (c.email, c.phone) order by m.due_at desc limit 1) as failed
-    from clinic.clients c where ${LIVE} order by 1`);
+    from clinic.clients c where ${LIVE} and ${onList("c", p)} order by 1`);
   const wrong = list.flatMap((x) => {
     const badPhone = x.phone != null && normalisePhone(x.phone) == null;
     const badMail = x.email != null && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/u.test(x.email);

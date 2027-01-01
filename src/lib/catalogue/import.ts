@@ -1,5 +1,7 @@
 import Papa from "papaparse";
-import { ilike } from "drizzle-orm";
+import { and, eq, ilike } from "drizzle-orm";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
+import { listedAt, ownFirst, suppliersAt } from "@/lib/branches/separate";
 import type { Executor } from "@/lib/stock/ledger";
 import { receiveStock } from "@/lib/stock/ledger";
 import { categories, itemBarcodes, items, suppliers } from "@/db/schema";
@@ -142,30 +144,33 @@ function optionalInt(raw: string | undefined, min = 0): number | null | "invalid
   return n;
 }
 
+/** By name, and the clinic's own where two lists that became one both have it. */
+const byName = (rows: ReadonlyArray<{ id: string; name: string }>) =>
+  new Map([...rows].reverse().map((row) => [row.name.toLowerCase(), row.id]));
+
 /**
- * Validates every parsed row against the current catalogue. Takes an executor
+ * Validates every parsed row against the catalogue of the clinic it goes into. Takes an executor
  * rather than a session, same split as `src/lib/stock/*`: this is testable
  * against a real database with no session to fake.
  */
 export async function validateImportRows(
   tx: Executor,
   parsed: ParsedRow[],
+  branchId: string = MAIN_BRANCH_ID,
 ): Promise<ImportPreview> {
   const errors: RowError[] = [];
   const validRows: ValidatedItemRow[] = [];
 
   const existingItems = await tx
     .select({ code: items.code })
-    .from(items);
+    .from(items)
+    .where(listedAt(items, branchId));
   const existingCodes = new Set(existingItems.map((r) => r.code.toLowerCase()));
 
-  const allCategories = await tx.select({ id: categories.id, name: categories.name }).from(categories);
-  const categoryByName = new Map(allCategories.map((c) => [c.name.toLowerCase(), c.id]));
+  const categoryByName = byName(await tx.select({ id: categories.id, name: categories.name }).from(categories).where(listedAt(categories, branchId)).orderBy(ownFirst(categories, branchId)));
+  const supplierByName = byName(await tx.select({ id: suppliers.id, name: suppliers.name }).from(suppliers).where(suppliersAt(branchId)).orderBy(ownFirst(suppliers, branchId)));
 
-  const allSuppliers = await tx.select({ id: suppliers.id, name: suppliers.name }).from(suppliers);
-  const supplierByName = new Map(allSuppliers.map((s) => [s.name.toLowerCase(), s.id]));
-
-  const existingBarcodes = await tx.select({ barcode: itemBarcodes.barcode }).from(itemBarcodes);
+  const existingBarcodes = await tx.select({ barcode: itemBarcodes.barcode }).from(itemBarcodes).innerJoin(items, eq(items.id, itemBarcodes.itemId)).where(listedAt(items, branchId));
   const takenBarcodes = new Set(existingBarcodes.map((r) => r.barcode));
 
   // Codes and barcodes must also be unique within the file itself, not only
@@ -311,12 +316,12 @@ export async function validateImportRows(
 }
 
 /** Allocates a code for a row that left it blank, the same way manual entry does. */
-async function allocateCode(tx: Executor, genericName: string): Promise<string> {
+async function allocateCode(tx: Executor, genericName: string, branchId: string): Promise<string> {
   const prefix = codePrefix(genericName);
   const existing = await tx
     .select({ code: items.code })
     .from(items)
-    .where(ilike(items.code, `${prefix}%`));
+    .where(and(ilike(items.code, `${prefix}%`), listedAt(items, branchId)));
   return nextCode(prefix, existing.map((r) => r.code));
 }
 
@@ -333,7 +338,7 @@ export type CommitResult = {
 export async function commitImportRows(
   tx: Executor,
   actorId: string,
-  /** Whose shelf the opening stock goes on. The items themselves are everybody's. */
+  /** Whose products these become, and whose shelf the opening stock goes on. */
   branchId: string,
   rows: ValidatedItemRow[],
 ): Promise<CommitResult> {
@@ -341,7 +346,7 @@ export async function commitImportRows(
   const batchIds: string[] = [];
 
   for (const row of rows) {
-    const code = row.code ?? (await allocateCode(tx, row.genericName));
+    const code = row.code ?? (await allocateCode(tx, row.genericName, branchId));
 
     const [created] = await tx
       .insert(items)
@@ -362,6 +367,7 @@ export async function commitImportRows(
         defaultPrice: row.defaultPrice,
         minShelfLifeDays: row.minShelfLifeDays,
         notes: row.notes,
+        branchId,
         createdBy: actorId,
       })
       .returning();
@@ -370,6 +376,7 @@ export async function commitImportRows(
     if (row.barcode) {
       await tx.insert(itemBarcodes).values({
         itemId: created.id,
+        branchId,
         barcode: row.barcode,
         packSize: null,
         note: null,

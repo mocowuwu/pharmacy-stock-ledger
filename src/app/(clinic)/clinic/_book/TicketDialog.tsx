@@ -19,7 +19,7 @@ import type { BookRights, Spot, TicketDetail } from "./shared";
 import { TicketForms, TicketHistory } from "./TicketParts";
 
 /** One appointment at a glance, beside its tile: who, what, and what can happen to it next. */
-export function TicketDialog({ ticketId, at, rights, brand, onClose, onEdit, onMove, onChanged }: {
+export function TicketDialog({ ticketId, at, rights, brand, onClose, onEdit, onMove }: {
   ticketId: string;
   at: Spot;
   rights: BookRights & { requests: boolean };
@@ -27,7 +27,6 @@ export function TicketDialog({ ticketId, at, rights, brand, onClose, onEdit, onM
   onClose: () => void;
   onEdit: (ticket: TicketDetail) => void;
   onMove: (ticket: TicketDetail) => void;
-  onChanged: () => void;
 }) {
   const t = useTranslations();
   const locale = useLocale() as "id" | "en";
@@ -57,7 +56,6 @@ export function TicketDialog({ ticketId, at, rights, brand, onClose, onEdit, onM
       const result = await run();
       if (!result.ok) return setFailure(result);
       setFailure(null);
-      onChanged();
       if (then === "close") onClose();
       else await load();
     });
@@ -83,7 +81,7 @@ export function TicketDialog({ ticketId, at, rights, brand, onClose, onEdit, onM
         <div className="-mt-1">
           <p className="tabular text-muted">{[ticket.client?.phone, ticket.client?.email].filter(Boolean).join(" · ") || t("clinic.client.noContact")}</p>
           <p className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1">
-            {ticket.client && rights.addClient && <Link className="inline-flex min-h-11 items-center gap-1 text-accent hover:underline pointer-fine:min-h-0" href={`/clinic/clients/${ticket.client.id}`}>{t("clinic.client.viewProfile")}</Link>}
+            {ticket.client && rights.addClient && <Link prefetch={false} className="inline-flex min-h-11 items-center gap-1 text-accent hover:underline pointer-fine:min-h-0" href={`/clinic/clients/${ticket.client.id}`}>{t("clinic.client.viewProfile")}</Link>}
             {ticket.client && ticket.client.balance !== 0 && (
               <span className={ticket.client.balance < 0 ? "text-critical" : "text-muted"}>
                 {t(ticket.client.balance < 0 ? "clinic.client.owes" : "clinic.client.credit", { amount: formatMoney(Math.abs(ticket.client.balance)) })}
@@ -181,8 +179,8 @@ export function TicketDialog({ ticketId, at, rights, brand, onClose, onEdit, onM
                   <button type="button" className={outline} onClick={() => onEdit(ticket)}>{t("clinic.book.details")}</button>
                 </>
               )}
-              {open && rights.checkout && <Link href={`/clinic/checkout/${ticketId}`} className={primary}>{t("clinic.ticket.checkout")}</Link>}
-              {ticket.closedAt && rights.checkout && <Link href={`/clinic/tickets/${ticketId}`} className={outline}>{t("clinic.ticket.receipt")}</Link>}
+              {open && rights.checkout && <Link prefetch={false} href={`/clinic/checkout/${ticketId}`} className={primary}>{t("clinic.ticket.checkout")}</Link>}
+              {ticket.closedAt && rights.checkout && <Link prefetch={false} href={`/clinic/tickets/${ticketId}`} className={outline}>{t("clinic.ticket.receipt")}</Link>}
             </div>
           </>
         )}

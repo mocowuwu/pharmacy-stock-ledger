@@ -33,7 +33,7 @@ export default async function PromotionsPage({ searchParams }: PageProps<"/clini
         <FilterSelect name="show" label={t("common.status")} options={[{ value: "", label: t("clinic.promotion.running") }, { value: "inactive", label: t("clinic.promotion.stopped") }]} />
       </TitleBar>
       <div className="sm:px-6">
-        <Records
+        <Records find={false}
           columns={[{ label: t("common.name") }, { label: t("clinic.promotion.offer") }, { label: t("clinic.promotion.dates") }, { label: t("clinic.promotion.limits") }, { label: t("clinic.promotion.timesUsed"), end: true }, { label: "", end: true }]}
           rows={list.map(({ promotion: p, used }) => ({
             key: p.id, href: `/clinic/promotions/${p.id}`,

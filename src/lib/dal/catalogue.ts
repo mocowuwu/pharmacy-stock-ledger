@@ -1,7 +1,8 @@
 import "server-only";
 
-import { and, asc, count, desc, eq, ilike, ne, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, inArray, ne, or, sql } from "drizzle-orm";
 import { getDb } from "@/db";
+import type { Database } from "@/db/client";
 import {
   categories,
   itemBarcodes,
@@ -9,10 +10,21 @@ import {
   suppliers,
   type drugClass as drugClassEnum,
 } from "@/db/schema";
-import { assertPermission } from "./session";
+import { known } from "./branches";
+import { assertPermission, assertSession } from "./session";
 import { recordAudit } from "@/lib/audit";
+import { assertListed, listedAt, suppliersAt } from "@/lib/branches/separate";
 import { codePrefix, nextCode, normaliseCode } from "@/lib/catalogue/code";
 import type { ItemInput, SupplierInput } from "@/lib/catalogue/validation";
+import { ClinicError } from "@/lib/clinic/errors";
+import { itemByBarcode } from "@/lib/stock/item-search";
+
+/**
+ * Products, categories and suppliers are on one list for every clinic, or on
+ * each clinic's own (`src/lib/branches/separate.ts`). What is made here belongs
+ * to the clinic that is open; a product that is changed keeps the one it has,
+ * and its code, category and barcodes are checked against that clinic's list.
+ */
 
 export type DrugClass = (typeof drugClassEnum.enumValues)[number];
 
@@ -26,11 +38,12 @@ export type ItemFilters = {
 /* ------------------------------------------------------------------- items */
 
 export async function listItems(filters: ItemFilters = {}) {
-  await assertPermission("items.view");
+  const { branch } = await assertPermission("items.view");
   const db = await getDb();
 
   const search = filters.search?.trim();
   const conditions = [
+    listedAt(items, branch.id),
     filters.status === "all" ? undefined : eq(items.status, filters.status ?? "active"),
     filters.categoryId ? eq(items.categoryId, filters.categoryId) : undefined,
     filters.drugClass ? eq(items.drugClass, filters.drugClass) : undefined,
@@ -68,13 +81,13 @@ export async function listItems(filters: ItemFilters = {}) {
 }
 
 export async function getItem(id: string) {
-  await assertPermission("items.view");
+  const session = await assertPermission("items.view");
   const db = await getDb();
 
   const [item] = await db
     .select()
     .from(items)
-    .where(eq(items.id, id))
+    .where(and(eq(items.id, id), known(session, items)))
     .limit(1);
   if (!item) return null;
 
@@ -93,13 +106,12 @@ export async function getItem(id: string) {
  * same moment is rare on one till, but the failure would be a confusing error
  * rather than a wrong number, so it is worth handling.
  */
-async function allocateCode(genericName: string): Promise<string> {
-  const db = await getDb();
+async function allocateCode(db: Database, genericName: string, clinicId: string): Promise<string> {
   const prefix = codePrefix(genericName);
   const existing = await db
     .select({ code: items.code })
     .from(items)
-    .where(ilike(items.code, `${prefix}%`));
+    .where(and(ilike(items.code, `${prefix}%`), listedAt(items, clinicId)));
   return nextCode(prefix, existing.map((r) => r.code));
 }
 
@@ -109,16 +121,18 @@ export async function createItem(input: ItemInput) {
   // item without one, whichever form they came from.
   if (input.defaultPrice !== 0) await assertPermission("items.set_price");
   const db = await getDb();
+  await assertListed(db, categories, [input.categoryId], session.branch.id, "category_not_found");
 
   const code = input.code
     ? normaliseCode(input.code)
-    : await allocateCode(input.genericName);
+    : await allocateCode(db, input.genericName, session.branch.id);
 
   const [created] = await db
     .insert(items)
     .values({
       ...input,
       code,
+      branchId: session.branch.id,
       createdBy: session.user.id,
     })
     .returning();
@@ -139,8 +153,9 @@ export async function updateItem(id: string, input: ItemInput) {
   const session = await assertPermission("items.edit");
   const db = await getDb();
 
-  const [before] = await db.select().from(items).where(eq(items.id, id)).limit(1);
-  if (!before) throw new Error("Item not found");
+  const [before] = await db.select().from(items).where(and(eq(items.id, id), known(session, items))).limit(1);
+  if (!before) throw new ClinicError("item_not_found");
+  if (input.categoryId !== before.categoryId) await assertListed(db, categories, [input.categoryId], before.branchId, "category_not_found");
 
   // Changing a sale price is a separate permission from editing the item: it is
   // what a shift manager should not be able to do quietly.
@@ -182,8 +197,9 @@ export async function setItemStatus(id: string, status: "active" | "archived") {
   const [updated] = await db
     .update(items)
     .set({ status, updatedAt: new Date() })
-    .where(eq(items.id, id))
+    .where(and(eq(items.id, id), known(session, items)))
     .returning();
+  if (!updated) throw new ClinicError("item_not_found");
 
   await recordAudit({
     userId: session.user.id,
@@ -197,14 +213,19 @@ export async function setItemStatus(id: string, status: "active" | "archived") {
   return updated;
 }
 
+/** Whether another product on the same list has this code. The one a product already has is never in its own way. */
 export async function isCodeTaken(code: string, exceptId?: string): Promise<boolean> {
+  const session = await assertSession();
   const db = await getDb();
+  const [self] = exceptId ? await db.select({ code: items.code, at: items.branchId }).from(items).where(and(eq(items.id, exceptId), known(session, items))) : [];
+  if (self?.code.toLowerCase() === normaliseCode(code).toLowerCase()) return false;
   const [row] = await db
     .select({ id: items.id })
     .from(items)
     .where(
       and(
         sql`lower(${items.code}) = lower(${normaliseCode(code)})`,
+        listedAt(items, self?.at ?? session.branch.id),
         exceptId ? ne(items.id, exceptId) : undefined,
       ),
     )
@@ -221,9 +242,13 @@ export async function addBarcode(
   const session = await assertPermission("items.edit");
   const db = await getDb();
 
+  const [item] = await db.select({ at: items.branchId }).from(items).where(and(eq(items.id, itemId), known(session, items)));
+  if (!item) throw new ClinicError("item_not_found");
+  if (await itemByBarcode(db, input.barcode, item.at)) throw new ClinicError("barcode_taken");
+
   const [created] = await db
     .insert(itemBarcodes)
-    .values({ itemId, ...input })
+    .values({ itemId, ...input, branchId: item.at })
     .returning();
 
   await recordAudit({
@@ -244,7 +269,7 @@ export async function removeBarcode(barcodeId: string) {
 
   const [removed] = await db
     .delete(itemBarcodes)
-    .where(eq(itemBarcodes.id, barcodeId))
+    .where(and(eq(itemBarcodes.id, barcodeId), inArray(itemBarcodes.itemId, db.select({ id: items.id }).from(items).where(known(session, items)))))
     .returning();
 
   await recordAudit({
@@ -259,25 +284,18 @@ export async function removeBarcode(barcodeId: string) {
   return removed;
 }
 
-/** Used by the till and by receiving once those screens exist. */
+/** The product of the open clinic that already carries this code. */
 export async function findItemByBarcode(barcode: string) {
-  await assertPermission("items.view");
-  const db = await getDb();
-
-  const [row] = await db
-    .select({ item: items, packSize: itemBarcodes.packSize })
-    .from(itemBarcodes)
-    .innerJoin(items, eq(items.id, itemBarcodes.itemId))
-    .where(eq(itemBarcodes.barcode, barcode.trim()))
-    .limit(1);
-
-  return row ?? null;
+  const { branch } = await assertPermission("items.view");
+  return itemByBarcode(await getDb(), barcode.trim(), branch.id);
 }
 
 /* -------------------------------------------------------------- categories */
 
-export async function listCategories() {
-  await assertPermission("items.view");
+/** The open clinic's categories, or those one product may be put in: its own clinic's. */
+export async function listCategories(forItem?: { branchId: string }) {
+  const { branch } = await assertPermission("items.view");
+  const at = forItem?.branchId ?? branch.id;
   const db = await getDb();
   return db
     .select({
@@ -287,7 +305,8 @@ export async function listCategories() {
       itemCount: count(items.id),
     })
     .from(categories)
-    .leftJoin(items, and(eq(items.categoryId, categories.id), eq(items.status, "active")))
+    .leftJoin(items, and(eq(items.categoryId, categories.id), eq(items.status, "active"), listedAt(items, at)))
+    .where(listedAt(categories, at))
     .groupBy(categories.id, categories.name, categories.sortOrder)
     .orderBy(asc(categories.sortOrder), asc(categories.name));
 }
@@ -295,7 +314,10 @@ export async function listCategories() {
 export async function createCategory(name: string) {
   const session = await assertPermission("items.create");
   const db = await getDb();
-  const [created] = await db.insert(categories).values({ name }).returning();
+  const at = session.branch.id;
+  const taken = await db.$count(categories, and(sql`lower(${categories.name}) = lower(${name})`, listedAt(categories, at)));
+  if (taken > 0) throw new ClinicError("name_taken");
+  const [created] = await db.insert(categories).values({ name, branchId: at }).returning();
   await recordAudit({
     userId: session.user.id,
     actorLabel: session.user.username,
@@ -310,19 +332,26 @@ export async function createCategory(name: string) {
 /* --------------------------------------------------------------- suppliers */
 
 export async function listSuppliers(includeInactive = false) {
-  await assertPermission("items.view");
+  const { branch } = await assertPermission("items.view");
   const db = await getDb();
   return db
     .select()
     .from(suppliers)
-    .where(includeInactive ? undefined : eq(suppliers.isActive, true))
+    .where(and(includeInactive ? undefined : eq(suppliers.isActive, true), suppliersAt(branch.id)))
     .orderBy(desc(suppliers.isSystem), asc(suppliers.name));
+}
+
+/** Two suppliers on one list cannot go by one name: the import finds them by it. */
+async function assertSupplierName(db: Database, name: string, clinicId: string, exceptId?: string) {
+  const taken = await db.$count(suppliers, and(sql`lower(${suppliers.name}) = lower(${name})`, exceptId ? ne(suppliers.id, exceptId) : undefined, suppliersAt(clinicId)));
+  if (taken > 0) throw new ClinicError("name_taken");
 }
 
 export async function createSupplier(input: SupplierInput) {
   const session = await assertPermission("suppliers.manage");
   const db = await getDb();
-  const [created] = await db.insert(suppliers).values(input).returning();
+  await assertSupplierName(db, input.name, session.branch.id);
+  const [created] = await db.insert(suppliers).values({ ...input, branchId: session.branch.id }).returning();
   await recordAudit({
     userId: session.user.id,
     actorLabel: session.user.username,
@@ -338,11 +367,12 @@ export async function updateSupplier(id: string, input: SupplierInput) {
   const session = await assertPermission("suppliers.manage");
   const db = await getDb();
 
-  const [before] = await db.select().from(suppliers).where(eq(suppliers.id, id)).limit(1);
+  const [before] = await db.select().from(suppliers).where(and(eq(suppliers.id, id), known(session, suppliers))).limit(1);
   if (!before) throw new Error("Supplier not found");
   // The opening-balance supplier is referenced by every go-live batch and must
   // stay identifiable, so it cannot be renamed away.
   if (before.isSystem) throw new Error("System supplier cannot be edited");
+  if (input.name.toLowerCase() !== before.name.toLowerCase()) await assertSupplierName(db, input.name, before.branchId, id);
 
   const [updated] = await db
     .update(suppliers)

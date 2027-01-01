@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { cache } from "react";
 import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import {
@@ -23,6 +24,7 @@ import {
 } from "@/db/schema";
 import { addDay, instantAt, isoWeekday, localDay } from "@/lib/attendance/schedule";
 import { allBranches } from "@/lib/branches/branches";
+import { assertListed, clinicsSeparate, listedAt, seriesAt, settingsOf, startSettings } from "@/lib/branches/separate";
 import { pharmacyTimezone, today } from "@/lib/format/date";
 import { lockNumberSeries } from "@/lib/stock/numbering";
 import { ClinicError } from "./errors";
@@ -100,14 +102,19 @@ export type BookingInput = {
   meetingUrl?: string | null;
 };
 
-export async function loadSettings(tx: Database) {
-  const [row] = await tx.select().from(clinicSettings).where(eq(clinicSettings.id, 1));
+/**
+ * The settings this clinic goes by: its own while the clinics are kept separate,
+ * the main clinic's while they are one. Once per page, however many parts of it
+ * ask; an action reads it fresh each time (see `settings-row.ts`).
+ */
+export const loadSettings = cache(async (tx: Database, branchId: string) => {
+  const read = () => tx.select().from(clinicSettings).where(eq(clinicSettings.branchId, settingsOf(branchId)));
+  const [row] = await read();
   if (row) return row;
   // First use: the row is created rather than imagined, so a save has one to update.
-  await tx.insert(clinicSettings).values({ id: 1 }).onConflictDoNothing();
-  const [created] = await tx.select().from(clinicSettings).where(eq(clinicSettings.id, 1));
-  return created;
-}
+  await startSettings(tx, branchId);
+  return (await read())[0];
+});
 export type ClinicSettings = Awaited<ReturnType<typeof loadSettings>>;
 
 function ruleSet(settings: ClinicSettings): RuleSet {
@@ -142,13 +149,13 @@ export async function writeLog(
   await tx.insert(ticketLog).values({ ticketId, userId, action, detail: detail ?? null });
 }
 
-export async function nextTicketNumber(tx: Database, on: string): Promise<string> {
+export async function nextTicketNumber(tx: Database, on: string, branchId: string): Promise<string> {
   await lockNumberSeries(tx, "clinic_ticket", on);
   const prefix = `K${on.replaceAll("-", "").slice(2)}`;
   const [last] = await tx
     .select({ number: tickets.ticketNumber })
     .from(tickets)
-    .where(sql`${tickets.ticketNumber} like ${`${prefix}-%`}`)
+    .where(and(sql`${tickets.ticketNumber} like ${`${prefix}-%`}`, seriesAt(tickets.branchId, branchId)))
     .orderBy(desc(tickets.ticketNumber))
     .limit(1);
   const seq = last ? Number(last.number.split("-")[1]) + 1 : 1;
@@ -299,12 +306,16 @@ export async function staffAt(tx: Database, branchId: string): Promise<Set<strin
   return new Set(rows.map((row) => row.id));
 }
 
-/** The services one clinic does. One that names no clinic is done at every one. */
+/** The services one clinic does: those on its list, less the ones that name other clinics. */
 export async function servicesAt(tx: Database, branchId: string): Promise<(serviceId: string) => boolean> {
-  const rows = await tx.select().from(serviceBranches);
+  const [rows, listed] = await Promise.all([
+    tx.select().from(serviceBranches),
+    tx.select({ id: services.id }).from(services).where(listedAt(services, branchId)),
+  ]);
+  const on = new Set(listed.map((row) => row.id));
   const named = new Set(rows.map((row) => row.serviceId));
   const here = new Set(rows.filter((row) => row.branchId === branchId).map((row) => row.serviceId));
-  return (id) => !named.has(id) || here.has(id);
+  return (id) => on.has(id) && (!named.has(id) || here.has(id));
 }
 
 /**
@@ -492,7 +503,7 @@ export async function saveAppointment(tx: Database, input: BookingInput, actor: 
   // changing one appointment must queue in the same order or deadlock.
   const before = input.ticketId ? await lockOpenTicket(tx, input.ticketId) : null;
   if (before && before.branchId !== input.branchId) await moveClinic(tx, before);
-  const settings = await loadSettings(tx);
+  const settings = await loadSettings(tx, input.branchId);
 
   const serviceIds = [...new Set(input.lines.map((l) => l.serviceId))];
   const [serviceRows, employees, resourceRows, limits, clinics, doneHere, kept] = await Promise.all([
@@ -518,11 +529,13 @@ export async function saveAppointment(tx: Database, input: BookingInput, actor: 
     const [client] = await tx
       .select({ id: clients.id, archivedAt: clients.archivedAt })
       .from(clients)
-      .where(eq(clients.id, input.clientId));
+      // Whoever a visit is already for may stay on it, where it already is.
+      .where(and(eq(clients.id, input.clientId), before?.clientId === input.clientId && before.branchId === input.branchId ? undefined : listedAt(clients, input.branchId)));
     if (!client || client.archivedAt) throw new ClinicError("client_not_found");
   } else {
     throw new ClinicError("client_required");
   }
+  if (input.referredBy && input.referredBy !== before?.referredBy) await assertListed(tx, clients, [input.referredBy], input.branchId, "client_not_found");
 
   const recurring = !input.ticketId && input.recurrence;
   const days = recurring ? occurrences(input.day, recurring) : [input.day];
@@ -632,6 +645,7 @@ export async function writeAppointment(
   const endsAt = new Date(Math.max(...plan.lines.map((l) => l.end.getTime())));
   let ticketId = input.ticketId ?? null;
   let ticketNumber: string;
+  let movedFrom: string | null = null;
   // What a line was already sold at stays its price: raising a service's price
   // must not raise the bill of someone who booked last week. The same goes for
   // what staff took off it, and for a package or membership covering it.
@@ -640,6 +654,7 @@ export async function writeAppointment(
   if (ticketId) {
     const ticket = await lockOpenTicket(tx, ticketId);
     ticketNumber = ticket.ticketNumber;
+    if (ticket.branchId !== input.branchId) movedFrom = ticket.branchId;
     const before = await tx.select().from(ticketLines).where(eq(ticketLines.ticketId, ticketId));
     for (const line of before) {
       if (line.kind === "service") agreed.set(line.serviceId!, line);
@@ -650,7 +665,7 @@ export async function writeAppointment(
 
   const termsOf = await loadTerms(tx, plan.lines.map((l) => l.service.id));
   // What they paid last time is a price staff may always give, if the owner lets it be used at all.
-  const { book: { previousPrice }, site: { videoBase } } = readOptions((await loadSettings(tx)).options);
+  const { book: { previousPrice }, site: { videoBase } } = readOptions((await loadSettings(tx, input.branchId)).options);
   const paidBefore = previousPrice === "off" || !input.clientId
     ? new Map<string, number>()
     : await previousPrices(tx, input.clientId, plan.lines.map((l) => l.service.id));
@@ -674,7 +689,7 @@ export async function writeAppointment(
     priced.push({
       line, unitPrice, free, cover,
       manualDiscount: free ? 0 : Math.min(before?.manualDiscount ?? 0, unitPrice * (line.input.qty ?? 1)),
-      extraTaxes: await taxesOf(tx, line.service.id),
+      extraTaxes: await taxesOf(tx, line.service.id, input.branchId),
     });
   }
   const deposit =
@@ -703,7 +718,15 @@ export async function writeAppointment(
   const heldAt = ticketId ? (await tx.select({ url: tickets.meetingUrl }).from(tickets).where(eq(tickets.id, ticketId)))[0]?.url : null;
   if (videoBase && !fields.meetingUrl && !heldAt && plan.lines.some((l) => l.service.video)) fields.meetingUrl = `${videoBase}/visit-${randomUUID().replaceAll("-", "")}`;
 
+  let formerNumber: string | null = null;
   if (ticketId) {
+    // A visit that goes to another clinic takes a number there when the clinics
+    // count on their own, or when that clinic already has one like it.
+    if (movedFrom && ((await clinicsSeparate(tx)) || (await tx.$count(tickets, and(eq(tickets.ticketNumber, ticketNumber), eq(tickets.branchId, input.branchId)))) > 0)) {
+      formerNumber = ticketNumber;
+      ticketNumber = await nextTicketNumber(tx, today(), input.branchId);
+      fields.ticketNumber = ticketNumber;
+    }
     await tx.update(tickets).set({ ...fields, updatedAt: new Date() }).where(eq(tickets.id, ticketId));
     // Only the services are the book's to rewrite; products and gift cards
     // added at checkout belong to the checkout screen.
@@ -712,7 +735,7 @@ export async function writeAppointment(
       .where(and(eq(ticketLines.ticketId, ticketId), eq(ticketLines.kind, "service")));
   } else {
     // Last lock taken, immediately before the insert that uses the number.
-    ticketNumber = await nextTicketNumber(tx, today());
+    ticketNumber = await nextTicketNumber(tx, today(), input.branchId);
     const [created] = await tx
       .insert(tickets)
       .values({
@@ -755,6 +778,7 @@ export async function writeAppointment(
     minute: plan.lines[0].startMinute,
     services: plan.lines.map((l) => l.serviceName).join(", "),
     employee: plan.lines[0].employeeName,
+    ...(formerNumber && { formerNumber }),
   });
   return { id: ticketId, ticketNumber, day: plan.day };
 }

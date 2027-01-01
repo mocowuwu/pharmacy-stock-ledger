@@ -15,7 +15,7 @@ type Translate = Awaited<ReturnType<typeof getTranslations>>;
  */
 export async function exportResponse(
   request: Request,
-  build: (t: Translate, query: (key: string) => string | undefined) => Promise<{ model: ExportModel; title: string; from: string; to: string } | null>,
+  build: (t: Translate, query: (key: string) => string | undefined) => Promise<{ model: ExportModel; title: string; from: string; to: string; business?: string } | null>,
 ): Promise<Response> {
   const url = new URL(request.url);
   const query = (key: string) => url.searchParams.get(key) ?? undefined;
@@ -34,7 +34,7 @@ export async function exportResponse(
       return new Response(toCsv(primary.columns.map((c) => c.label), csvRows(primary)), { headers: csvHeaders(filename) });
     }
     const sheets = workbook(model, {
-      business: settings.businessName || t("app.name"),
+      business: built.business || settings.businessName || t("app.name"),
       title,
       period: from === to ? from : `${from} — ${to}`,
       previous: null,

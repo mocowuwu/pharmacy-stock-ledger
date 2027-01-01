@@ -25,7 +25,7 @@ const DAY = addDays(today(), 10);
 beforeAll(async () => {
   ({ db, close } = await createTestDb());
   c = await seedClinic(ex());
-  await loadSettings(ex());
+  await loadSettings(ex(), MAIN_BRANCH_ID);
 });
 afterAll(async () => { await close(); });
 
@@ -177,9 +177,9 @@ describe("clients", () => {
   });
 
   it("finds a client however the phone is typed", async () => {
-    const found = await searchClients(ex(), "0813-1111");
+    const found = await searchClients(ex(), "0813-1111", MAIN_BRANCH_ID);
     expect(found.map((f) => f.firstName)).toEqual(["Putri"]);
-    expect(await searchClients(ex(), "%")).toHaveLength(0);
+    expect(await searchClients(ex(), "%", MAIN_BRANCH_ID)).toHaveLength(0);
   });
 
   it("moves everything to the kept profile and leaves a trail", async () => {

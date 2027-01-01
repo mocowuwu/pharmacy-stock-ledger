@@ -39,7 +39,7 @@ export function RequestAlert({ clinic }: { clinic: string }) {
   return (
     <div role="status" className="fixed top-3 right-3 left-3 z-40 flex items-center gap-3 rounded-lg border border-accent bg-surface py-1 pr-1 pl-4 text-sm shadow-[var(--shadow-pop)] sm:left-auto sm:w-96 print:hidden">
       <Icon name="bell" size={20} className="text-accent" />
-      <span className="flex-1 py-2">{t("clinic.request.alert", { n: news.count })} <Link href="/clinic/requests" onClick={done} className="font-medium text-accent hover:underline">{t("clinic.request.alertOpen")}</Link></span>
+      <span className="flex-1 py-2">{t("clinic.request.alert", { n: news.count })} <Link prefetch={false} href="/clinic/requests" onClick={done} className="font-medium text-accent hover:underline">{t("clinic.request.alertOpen")}</Link></span>
       <button type="button" className={iconButton} aria-label={t("clinic.close")} onClick={done}><Icon name="close" size={18} /></button>
     </div>
   );

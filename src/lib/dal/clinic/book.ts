@@ -54,6 +54,7 @@ import {
   type BookingInput,
 } from "@/lib/clinic/book";
 import { allBranches } from "@/lib/branches/branches";
+import { clinicsSeparate, listedAt } from "@/lib/branches/separate";
 import { activeForms } from "@/lib/clinic/catalogue";
 import { standingTips } from "@/lib/clinic/closed";
 import {
@@ -68,7 +69,7 @@ import { loadOptions, readOptions } from "@/lib/clinic/options";
 import { standingDiscounts } from "@/lib/clinic/pricing";
 import { minutesBetween } from "@/lib/clinic/scheduling";
 import { saveWaitlist, waitlistRequest, type WaitlistInput } from "@/lib/clinic/waitlist";
-import { mine } from "../branches";
+import { assertKnown, mine } from "../branches";
 import { assertClinics, assertMine, clinicOf, clinicRead, clinicWrite, lineNames, need, sendSoon } from "./write";
 
 export { ClinicError };
@@ -94,7 +95,7 @@ export async function bookingChoices(clinicId?: string) {
   const { db, session } = await clinicRead("clinic.view");
   const clinic = clinicOf(session, clinicId);
   const [settings, everybody, allServices, rooms, worksHere, doneHere] = await Promise.all([
-    loadSettings(db),
+    loadSettings(db, clinic.id),
     db
       .select({ id: clinicEmployees.userId, name: clinicEmployees.displayName, title: clinicEmployees.title })
       .from(clinicEmployees)
@@ -127,7 +128,7 @@ export async function bookingChoices(clinicId?: string) {
   const people = everybody.filter((p) => worksHere.has(p.id));
   const serviceRows = allServices.filter((s) => doneHere(s.id));
   const ids = serviceRows.map((s) => s.id);
-  const [limits, terms, supplies, offers] = await Promise.all([
+  const [limits, terms, supplies, offers, apart] = await Promise.all([
     loadLimits(db, ids, clinic.id),
     db.select().from(serviceStaffTerms),
     db
@@ -138,12 +139,13 @@ export async function bookingChoices(clinicId?: string) {
       .from(serviceConsumables)
       .innerJoin(items, eq(items.id, serviceConsumables.itemId))
       .orderBy(asc(items.genericName)),
-    db.select({ id: promotions.id, name: promotions.name }).from(promotions).where(eq(promotions.active, true)).orderBy(asc(promotions.name)),
+    db.select({ id: promotions.id, name: promotions.name }).from(promotions).where(and(eq(promotions.active, true), listedAt(promotions, clinic.id))).orderBy(asc(promotions.name)),
+    clinicsSeparate(db),
   ]);
   return {
     clinicId: clinic.id,
-    /** Where else a visit could be; empty while there is one clinic. */
-    clinics: session.branches.length > 1 ? session.branches.map(({ id, name }) => ({ id, name })) : [],
+    /** Where else a visit could be; empty while there is one clinic, or each keeps to itself. */
+    clinics: !apart && session.branches.length > 1 ? session.branches.map(({ id, name }) => ({ id, name })) : [],
     settings: {
       dayStart: settings.dayStart,
       dayEnd: settings.dayEnd,
@@ -175,7 +177,7 @@ export async function readBook(input: { from: string; days: number }) {
   const here = session.branch.id;
 
   const [settings, closed, rooms, anywhere, staff, rows, allBlocks, rules, waiting, requested, places] = await Promise.all([
-    loadSettings(db),
+    loadSettings(db, here),
     db.select({ day: closedDays.day, reason: closedDays.reason }).from(closedDays).where(and(inArray(closedDays.day, days), eq(closedDays.branchId, here))),
     db.select({ id: resources.id, name: resources.name, hours: resources.hours }).from(resources).where(and(isNull(resources.archivedAt), eq(resources.branchId, here))).orderBy(asc(resources.sortOrder), asc(resources.name)),
     loadShifts(db, days),
@@ -238,7 +240,7 @@ export async function readBook(input: { from: string; days: number }) {
           all ? undefined : eq(timeBlocks.employeeId, session.user.id),
         ),
       ),
-    activeForms(db),
+    activeForms(db, here),
     db.$count(waitlist, and(eq(waitlist.status, "waiting"), eq(waitlist.branchId, here))),
     db.$count(tickets, and(eq(tickets.status, "requested"), eq(tickets.branchId, here))),
     allBranches(db),
@@ -409,7 +411,7 @@ export async function readTicket(ticketId: string) {
   // What it closed at, not what today's tax would make of it.
   const settled = ticket.total != null;
   const visitServices = lines.map((l) => l.line.serviceId).filter((id): id is string => id != null);
-  const rules = await activeForms(db);
+  const rules = await activeForms(db, ticket.branchId);
   const needed = formsNeeded(rules, client?.answers ?? [], {
     ticketId, serviceIds: visitServices, on: ticket.startsAt ?? ticket.createdAt,
   });
@@ -521,7 +523,7 @@ async function clientSummary(db: Database, clientId: string, here: string, excep
       .orderBy(upcoming ? asc(tickets.startsAt) : desc(tickets.startsAt))
       .limit(5);
   const [options, standing, membership, points, balance, notes, upcoming, recent, sessions, answers, places] = await Promise.all([
-    loadOptions(db),
+    loadOptions(db, here),
     standingDiscounts(db, clientId),
     membershipBenefits(db, clientId),
     pointsBalance(db, clientId),
@@ -540,7 +542,7 @@ async function clientSummary(db: Database, clientId: string, here: string, excep
       .where(eq(formResponses.clientId, clientId)),
     allBranches(db),
   ]);
-  // A client belongs to the business: what they had at another clinic is part of the story, and says where it was.
+  // What they had at another clinic is part of the story, and says where it was. Clinics that are kept separate each tell their own.
   const placed = <T extends { branchId: string }>(list: T[]) =>
     list.map(({ branchId, ...visit }) => ({ ...visit, clinic: branchId === here ? null : (places.find((b) => b.id === branchId)?.name ?? null) }));
   return {
@@ -566,6 +568,7 @@ async function clientSummary(db: Database, clientId: string, here: string, excep
 
 export async function readClientSummary(clientId: string) {
   const { db, session } = await clinicRead("clinic.view");
+  await assertKnown(db, session, clients, [clientId], "client_not_found");
   return { ...(await clientSummary(db, clientId, session.branch.id)), answers: undefined };
 }
 export type ClientSummary = Awaited<ReturnType<typeof readClientSummary>>;
@@ -871,8 +874,9 @@ export async function listTimeBlocks(input: { from: string; to: string; owner?: 
 
 /** What this client last paid for these services, when the owner lets that be used. */
 export async function lastPrices(clientId: string, serviceIds: string[]) {
-  const { db } = await clinicRead("clinic.book");
-  if ((await loadOptions(db)).book.previousPrice === "off") return {};
+  const { db, session } = await clinicRead("clinic.book");
+  if ((await loadOptions(db, session.branch.id)).book.previousPrice === "off") return {};
+  await assertKnown(db, session, clients, [clientId], "client_not_found");
   return Object.fromEntries(await previousPrices(db, clientId, serviceIds));
 }
 
@@ -932,8 +936,8 @@ export async function videoVisits() {
 
 /** The kinds of consultation offered by video, for the consults screen. */
 export async function videoServices() {
-  const { db } = await clinicRead("clinic.view");
+  const { db, session } = await clinicRead("clinic.view");
   return db
     .select({ id: services.id, name: services.name, minutes: services.durationMinutes, price: services.price, online: services.onlineBookable })
-    .from(services).where(and(eq(services.video, true), isNull(services.archivedAt))).orderBy(asc(services.sortOrder), asc(services.name));
+    .from(services).where(and(eq(services.video, true), isNull(services.archivedAt), listedAt(services, session.branch.id))).orderBy(asc(services.sortOrder), asc(services.name));
 }

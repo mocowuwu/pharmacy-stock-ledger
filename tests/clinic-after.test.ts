@@ -158,7 +158,7 @@ describe("a refund", () => {
   });
 
   it("ends the membership it was for, and takes its points back", async () => {
-    await inTx((tx) => saveOptions(tx, "loyalty", { enabled: true, servicePoints: 1, servicePer: 10_000, productPoints: 0, productPer: 10_000, referralPoints: 0 }, c.ownerId));
+    await inTx((tx) => saveOptions(tx, "loyalty", { enabled: true, servicePoints: 1, servicePer: 10_000, productPoints: 0, productPer: 10_000, referralPoints: 0 }, c.ownerId, MAIN_BRANCH_ID));
     const service = await c.service({ price: 200_000 });
     const plan = await inTx((tx) => savePlan(tx, { name: "Gold", price: 500_000, everyMonths: 1, serviceDiscountBps: 1_000, productDiscountBps: 0, taxable: false, services: [] }, c.ownerId));
     const client = await c.client("Mira");
@@ -173,7 +173,7 @@ describe("a refund", () => {
     const [s] = await linesOf(visit);
     await giveBack({ ticketId: visit, lineId: s.id, amount: 100_000 });
     expect(await pointsBalance(ex(), client.id)).toBe(10);
-    await inTx((tx) => saveOptions(tx, "loyalty", { enabled: false, servicePoints: 1, servicePer: 10_000, productPoints: 0, productPer: 10_000, referralPoints: 0 }, c.ownerId));
+    await inTx((tx) => saveOptions(tx, "loyalty", { enabled: false, servicePoints: 1, servicePer: 10_000, productPoints: 0, productPer: 10_000, referralPoints: 0 }, c.ownerId, MAIN_BRANCH_ID));
   });
 });
 

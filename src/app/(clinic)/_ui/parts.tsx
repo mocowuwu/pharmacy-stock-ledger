@@ -24,7 +24,7 @@ function Tabs({ tabs }: { tabs: Tab[] }) {
       {tabs.map((tab) => {
         const active = tab.href === at;
         return (
-          <Link
+          <Link prefetch={false}
             key={tab.href} href={tab.href} ref={active ? now : undefined} aria-current={active ? "page" : undefined}
             className={`flex min-h-11 min-w-20 shrink-0 items-center justify-center gap-1.5 border-b-2 px-3.5 text-sm whitespace-nowrap ${
               active ? "border-accent text-accent" : "border-transparent text-muted hover:text-foreground"

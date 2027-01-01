@@ -3,6 +3,7 @@ import type { Database } from "@/db/client";
 import { alerts, batches, branches, itemOrdering, items, purchaseOrderLines, purchaseOrders, suppliers } from "@/db/schema";
 import { liveAlertFilter } from "@/lib/alerts/job";
 import { shelfOf } from "@/lib/branches/branches";
+import { happenedAt, listedAt, seriesAt } from "@/lib/branches/separate";
 import { today } from "@/lib/format/date";
 import { formatMoney } from "@/lib/format/money";
 import { applyMovement, receiveStock } from "@/lib/stock/ledger";
@@ -20,7 +21,8 @@ import { ClinicError } from "./errors";
  * What is low is what the pharmacy's alerts call low. There is no second rule.
  *
  * An order is one clinic's, and what arrives goes on that clinic's shelf. Who an
- * item was last bought from, and for how much, is the whole business's to know.
+ * item was last bought from, and for how much, is the whole business's to know,
+ * until the clinics are kept separate.
  */
 
 const nameOf = sql<string>`trim(${items.genericName} || ' ' || coalesce(${items.strength}, ''))`;
@@ -75,7 +77,7 @@ export async function stockAndLast(tx: Database, ids: readonly string[], shelfId
       .selectDistinctOn([batches.itemId], { itemId: batches.itemId, supplierId: suppliers.id, supplierName: suppliers.name, system: suppliers.isSystem, unitCost: batches.unitCost })
       .from(batches)
       .innerJoin(suppliers, eq(suppliers.id, batches.supplierId))
-      .where(and(inArray(batches.itemId, [...ids]), isNull(batches.parentBatchId)))
+      .where(and(inArray(batches.itemId, [...ids]), isNull(batches.parentBatchId), happenedAt(batches.branchId, shelfId)))
       .orderBy(batches.itemId, asc(suppliers.isSystem), desc(batches.receivedDate), desc(batches.createdAt)),
   ]);
   return (id: string) => {
@@ -119,9 +121,11 @@ export async function saveOrder(tx: Database, input: OrderInput, actorId: string
   if (input.lines.length === 0) throw new ClinicError("order_empty");
   if (new Set(input.lines.map((l) => l.itemId)).size !== input.lines.length) throw new ClinicError("order_twice");
   if (input.dueOn && !/^\d{4}-\d{2}-\d{2}$/u.test(input.dueOn)) throw new ClinicError("invalid_date");
-  const [supplier] = await tx.select().from(suppliers).where(and(eq(suppliers.id, input.supplierId), eq(suppliers.isSystem, false)));
+  const before = input.id ? await lockOrder(tx, input.id) : null;
+  const at = before?.branchId ?? branchId;
+  const [supplier] = await tx.select().from(suppliers).where(and(eq(suppliers.id, input.supplierId), eq(suppliers.isSystem, false), listedAt(suppliers, at)));
   if (!supplier) throw new ClinicError("supplier_required");
-  const found = await tx.select({ id: items.id, name: nameOf, unit: items.unit }).from(items).where(inArray(items.id, input.lines.map((l) => l.itemId)));
+  const found = await tx.select({ id: items.id, name: nameOf, unit: items.unit }).from(items).where(and(inArray(items.id, input.lines.map((l) => l.itemId)), listedAt(items, at)));
   const lines = input.lines.map((l) => {
     const item = found.find((f) => f.id === l.itemId);
     if (!item) throw new ClinicError("item_not_found");
@@ -133,7 +137,6 @@ export async function saveOrder(tx: Database, input: OrderInput, actorId: string
   };
   let id = input.id ?? null;
   if (id) {
-    await lockOrder(tx, id);
     const arrived = await tx.$count(purchaseOrderLines, and(eq(purchaseOrderLines.orderId, id), gt(purchaseOrderLines.qtyReceived, 0)));
     if (arrived > 0) throw new ClinicError("order_received");
     await tx.update(purchaseOrders).set(values).where(eq(purchaseOrders.id, id));
@@ -143,7 +146,7 @@ export async function saveOrder(tx: Database, input: OrderInput, actorId: string
     await lockNumberSeries(tx, "clinic_order", on);
     const prefix = `PO${on.replaceAll("-", "").slice(2)}`;
     const [last] = await tx.select({ n: purchaseOrders.orderNumber }).from(purchaseOrders)
-      .where(sql`${purchaseOrders.orderNumber} like ${`${prefix}-%`}`).orderBy(desc(purchaseOrders.orderNumber)).limit(1);
+      .where(and(sql`${purchaseOrders.orderNumber} like ${`${prefix}-%`}`, seriesAt(purchaseOrders.branchId, branchId))).orderBy(desc(purchaseOrders.orderNumber)).limit(1);
     const orderNumber = `${prefix}-${String(last ? Number(last.n.split("-")[1]) + 1 : 1).padStart(3, "0")}`;
     const [row] = await tx.insert(purchaseOrders).values({ ...values, branchId, orderNumber, createdBy: actorId }).returning({ id: purchaseOrders.id });
     id = row.id;

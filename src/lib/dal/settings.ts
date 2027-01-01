@@ -11,6 +11,7 @@ import { addDays, adoptPharmacyTimezone, today } from "@/lib/format/date";
 import { refusalToSaveSettings } from "@/lib/accounts/rules";
 import { isKnownTimezone } from "@/lib/format/timezones";
 import { verifyMail } from "@/lib/digest/send";
+import { settingsRow } from "@/lib/settings-row";
 
 /**
  * The single settings row.
@@ -24,9 +25,7 @@ import { verifyMail } from "@/lib/digest/send";
 export const getSettings = cache(async () => {
   // The frame around the attendee's install page reads the pharmacy's name.
   await requireSession({ allowAttendee: true });
-  const db = await getDb();
-  const [row] = await db.select().from(settings).where(eq(settings.id, 1));
-  adoptPharmacyTimezone(row?.timezone);
+  const row = await settingsRow(await getDb());
 
   // The migration seeds this row, but a screen should not crash if it is
   // missing -- the defaults here match the column defaults.

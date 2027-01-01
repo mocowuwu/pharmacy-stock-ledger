@@ -122,7 +122,7 @@ export const panelEntries = pgTable(
       "panel_entries_void_complete",
       sql`(${t.voidedAt} is null) = (${t.voidedBy} is null) and (${t.voidedAt} is null) = (${t.voidReason} is null)`,
     ),
-    uniqueIndex("panel_entries_number_idx").on(t.entryNumber),
+    uniqueIndex("panel_entries_number_idx").on(t.entryNumber, t.branchId),
     index("panel_entries_entry_date_idx").on(t.entryDate),
     index("panel_entries_recorded_by_idx").on(t.recordedBy),
     index("panel_entries_status_idx").on(t.status),

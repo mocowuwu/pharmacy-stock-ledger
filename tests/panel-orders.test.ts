@@ -395,26 +395,26 @@ describe("the item picker's search", () => {
     await makeItem("SRCH-N", { genericName: "Amoxicillin narcotic twin", drugClass: "narkotika" });
     await makeItem("SRCH-X", { genericName: "Amoxicillin old", status: "archived" });
 
-    const byName = await searchPanelItems(ex(), "amoxic");
+    const byName = await searchPanelItems(ex(), "amoxic", MAIN_BRANCH_ID);
     expect(byName.map((hit) => hit.code)).toEqual(["SRCH-A"]);
     expect(byName[0].name).toBe("Amoxicillin 500 mg (Amoxan)");
 
-    expect((await searchPanelItems(ex(), "amoxan")).map((hit) => hit.code)).toEqual(["SRCH-A"]);
-    expect((await searchPanelItems(ex(), "srch-a")).map((hit) => hit.code)).toEqual(["SRCH-A"]);
+    expect((await searchPanelItems(ex(), "amoxan", MAIN_BRANCH_ID)).map((hit) => hit.code)).toEqual(["SRCH-A"]);
+    expect((await searchPanelItems(ex(), "srch-a", MAIN_BRANCH_ID)).map((hit) => hit.code)).toEqual(["SRCH-A"]);
   });
 
   it("treats LIKE wildcards as ordinary characters and wants two letters", async () => {
     // An unescaped "%%" would match the whole catalogue.
-    expect(await searchPanelItems(ex(), "%%")).toEqual([]);
-    expect(await searchPanelItems(ex(), "_")).toEqual([]);
-    expect(await searchPanelItems(ex(), "a")).toEqual([]);
+    expect(await searchPanelItems(ex(), "%%", MAIN_BRANCH_ID)).toEqual([]);
+    expect(await searchPanelItems(ex(), "_", MAIN_BRANCH_ID)).toEqual([]);
+    expect(await searchPanelItems(ex(), "a", MAIN_BRANCH_ID)).toEqual([]);
   });
 
   it("caps what it returns", async () => {
     for (let i = 0; i < 25; i += 1) await makeItem(`CAP-${i}`, { genericName: `Capped drug ${i}` });
-    expect(await searchPanelItems(ex(), "capped", 1_000)).toHaveLength(20);
-    expect(await searchPanelItems(ex(), "capped", 0)).toHaveLength(10);
-    expect(await searchPanelItems(ex(), "capped", 3)).toHaveLength(3);
+    expect(await searchPanelItems(ex(), "capped", MAIN_BRANCH_ID, 1_000)).toHaveLength(20);
+    expect(await searchPanelItems(ex(), "capped", MAIN_BRANCH_ID, 0)).toHaveLength(10);
+    expect(await searchPanelItems(ex(), "capped", MAIN_BRANCH_ID, 3)).toHaveLength(3);
   });
 });
 

@@ -1,5 +1,7 @@
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
+import { assertListed, listedAt } from "@/lib/branches/separate";
 import {
   attendanceOvertime, attendanceProfiles, attendanceSessions, clientPackageItems, clientPackages, clinicEmployees, employeePay, items, membershipPlanServices, memberships,
   payExceptions, payProfiles, payrollLines, payrolls, refunds, saleLines, services, serviceStaffTerms, ticketLines, tickets, ticketTips, timeEntries,
@@ -22,6 +24,11 @@ import { lineShares } from "./totals";
  * A run is a statement of what was owed on the day it was worked out, so it is
  * never edited. Working it out again voids it and writes another; only the
  * latest can be, since the ones before it have been paid.
+ *
+ * A run pays everybody, or, while the clinics are kept separate, one clinic:
+ * commission and tips for what was done there, whoever did it, and hours and
+ * fixed pay for the people whose own clinic it is. It remembers which, so a
+ * visit is paid for once however the switch stood at the time.
  */
 
 const NONE: CommissionRule = { mode: "none", bps: 0, tiers: [] };
@@ -29,6 +36,13 @@ const localDay = (column: unknown) => sql<string>`(${column} at time zone ${phar
 const between = (column: unknown, from: string, to: string) => sql`${localDay(column)} between ${from} and ${to}`;
 
 export type PayrollPerson = Omit<typeof payrollLines.$inferSelect, "payrollId"> & { name: string };
+
+/** The clinic a run pays for, or null for all of them together. */
+export type PayScope = string | null;
+/** Runs that could pay for the same thing as one of this scope: either pays everybody, or both the same clinic. */
+export const sameRuns = (scope: PayScope) => (scope ? or(isNull(payrolls.branchId), eq(payrolls.branchId, scope)) : undefined);
+/** Whether somebody's hours are for this clinic to pay. */
+const homeIs = (scope: PayScope, home: string | null) => !scope || (home ?? MAIN_BRANCH_ID) === scope;
 
 /** The rates that apply to somebody: their shared profile's, or their own. */
 async function ratesOf(tx: Database) {
@@ -74,19 +88,20 @@ async function visitValues(tx: Database, itemIds: string[]): Promise<Map<string,
 }
 
 /** Every line somebody is paid commission for in these days, by person. */
-async function earnedLines(tx: Database, from: string, to: string, options: ClinicOptions["payroll"]): Promise<Map<string, PayLine[]>> {
+async function earnedLines(tx: Database, from: string, to: string, options: ClinicOptions["payroll"], scope: PayScope): Promise<Map<string, PayLine[]>> {
   // Money taken back for a visit nobody was paid for takes nothing back.
-  const paidBefore = sql`exists (select 1 from clinic.payrolls p where p.voided_at is null and ${localDay(tickets.closedAt)} between p.from_day and p.to_day)`;
+  const paidBefore = sql`exists (select 1 from clinic.payrolls p where p.voided_at is null and (p.branch_id is null or p.branch_id = "clinic"."tickets"."branch_id") and ${localDay(tickets.closedAt)} between p.from_day and p.to_day)`;
+  const here = scope ? eq(tickets.branchId, scope) : undefined;
   const inRange = between(tickets.closedAt, from, to);
   const undone = and(eq(tickets.status, "voided"), between(tickets.endedAt, from, to), sql`not (${inRange})`, paidBefore);
 
   const [closed, back] = await Promise.all([
-    tx.select().from(tickets).where(and(isNotNull(tickets.closedAt), or(and(eq(tickets.status, "closed"), inRange), undone))),
+    tx.select().from(tickets).where(and(isNotNull(tickets.closedAt), here, or(and(eq(tickets.status, "closed"), inRange), undone))),
     tx
       .select({ refund: refunds, day: sql<string>`${localDay(refunds.createdAt)}::text`, ticket: tickets })
       .from(refunds)
       .innerJoin(tickets, eq(tickets.id, refunds.ticketId))
-      .where(and(between(refunds.createdAt, from, to), isNotNull(refunds.employeeId), or(inRange, paidBefore))),
+      .where(and(between(refunds.createdAt, from, to), isNotNull(refunds.employeeId), here, or(inRange, paidBefore))),
   ]);
   const all = new Map<string, TicketRow>([...closed, ...back.map((b) => b.ticket)].map((t) => [t.id, t]));
   if (all.size === 0) return new Map();
@@ -96,7 +111,7 @@ async function earnedLines(tx: Database, from: string, to: string, options: Clin
   const [lines, days, serviceRows, exceptions, terms, costs] = await Promise.all([
     tx.select().from(ticketLines).where(inArray(ticketLines.ticketId, ids)).orderBy(asc(ticketLines.sortOrder)),
     tx
-      .select({ id: tickets.id, closed: sql<string>`${localDay(tickets.closedAt)}::text`, ended: sql<string | null>`${localDay(tickets.endedAt)}::text` })
+      .select({ id: tickets.id, number: tickets.ticketNumber, closed: sql<string>`${localDay(tickets.closedAt)}::text`, ended: sql<string | null>`${localDay(tickets.endedAt)}::text` })
       .from(tickets).where(inArray(tickets.id, ids)),
     tx.select().from(services),
     tx.select().from(payExceptions),
@@ -147,7 +162,7 @@ async function earnedLines(tx: Database, from: string, to: string, options: Clin
     return {
       net,
       line: {
-        ticket: ticket.ticketNumber, name: line.name,
+        ticket: dayOf.get(ticket.id)!.number, name: line.name,
         kind: line.kind === "service" ? ("service" as const) : line.kind === "product" ? ("product" as const) : ("package" as const),
         base, units: line.qty,
         exception: own.find((e) => e.userId === employeeId) ?? own.find((e) => e.userId == null) ?? null,
@@ -203,16 +218,22 @@ export async function workedDays(tx: Database, from: string, to: string, userId?
 }
 
 /** What a run over these days would leave out or get wrong, unless it is seen to first. */
-export async function payrollWarnings(tx: Database, from: string, to: string) {
-  const linked = await tx.select({ userId: attendanceProfiles.userId, employeeId: attendanceProfiles.employeeId }).from(attendanceProfiles);
-  const stretches = await tx
+export async function payrollWarnings(tx: Database, from: string, to: string, scope: PayScope = null) {
+  const all = await tx
+    .select({ userId: attendanceProfiles.userId, employeeId: attendanceProfiles.employeeId, home: clinicEmployees.branchId })
+    .from(attendanceProfiles)
+    .leftJoin(clinicEmployees, eq(clinicEmployees.userId, attendanceProfiles.employeeId));
+  // Somebody on no staff list could be anybody's, so every clinic hears of them.
+  const linked = all.filter((l) => !l.employeeId || homeIs(scope, l.home));
+  const ours = new Set(linked.map((l) => l.userId));
+  const stretches = (await tx
     .select({ userId: attendanceSessions.userId, open: sql<boolean>`${attendanceSessions.checkOutAt} is null` })
     .from(attendanceSessions)
-    .where(and(gte(attendanceSessions.workDate, from), lte(attendanceSessions.workDate, to)));
-  const claims = await tx
-    .select({ id: attendanceOvertime.id })
+    .where(and(gte(attendanceSessions.workDate, from), lte(attendanceSessions.workDate, to)))).filter((s) => !scope || ours.has(s.userId));
+  const claims = (await tx
+    .select({ userId: attendanceOvertime.userId })
     .from(attendanceOvertime)
-    .where(and(eq(attendanceOvertime.status, "pending"), gte(attendanceOvertime.workDate, from), lte(attendanceOvertime.workDate, to)));
+    .where(and(eq(attendanceOvertime.status, "pending"), gte(attendanceOvertime.workDate, from), lte(attendanceOvertime.workDate, to)))).filter((c) => !scope || ours.has(c.userId));
   const unlinked = new Set(linked.filter((l) => !l.employeeId).map((l) => l.userId));
   return {
     pendingOvertime: claims.length,
@@ -222,24 +243,27 @@ export async function payrollWarnings(tx: Database, from: string, to: string) {
   };
 }
 
-export async function calculatePay(tx: Database, from: string, to: string): Promise<PayrollPerson[]> {
-  const options = (await loadOptions(tx)).payroll;
+export async function calculatePay(tx: Database, from: string, to: string, scope: PayScope = null): Promise<PayrollPerson[]> {
+  const options = (await loadOptions(tx, scope ?? MAIN_BRANCH_ID)).payroll;
   const [people, rates, earned, hours, tips] = [
     await tx.select().from(clinicEmployees).where(eq(clinicEmployees.contractor, false)).orderBy(asc(clinicEmployees.displayName)),
     await ratesOf(tx),
-    await earnedLines(tx, from, to, options),
+    await earnedLines(tx, from, to, options, scope),
     await workedDays(tx, from, to),
     await tx
       .select({ userId: ticketTips.employeeId, amount: sql<string>`sum(${ticketTips.amount})` })
       .from(ticketTips)
       .innerJoin(tickets, eq(tickets.id, ticketTips.ticketId))
-      .where(owedTips(from, to))
+      .where(owedTips(from, to, scope))
       .groupBy(ticketTips.employeeId),
   ];
   return people
     .map((person): PayrollPerson => {
-      const rate = rates.get(person.userId) ?? { hourly: null, fixed: 0, higherOf: false, service: NONE, product: NONE, packageSale: NONE };
-      const worked = (hours.get(person.userId) ?? []).map((d) => ({ day: daysBetween(from, d.day), minutes: d.minutes }));
+      const own = homeIs(scope, person.branchId);
+      const agreed = rates.get(person.userId) ?? { hourly: null, fixed: 0, higherOf: false, service: NONE, product: NONE, packageSale: NONE };
+      // Somebody else's clinic pays their hours; here they earn what they did here.
+      const rate = own ? agreed : { ...agreed, hourly: null, fixed: 0, higherOf: false };
+      const worked = (own ? (hours.get(person.userId) ?? []) : []).map((d) => ({ day: daysBetween(from, d.day), minutes: d.minutes }));
       const { regularMinutes, overtimeMinutes, wage } = wageFor(worked, rate.hourly, options.overtime);
       const detail = payLines(earned.get(person.userId) ?? [], rate);
       const sum = (kind: string | null, pick: "base" | "commission" | "bonus") =>
@@ -263,10 +287,10 @@ export async function calculatePay(tx: Database, from: string, to: string): Prom
     .filter((p) => p.total !== 0 || p.regularMinutes + p.overtimeMinutes > 0 || p.detail.length > 0);
 }
 
-const owedTips = (from: string, to: string) =>
+const owedTips = (from: string, to: string, scope: PayScope) =>
   and(
     eq(ticketTips.kind, "withheld"), isNull(ticketTips.settledAt), isNull(ticketTips.removedAt),
-    eq(tickets.status, "closed"), between(tickets.closedAt, from, to),
+    eq(tickets.status, "closed"), between(tickets.closedAt, from, to), scope ? eq(tickets.branchId, scope) : undefined,
   );
 
 export type PayrollInput = { from: string; to: string; payDay: string; comment?: string | null };
@@ -274,24 +298,24 @@ const isDay = (d: string) => /^\d{4}-\d{2}-\d{2}$/u.test(d) && !Number.isNaN(Dat
 
 const lockPayroll = (tx: Database) => tx.execute(sql`select pg_advisory_xact_lock(hashtext('clinic_payroll'))`);
 
-export async function runPayroll(tx: Database, input: PayrollInput, actorId: string) {
+export async function runPayroll(tx: Database, input: PayrollInput, actorId: string, scope: PayScope = null) {
   await lockPayroll(tx);
-  return writeRun(tx, input, actorId);
+  return writeRun(tx, input, actorId, scope);
 }
 
-async function writeRun(tx: Database, input: PayrollInput, actorId: string) {
+async function writeRun(tx: Database, input: PayrollInput, actorId: string, scope: PayScope) {
   if (![input.from, input.to, input.payDay].every(isDay) || input.to < input.from || input.to > today()) throw new ClinicError("invalid_date");
   if (daysBetween(input.from, input.to) > 92) throw new ClinicError("payroll_too_long");
   const [clash] = await tx
     .select({ id: payrolls.id }).from(payrolls)
-    .where(and(isNull(payrolls.voidedAt), lte(payrolls.fromDay, input.to), gte(payrolls.toDay, input.from))).limit(1);
+    .where(and(isNull(payrolls.voidedAt), sameRuns(scope), lte(payrolls.fromDay, input.to), gte(payrolls.toDay, input.from))).limit(1);
   // The same visit would be paid for twice.
   if (clash) throw new ClinicError("payroll_overlap");
-  const people = await calculatePay(tx, input.from, input.to);
+  const people = await calculatePay(tx, input.from, input.to, scope);
   if (people.length === 0) throw new ClinicError("payroll_empty");
   const [run] = await tx
     .insert(payrolls)
-    .values({ fromDay: input.from, toDay: input.to, payDay: input.payDay, comment: input.comment?.trim().slice(0, 300) || null, createdBy: actorId })
+    .values({ branchId: scope, fromDay: input.from, toDay: input.to, payDay: input.payDay, comment: input.comment?.trim().slice(0, 300) || null, createdBy: actorId })
     .returning();
   await tx.insert(payrollLines).values(
     people.map((p) => ({
@@ -300,7 +324,7 @@ async function writeRun(tx: Database, input: PayrollInput, actorId: string) {
     })),
   );
   const due = tx.select({ id: ticketTips.id }).from(ticketTips).innerJoin(tickets, eq(tickets.id, ticketTips.ticketId))
-    .where(and(owedTips(input.from, input.to), inArray(ticketTips.employeeId, people.map((p) => p.userId))));
+    .where(and(owedTips(input.from, input.to, scope), inArray(ticketTips.employeeId, people.map((p) => p.userId))));
   await tx.update(ticketTips).set({ settledAt: new Date(), settledBy: actorId, payrollId: run.id }).where(inArray(ticketTips.id, due));
   return { ...run, total: people.reduce((sum, p) => sum + p.total, 0) };
 }
@@ -311,7 +335,7 @@ async function takeBack(tx: Database, id: string, actorId: string) {
   if (!run || run.voidedAt) throw new ClinicError("not_found");
   const [later] = await tx
     .select({ id: payrolls.id }).from(payrolls)
-    .where(and(isNull(payrolls.voidedAt), ne(payrolls.id, id), sql`${payrolls.fromDay} > ${run.toDay}`)).limit(1);
+    .where(and(isNull(payrolls.voidedAt), ne(payrolls.id, id), sameRuns(run.branchId), sql`${payrolls.fromDay} > ${run.toDay}`)).limit(1);
   if (later) throw new ClinicError("payroll_not_last");
   await tx.update(payrolls).set({ voidedAt: new Date(), voidedBy: actorId }).where(eq(payrolls.id, id));
   await tx.update(ticketTips).set({ settledAt: null, settledBy: null, payrollId: null }).where(eq(ticketTips.payrollId, id));
@@ -323,13 +347,13 @@ export const voidPayroll = takeBack;
 /** Works the same period out again, with today's rates and corrections. */
 export async function recalculatePayroll(tx: Database, id: string, actorId: string) {
   const old = await takeBack(tx, id, actorId);
-  return writeRun(tx, { from: old.fromDay, to: old.toDay, payDay: old.payDay, comment: old.comment }, actorId);
+  return writeRun(tx, { from: old.fromDay, to: old.toDay, payDay: old.payDay, comment: old.comment }, actorId, old.branchId);
 }
 
 /** The period to offer next: from the day after the last run, one cycle long. */
-export async function nextPeriod(tx: Database): Promise<{ from: string; to: string }> {
-  const { cycle } = (await loadOptions(tx)).payroll;
-  const [last] = await tx.select({ to: payrolls.toDay }).from(payrolls).where(isNull(payrolls.voidedAt)).orderBy(desc(payrolls.toDay)).limit(1);
+export async function nextPeriod(tx: Database, scope: PayScope = null): Promise<{ from: string; to: string }> {
+  const { cycle } = (await loadOptions(tx, scope ?? MAIN_BRANCH_ID)).payroll;
+  const [last] = await tx.select({ to: payrolls.toDay }).from(payrolls).where(and(isNull(payrolls.voidedAt), sameRuns(scope))).orderBy(desc(payrolls.toDay)).limit(1);
   const day = today();
   if (cycle === "month") {
     const from = last ? addDays(last.to, 1) : `${day.slice(0, 8)}01`;
@@ -363,13 +387,13 @@ export function cleanRule(rule: CommissionRule): CommissionRule {
 export type PayRules = { service: CommissionRule; product: CommissionRule; packageSale: CommissionRule };
 const cleanRules = (r: PayRules) => ({ service: cleanRule(r.service), product: cleanRule(r.product), packageSale: cleanRule(r.packageSale) });
 
-export async function savePayProfile(tx: Database, input: PayRules & { id?: string | null; name: string }) {
+export async function savePayProfile(tx: Database, input: PayRules & { id?: string | null; name: string }, branchId: string) {
   const name = input.name.trim().slice(0, 80);
   if (!name) throw new ClinicError("name_required");
   const values = { name, ...cleanRules(input) };
   const [row] = input.id
     ? await tx.update(payProfiles).set(values).where(eq(payProfiles.id, input.id)).returning()
-    : await tx.insert(payProfiles).values(values).returning();
+    : await tx.insert(payProfiles).values({ ...values, branchId }).returning();
   if (!row) throw new ClinicError("not_found");
   return row;
 }
@@ -387,7 +411,7 @@ export type EmployeePayInput = PayRules & {
   userId: string; hourly: number | null; fixed: number; higherOf: boolean; profileId: string | null; exceptions: ExceptionInput[];
 };
 
-export async function saveEmployeePay(tx: Database, input: EmployeePayInput, actorId: string) {
+export async function saveEmployeePay(tx: Database, input: EmployeePayInput, actorId: string, branchId: string) {
   const [person] = await tx.select({ id: clinicEmployees.userId }).from(clinicEmployees).where(eq(clinicEmployees.userId, input.userId)).for("update");
   if (!person) throw new ClinicError("employee_not_found");
   if (input.hourly != null && !(Number.isInteger(input.hourly) && input.hourly >= 0)) throw new ClinicError("invalid_amount");
@@ -395,6 +419,8 @@ export async function saveEmployeePay(tx: Database, input: EmployeePayInput, act
   if (input.profileId) {
     const [profile] = await tx.select().from(payProfiles).where(eq(payProfiles.id, input.profileId));
     if (!profile || profile.archivedAt) throw new ClinicError("not_found");
+    const [had] = await tx.select({ id: employeePay.profileId }).from(employeePay).where(eq(employeePay.userId, input.userId));
+    if (had?.id !== profile.id) await assertListed(tx, payProfiles, [profile.id], branchId, "not_found");
   }
   const values = {
     hourly: input.hourly, fixed: input.fixed, higherOf: input.higherOf && input.hourly != null, profileId: input.profileId,
@@ -402,16 +428,29 @@ export async function saveEmployeePay(tx: Database, input: EmployeePayInput, act
   };
   const [row] = await tx.insert(employeePay).values({ userId: input.userId, ...values })
     .onConflictDoUpdate({ target: employeePay.userId, set: values }).returning();
-  await savePayExceptions(tx, input.userId, input.exceptions);
+  await savePayExceptions(tx, input.userId, input.exceptions, branchId);
   return row;
 }
 
-/** Somebody's own rates for single services and products; null is everybody's. */
-export async function savePayExceptions(tx: Database, userId: string | null, list: readonly ExceptionInput[]) {
+/** Rates for a service or product on this clinic's lists. */
+export const exceptionsAt = (tx: Database, branchId: string) =>
+  or(
+    inArray(payExceptions.serviceId, tx.select({ id: services.id }).from(services).where(listedAt(services, branchId))),
+    inArray(payExceptions.itemId, tx.select({ id: items.id }).from(items).where(listedAt(items, branchId))),
+  );
+
+/**
+ * Somebody's own rates for single services and products; null is everybody's.
+ * Replaces the ones for what this clinic does and sells, which is all its screen
+ * shows: what somebody is paid for another, separate clinic's services stays.
+ */
+export async function savePayExceptions(tx: Database, userId: string | null, list: readonly ExceptionInput[], branchId: string) {
   const keys = list.map((e) => e.serviceId ?? e.itemId ?? "");
   if (list.some((e) => !e.serviceId === !e.itemId) || new Set(keys).size !== keys.length) throw new ClinicError("service_twice");
   if (list.some((e) => !Number.isSafeInteger(e.value) || e.value < 0 || (e.percent && e.value > 10_000))) throw new ClinicError("invalid_percent");
-  await tx.delete(payExceptions).where(userId ? eq(payExceptions.userId, userId) : isNull(payExceptions.userId));
+  await assertListed(tx, services, list.map((e) => e.serviceId), branchId, "service_not_found");
+  await assertListed(tx, items, list.filter((e) => !e.serviceId).map((e) => e.itemId), branchId, "item_not_found");
+  await tx.delete(payExceptions).where(and(userId ? eq(payExceptions.userId, userId) : isNull(payExceptions.userId), exceptionsAt(tx, branchId)));
   if (list.length > 0) {
     await tx.insert(payExceptions).values(list.map((e) => ({
       userId, serviceId: e.serviceId ?? null, itemId: e.serviceId ? null : e.itemId, percent: e.percent, value: e.value,

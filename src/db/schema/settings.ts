@@ -184,6 +184,13 @@ export const settings = pgTable(
     /** True for implicit TLS on 465; STARTTLS on 587 is negotiated either way. */
     smtpSecure: boolean("smtp_secure").notNull().default(false),
 
+    /**
+     * Whether each clinic keeps a list of its own -- clients, products, services,
+     * suppliers, offers -- instead of sharing one. Off until the owner asks for
+     * it; written only by `separateClinics` in `src/lib/branches/separate.ts`.
+     */
+    clinicsSeparate: boolean("clinics_separate").notNull().default(false),
+
     updatedBy: uuid("updated_by").references(() => users.id),
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },

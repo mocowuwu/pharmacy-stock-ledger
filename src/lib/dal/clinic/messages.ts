@@ -1,37 +1,53 @@
 import "server-only";
 
-import { and, asc, desc, eq, gte, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { campaigns, clients, clinicEmployees, clinicImages, forms, messages, reviews, serviceCategories, services, tickets, users, type Audience } from "@/db/schema";
 import { instantAt } from "@/lib/attendance/schedule";
+import { clinicsSeparate, happenedAt, listedAt, staffListedAt } from "@/lib/branches/separate";
 import { dayRange } from "@/lib/clinic/book";
 import { cancelCampaign, launchCampaign, recipients, saveCampaign, type CampaignInput } from "@/lib/clinic/campaigns";
 import type { MessageChannel } from "@/lib/clinic/enums";
 import { ClinicError } from "@/lib/clinic/errors";
-import { composeMail, deliver, looksLikeEmail, mailSetup } from "@/lib/clinic/mail";
+import { composeMail, deliver, looksLikeEmail, mailSetup, mailSetupOf } from "@/lib/clinic/mail";
 import { enqueue, queueReview, translator, wordsFor } from "@/lib/clinic/messages";
 import { loadOptions } from "@/lib/clinic/options";
 import { openWhatsApp, retryMessage, sendEmail, skipMessage } from "@/lib/clinic/outbox";
+import { picturesOf } from "@/lib/clinic/pictures";
 import { normalisePhone } from "@/lib/clinic/phone";
 import { fill } from "@/lib/clinic/words";
 import { pharmacyTimezone } from "@/lib/format/date";
 import { formatMoney } from "@/lib/format/money";
+import { assertKnown, isMine, known } from "../branches";
 import { readTicket } from "./book";
 import type { Database } from "@/db/client";
 import type { ActiveSession } from "@/lib/auth/session";
 import { assertMine, clinicRead, clinicWrite, sendSoon } from "./write";
 
 const clientName = sql<string | null>`trim(${clients.firstName} || ' ' || ${clients.lastName})`;
-/** A message about a visit belongs to the clinic of that visit; one about nothing in particular, to all of them. */
-const ofClinic = (session: ActiveSession) => or(isNull(tickets.id), eq(tickets.branchId, session.branch.id));
+/**
+ * A message about a visit belongs to the clinic of that visit. One about nothing
+ * in particular belongs to all of them, or, while they are kept separate, to the
+ * clinic that wrote it -- and where that was not kept, to whoever knows the client.
+ */
+const ofClinic = (session: ActiveSession) =>
+  or(
+    eq(tickets.branchId, session.branch.id),
+    and(isNull(tickets.id), happenedAt(sql`coalesce(${messages.branchId}, ${session.branch.id}::uuid)`, session.branch.id), or(isNotNull(messages.branchId), isNull(messages.clientId), listedAt(clients, session.branch.id))),
+  );
 async function assertMessage(tx: Database, session: ActiveSession, id: string) {
-  const [row] = await tx.select({ ticketId: messages.ticketId }).from(messages).where(eq(messages.id, id));
+  const [row] = await tx.select({ ticketId: messages.ticketId, clientId: messages.clientId, branchId: messages.branchId }).from(messages).where(eq(messages.id, id));
   if (row?.ticketId) await assertMine(tx, session, tickets, row.ticketId, "message_gone");
+  else if (row && (await clinicsSeparate(tx))) {
+    if (row.branchId && !isMine(session, row.branchId)) throw new ClinicError("message_gone");
+    await assertKnown(tx, session, clients, [row.clientId], "message_gone");
+  }
 }
 
 /** What the clinic can send at all, so a screen never offers what cannot work. */
 export async function sendingState() {
-  const { db } = await clinicRead("clinic.view");
-  const [setup, { site }] = [await mailSetup(db), await loadOptions(db)];
+  const { db, session } = await clinicRead("clinic.view");
+  const at = session.branch.id;
+  const [setup, { site }] = [await mailSetupOf(db, at), await loadOptions(db, at)];
   return { mail: setup.configured, links: setup.site != null, address: setup.address != null, accounts: setup.site != null && site.accounts };
 }
 
@@ -66,13 +82,15 @@ export async function countToSend() {
   const [row] = await db
     .select({ n: sql<number>`count(*)::int` })
     .from(messages)
+    .leftJoin(clients, eq(clients.id, messages.clientId))
     .leftJoin(tickets, eq(tickets.id, messages.ticketId))
     .where(and(eq(messages.status, "queued"), eq(messages.channel, "whatsapp"), sql`${messages.dueAt} <= now()`, ofClinic(session)));
   return row.n;
 }
 
 export async function clientMessages(clientId: string) {
-  const { db } = await clinicRead("clinic.clients");
+  const { db, session } = await clinicRead("clinic.clients");
+  await assertKnown(db, session, clients, [clientId]);
   return db
     .select({ id: messages.id, kind: messages.kind, channel: messages.channel, subject: messages.subject, body: messages.body, status: messages.status, sentAt: messages.sentAt, createdAt: messages.createdAt })
     .from(messages)
@@ -96,7 +114,7 @@ export async function tryAgain(id: string) {
 async function writeAndSend(row: { kind: string; channel: MessageChannel; recipient: string; clientId: string | null; ticketId?: string | null; subject: string; body: string }, permission: "clinic.book" | "clinic.checkout" | "clinic.clients" | "clinic.marketing") {
   const id = await clinicWrite(
     permission,
-    async (tx, session) => (await enqueue(tx, { ...row, createdBy: session.user.id }))!,
+    async (tx, session) => (await enqueue(tx, { ...row, branchId: row.ticketId ? null : session.branch.id, createdBy: session.user.id }))!,
     (saved) => ({ action: "message_written", entityType: "messages", entityId: saved, after: { kind: row.kind, channel: row.channel } }),
   );
   return sendNow(id, row.channel, permission);
@@ -121,10 +139,10 @@ function recipientFor(channel: MessageChannel, to: string | null | undefined, cl
 export async function sendFormLink(input: { formId: string; clientId: string; ticketId?: string | null; channel: MessageChannel; to?: string | null }) {
   const { db, session } = await clinicRead("clinic.clients");
   if (input.ticketId) await assertMine(db, session, tickets, input.ticketId, "ticket_not_found");
-  const [setup, options] = [await mailSetup(db, session.branch.id), await loadOptions(db)];
+  const [setup, options] = [await mailSetup(db, session.branch.id), await loadOptions(db, session.branch.id)];
   if (!setup.site) throw new ClinicError("site_missing");
-  const [client] = await db.select().from(clients).where(eq(clients.id, input.clientId));
-  const [form] = await db.select().from(forms).where(and(eq(forms.id, input.formId), isNull(forms.archivedAt)));
+  const [client] = await db.select().from(clients).where(and(eq(clients.id, input.clientId), known(session, clients)));
+  const [form] = await db.select().from(forms).where(and(eq(forms.id, input.formId), isNull(forms.archivedAt), known(session, forms)));
   if (!client || !form) throw new ClinicError("not_found");
   const words = wordsFor(translator(setup.locale), "form", options.messages.form);
   // Sent from the profile there is no visit to speak of, so the lines about one go.
@@ -137,7 +155,8 @@ export async function askForReview(input: { ticketId: string; channel: MessageCh
     "clinic.marketing",
     async (tx, session) => {
       await assertMine(tx, session, tickets, input.ticketId, "ticket_not_found");
-      if (!(await mailSetup(tx)).site) throw new ClinicError("site_missing");
+      const [visit] = await tx.select({ at: tickets.branchId }).from(tickets).where(eq(tickets.id, input.ticketId));
+      if (!(await mailSetup(tx, visit.at)).site) throw new ClinicError("site_missing");
       const made = await queueReview(tx, input.ticketId, session.user.id, { channel: input.channel });
       if (!made) throw new ClinicError(input.channel === "email" ? "no_email" : "invalid_phone");
       return made;
@@ -149,14 +168,14 @@ export async function askForReview(input: { ticketId: string; channel: MessageCh
 
 /** An invitation to make their own account on the booking page. */
 export async function inviteClient(input: { clientId: string; channel: MessageChannel }) {
-  const { db } = await clinicRead("clinic.clients");
-  const [setup, options] = [await mailSetup(db), await loadOptions(db)];
+  const { db, session } = await clinicRead("clinic.clients");
+  const [setup, options] = [await mailSetupOf(db, session.branch.id), await loadOptions(db, session.branch.id)];
   if (!setup.site) throw new ClinicError("site_missing");
   if (!options.site.accounts) throw new ClinicError("accounts_off");
-  const [client] = await db.select().from(clients).where(and(eq(clients.id, input.clientId), isNull(clients.archivedAt)));
+  const [client] = await db.select().from(clients).where(and(eq(clients.id, input.clientId), isNull(clients.archivedAt), known(session, clients)));
   if (!client) throw new ClinicError("not_found");
   const words = wordsFor(translator(setup.locale), "invite", { subject: null, body: null });
-  const blanks = { client: client.firstName, clinic: setup.brand, phone: setup.phone ?? "", link: "{link:account}" };
+  const blanks = { client: client.firstName, clinic: setup.clinic, phone: setup.phone ?? "", link: "{link:account}" };
   return writeAndSend({ kind: "invite", channel: input.channel, recipient: recipientFor(input.channel, null, client), clientId: client.id, subject: fill(words.subject, { ...blanks, link: "" }), body: fill(words.body, blanks) }, "clinic.clients");
 }
 
@@ -178,7 +197,7 @@ export async function sendReceipt(input: { ticketId: string; channel: MessageCha
       `**${row(t("common.total"), ticket.totals.total)}**`,
       ...ticket.payments.map((p) => row(p.tenderName ?? t(`clinic.tender.${p.tender}`), p.amount)),
     ].filter(Boolean).join("\n"),
-    (await loadOptions(db)).receipt.note ?? t("clinic.receipt.thanks"),
+    (await loadOptions(db, ticket.branchId)).receipt.note ?? t("clinic.receipt.thanks"),
   ].join("\n\n");
   return writeAndSend({ kind: "receipt", channel: input.channel, recipient: recipientFor(input.channel, input.to, { phone: ticket.client?.phone ?? null, email: ticket.client?.email ?? null }), clientId: ticket.client?.id ?? null, ticketId: ticket.id, subject: t("clinic.receipt.subject", { number: ticket.number, clinic: setup.clinic }), body }, "clinic.checkout");
 }
@@ -186,7 +205,7 @@ export async function sendReceipt(input: { ticketId: string; channel: MessageCha
 /* --------------------------------------------------------------- campaigns */
 
 export async function listCampaigns() {
-  const { db } = await clinicRead("clinic.marketing");
+  const { db, session } = await clinicRead("clinic.marketing");
   return db
     .select({
       id: campaigns.id, name: campaigns.name, kind: campaigns.kind, channel: campaigns.channel, status: campaigns.status, sendAt: campaigns.sendAt, days: campaigns.days, createdAt: campaigns.createdAt, by: users.fullName,
@@ -196,20 +215,22 @@ export async function listCampaigns() {
     })
     .from(campaigns)
     .innerJoin(users, eq(users.id, campaigns.createdBy))
+    .where(listedAt(campaigns, session.branch.id))
     .orderBy(desc(campaigns.createdAt))
     .limit(200);
 }
 
 export async function readCampaign(id: string) {
-  const { db } = await clinicRead("clinic.marketing");
-  const [row] = await db.select().from(campaigns).where(eq(campaigns.id, id));
+  const { db, session } = await clinicRead("clinic.marketing");
+  const [row] = await db.select().from(campaigns).where(and(eq(campaigns.id, id), known(session, campaigns)));
   if (!row) throw new ClinicError("not_found");
   return row;
 }
 
 /** Who one campaign wrote to, and what became of each. */
 export async function campaignMessages(id: string) {
-  const { db } = await clinicRead("clinic.marketing");
+  const { db, session } = await clinicRead("clinic.marketing");
+  await assertKnown(db, session, campaigns, [id]);
   return db
     .select({ id: messages.id, clientId: messages.clientId, client: clientName, recipient: messages.recipient, status: messages.status, error: messages.error, sentAt: messages.sentAt })
     .from(messages)
@@ -219,51 +240,59 @@ export async function campaignMessages(id: string) {
     .limit(500);
 }
 
-/** What the campaign editor offers: categories in use, services, pictures. */
-export async function campaignChoices() {
-  const { db } = await clinicRead("clinic.marketing");
+/** What the campaign editor offers: categories in use, services, pictures. Of the campaign's own clinic, or the one that is open for a new one. */
+export async function campaignChoices(campaignId?: string | null) {
+  const { db, session } = await clinicRead("clinic.marketing");
+  const at = await campaignHome(db, session, campaignId);
   const [categories, serviceRows, pictures, setup] = [
-    await db.selectDistinct({ c: clients.category }).from(clients).where(sql`${clients.category} is not null`).orderBy(asc(clients.category)),
-    await db.select({ id: services.id, name: services.name, category: serviceCategories.name }).from(services).innerJoin(serviceCategories, eq(serviceCategories.id, services.categoryId)).where(isNull(services.archivedAt)).orderBy(asc(serviceCategories.sortOrder), asc(services.name)),
-    await db.select({ id: clinicImages.id, caption: clinicImages.caption }).from(clinicImages).where(and(eq(clinicImages.kind, "gallery"), isNull(clinicImages.removedAt))).orderBy(asc(clinicImages.sortOrder)),
-    await mailSetup(db),
+    await db.selectDistinct({ c: clients.category }).from(clients).where(and(isNotNull(clients.category), listedAt(clients, at))).orderBy(asc(clients.category)),
+    await db.select({ id: services.id, name: services.name, category: serviceCategories.name }).from(services).innerJoin(serviceCategories, eq(serviceCategories.id, services.categoryId)).where(and(isNull(services.archivedAt), listedAt(services, at))).orderBy(asc(serviceCategories.sortOrder), asc(services.name)),
+    await db.select({ id: clinicImages.id, caption: clinicImages.caption }).from(clinicImages).where(and(eq(clinicImages.kind, "gallery"), picturesOf(at))).orderBy(asc(clinicImages.sortOrder)),
+    await mailSetupOf(db, at),
   ];
-  return { categories: categories.map((r) => r.c!), services: serviceRows, pictures, mail: setup.configured, address: Boolean(setup.address?.trim()), site: setup.site, color: setup.color, brand: setup.brand };
+  return { categories: categories.map((r) => r.c!), services: serviceRows, pictures, mail: setup.configured, address: Boolean(setup.address?.trim()), site: setup.site, color: setup.color, brand: setup.clinic };
 }
 
-export async function previewAudience(audience: Audience, channel: MessageChannel) {
-  const { db } = await clinicRead("clinic.marketing");
-  const found = await recipients(db, audience, channel);
+async function campaignHome(db: Database, session: ActiveSession, id: string | null | undefined): Promise<string> {
+  if (!id) return session.branch.id;
+  const [row] = await db.select({ at: campaigns.branchId }).from(campaigns).where(and(eq(campaigns.id, id), known(session, campaigns)));
+  if (!row) throw new ClinicError("not_found");
+  return row.at;
+}
+
+export async function previewAudience(audience: Audience, channel: MessageChannel, campaignId?: string | null) {
+  const { db, session } = await clinicRead("clinic.marketing");
+  const found = await recipients(db, audience, channel, await campaignHome(db, session, campaignId));
   const rows = found.map((r) => ({ id: r.id, name: r.name, reason: r.reason }));
   return { reached: rows.filter((r) => !r.reason).length, rows: rows.slice(0, 300), total: rows.length };
 }
 
 const campaignAudit = (action: string) => (row: { id: string; name: string }) => ({ action, entityType: "campaigns", entityId: row.id, after: { name: row.name } });
 export async function writeCampaign(input: CampaignInput) {
-  return clinicWrite("clinic.marketing", (tx, session) => saveCampaign(tx, input, session.user.id), campaignAudit("campaign_saved"));
+  return clinicWrite("clinic.marketing", async (tx, session) => { await assertKnown(tx, session, campaigns, [input.id]); return saveCampaign(tx, input, session.user.id, session.branch.id); }, campaignAudit("campaign_saved"));
 }
 /** A chosen time is a time at the clinic, whatever clock the browser keeps. */
 export async function startCampaign(input: { id: string; day?: string | null; minute?: number }) {
   if (input.day && !/^\d{4}-\d{2}-\d{2}$/u.test(input.day)) throw new ClinicError("invalid_date");
   await clinicRead("clinic.marketing");
   const at = input.day ? instantAt(input.day, Math.max(0, Math.min(1439, Math.trunc(input.minute ?? 540))), pharmacyTimezone()) : null;
-  const row = await clinicWrite("clinic.marketing", (tx) => launchCampaign(tx, { id: input.id, sendAt: at }), campaignAudit("campaign_started"));
+  const row = await clinicWrite("clinic.marketing", async (tx, session) => { await assertKnown(tx, session, campaigns, [input.id]); return launchCampaign(tx, { id: input.id, sendAt: at }); }, campaignAudit("campaign_started"));
   sendSoon();
   return row;
 }
 export async function stopCampaign(id: string) {
-  return clinicWrite("clinic.marketing", (tx) => cancelCampaign(tx, id), campaignAudit("campaign_cancelled"));
+  return clinicWrite("clinic.marketing", async (tx, session) => { await assertKnown(tx, session, campaigns, [id]); return cancelCampaign(tx, id); }, campaignAudit("campaign_cancelled"));
 }
 
 /** The email as it will arrive, sent to one address, with the blanks showing sample words. */
 export async function testCampaign(input: { subject: string; body: string; to: string }) {
   const { db, session } = await clinicRead("clinic.marketing");
-  const setup = await mailSetup(db);
+  const setup = await mailSetupOf(db, session.branch.id);
   if (!setup.configured) throw new ClinicError("mail_off");
   if (!looksLikeEmail(input.to)) throw new ClinicError("no_email");
   if (!input.body.trim()) throw new ClinicError("campaign_empty");
-  const blanks = { client: session.user.fullName.split(" ")[0], clinic: setup.brand, phone: setup.phone ?? "", points: "100", link: setup.site ? `${setup.site}/book` : "" };
-  const sent = await deliver(setup, await composeMail(db, setup, { to: input.to, subject: fill(input.subject, { ...blanks, link: "" }) || setup.brand, text: fill(input.body, blanks), footer: [setup.brand, setup.address].filter(Boolean).join(" · ") })).catch(() => "failed" as const);
+  const blanks = { client: session.user.fullName.split(" ")[0], clinic: setup.clinic, phone: setup.phone ?? "", points: "100", link: setup.page("/book") };
+  const sent = await deliver(setup, await composeMail(db, setup, { to: input.to, subject: fill(input.subject, { ...blanks, link: "" }) || setup.clinic, text: fill(input.body, blanks), footer: [setup.clinic, setup.address].filter(Boolean).join(" · ") })).catch(() => "failed" as const);
   if (sent !== "sent") throw new ClinicError(sent === "demo" ? "mail_demo" : sent === "failed" ? "mail_failed" : "mail_off");
   await clinicWrite("clinic.marketing", async () => null, () => ({ action: "campaign_tested", entityType: "campaigns" }));
 }
@@ -287,7 +316,7 @@ export async function listReviews(filter: ReviewFilter) {
     .leftJoin(users, eq(users.id, reviews.createdBy))
     .where(
       and(
-        ofClinic(session), gte(reviews.createdAt, dayRange(filter.from).from), lt(reviews.createdAt, dayRange(filter.to).to),
+        or(eq(tickets.branchId, session.branch.id), and(isNull(tickets.id), listedAt(clients, session.branch.id))), gte(reviews.createdAt, dayRange(filter.from).from), lt(reviews.createdAt, dayRange(filter.to).to),
         filter.stars ? eq(reviews.stars, filter.stars) : undefined,
         filter.employeeId ? on(sql`l.employee_id = ${filter.employeeId}`) : undefined,
         filter.categoryId ? on(sql`s.category_id = ${filter.categoryId}`) : undefined,
@@ -301,10 +330,10 @@ export async function listReviews(filter: ReviewFilter) {
 export type ReviewRow = Awaited<ReturnType<typeof listReviews>>[number];
 
 export async function reviewChoices() {
-  const { db } = await clinicRead("clinic.marketing");
+  const { db, session } = await clinicRead("clinic.marketing");
   const [employees, categories, setup] = [
-    await db.select({ id: clinicEmployees.userId, name: clinicEmployees.displayName }).from(clinicEmployees).orderBy(asc(clinicEmployees.displayName)),
-    await db.select({ id: serviceCategories.id, name: serviceCategories.name }).from(serviceCategories).where(isNull(serviceCategories.archivedAt)).orderBy(asc(serviceCategories.name)),
+    await db.select({ id: clinicEmployees.userId, name: clinicEmployees.displayName }).from(clinicEmployees).where(staffListedAt(session.branch.id)).orderBy(asc(clinicEmployees.displayName)),
+    await db.select({ id: serviceCategories.id, name: serviceCategories.name }).from(serviceCategories).where(and(isNull(serviceCategories.archivedAt), listedAt(serviceCategories, session.branch.id))).orderBy(asc(serviceCategories.name)),
     await mailSetup(db),
   ];
   return { employees, categories, mail: setup.configured };
@@ -317,6 +346,7 @@ export async function writeReview(input: { clientId: string; ticketId?: string |
     "clinic.marketing",
     async (tx, session) => {
       if (input.ticketId) await assertMine(tx, session, tickets, input.ticketId, "ticket_not_found");
+      await assertKnown(tx, session, clients, [input.clientId], "client_not_found");
       const [row] = await tx
         .insert(reviews)
         .values({ clientId: input.clientId, ticketId: input.ticketId ?? null, stars: input.stars, comment: input.comment?.trim().slice(0, 2000) || null, mayShow: input.mayShow === true, createdBy: session.user.id })
@@ -334,8 +364,9 @@ export async function showReview(reviewId: string, shown: boolean) {
   return clinicWrite(
     "clinic.marketing",
     async (tx, session) => {
-      const [row] = await tx.select({ mayShow: reviews.mayShow }).from(reviews).where(eq(reviews.id, reviewId)).for("update");
+      const [row] = await tx.select({ mayShow: reviews.mayShow, clientId: reviews.clientId }).from(reviews).where(eq(reviews.id, reviewId)).for("update");
       if (!row) throw new ClinicError("not_found");
+      await assertKnown(tx, session, clients, [row.clientId]);
       if (shown && !row.mayShow) throw new ClinicError("review_not_allowed");
       await tx.update(reviews).set(shown ? { shownAt: new Date(), shownBy: session.user.id } : { shownAt: null, shownBy: null }).where(eq(reviews.id, reviewId));
     },
@@ -350,11 +381,11 @@ export async function replyToReview(input: { reviewId: string; reply: string }) 
   const result = await clinicWrite(
     "clinic.marketing",
     async (tx, session) => {
-      const [row] = await tx.select({ review: reviews, client: clients }).from(reviews).innerJoin(clients, eq(clients.id, reviews.clientId)).where(eq(reviews.id, input.reviewId)).for("update", { of: reviews });
+      const [row] = await tx.select({ review: reviews, client: clients }).from(reviews).innerJoin(clients, eq(clients.id, reviews.clientId)).where(and(eq(reviews.id, input.reviewId), known(session, clients))).for("update", { of: reviews });
       if (!row) throw new ClinicError("not_found");
       if (row.review.reply) throw new ClinicError("review_answered");
       await tx.update(reviews).set({ reply, repliedBy: session.user.id, repliedAt: new Date() }).where(eq(reviews.id, row.review.id));
-      const setup = await mailSetup(tx);
+      const setup = await mailSetupOf(tx, row.client.branchId);
       const mailed = setup.configured && row.client.remindBy !== "none" && looksLikeEmail(row.client.email);
       if (mailed) await enqueue(tx, { kind: "review_reply", channel: "email", recipient: row.client.email!.trim(), clientId: row.client.id, ticketId: row.review.ticketId, createdBy: session.user.id, subject: translator(setup.locale)("clinic.review.replySubject", { clinic: setup.brand }), body: reply });
       return { mailed };

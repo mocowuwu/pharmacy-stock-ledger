@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
+import { seriesAt } from "@/lib/branches/separate";
 import {
   balanceEntries,
   clientPackageItems,
@@ -133,13 +134,13 @@ export type RefundInput = {
   reason: string;
 };
 
-export async function nextRefundNumber(tx: Database, on: string) {
+export async function nextRefundNumber(tx: Database, on: string, branchId: string) {
   await lockNumberSeries(tx, "clinic_refund", on);
   const prefix = `KR${on.replaceAll("-", "").slice(2)}`;
   const [last] = await tx
     .select({ number: refunds.refundNumber })
     .from(refunds)
-    .where(sql`${refunds.refundNumber} like ${`${prefix}-%`}`)
+    .where(and(sql`${refunds.refundNumber} like ${`${prefix}-%`}`, seriesAt(refunds.branchId, branchId)))
     .orderBy(desc(refunds.refundNumber))
     .limit(1);
   return `${prefix}-${String((last ? Number(last.number.split("-")[1]) : 0) + 1).padStart(4, "0")}`;
@@ -246,7 +247,7 @@ export async function refundLine(tx: Database, input: RefundInput, actor: { id: 
   const [record] = await tx
     .insert(refunds)
     .values({
-      refundNumber: await nextRefundNumber(tx, today()),
+      refundNumber: await nextRefundNumber(tx, today(), ticket.branchId), branchId: ticket.branchId,
       ticketId: ticket.id, lineId: line.id, employeeId: line.employeeId, qty: input.qty, amount: input.amount,
       net, tax, extraTax, tender: input.tender, tenderName, reason, returnId, createdBy: actor.id,
     })

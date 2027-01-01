@@ -300,6 +300,11 @@
 .clinic .records thead {
   display: none;
 }
+@media screen {
+  .clinic .records tbody tr[data-out] {
+    display: none;
+  }
+}
 .clinic .records tbody,
 .clinic .records tfoot {
   display: block;

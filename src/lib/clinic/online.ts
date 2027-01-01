@@ -11,6 +11,7 @@ import {
 } from "@/db/schema";
 import { addDay, clockIn, instantAt, localDay } from "@/lib/attendance/schedule";
 import { clinicCards } from "@/lib/branches/branches";
+import { clinicsSeparate, listedAt } from "@/lib/branches/separate";
 import { pharmacyTimezone, today } from "@/lib/format/date";
 import {
   dayRange,
@@ -66,7 +67,10 @@ const MAX_PER_HOUR = 30;
 
 /** The clinics that take bookings from the page, as a visitor may see them. */
 export async function onlineClinics(tx: Database) {
-  return (await clinicCards(tx)).filter((c) => c.online).map(({ id, name, address, phone }) => ({ id, name, address, phone }));
+  const named = (await clinicCards(tx)).filter((c) => c.online);
+  // While they are kept separate each has a page of its own, and switches it on itself.
+  const own = (await clinicsSeparate(tx)) ? await Promise.all(named.map((c) => loadSettings(tx, c.id))) : null;
+  return named.filter((_, i) => !own || own[i].onlineEnabled).map(({ id, name, address, phone }) => ({ id, name, address, phone }));
 }
 
 /** The clinic a visitor chose, or the only one there is. Null while they still have to choose. */
@@ -76,7 +80,7 @@ export async function onlineClinic(tx: Database, chosen?: string | null) {
 }
 
 export async function onlineCatalogue(tx: Database, branchId: string) {
-  const settings = await loadSettings(tx);
+  const settings = await loadSettings(tx, branchId);
   if (!settings.onlineEnabled) return null;
   const doneHere = await servicesAt(tx, branchId);
   const [all, people] = await Promise.all([
@@ -128,7 +132,7 @@ export async function onlineCatalogue(tx: Database, branchId: string) {
 }
 
 async function onlineEmployees(tx: Database, branchId: string, also: readonly string[] = []) {
-  const { site } = readOptions((await loadSettings(tx)).options);
+  const { site } = readOptions((await loadSettings(tx, branchId)).options);
   const here = await staffAt(tx, branchId);
   const rows = await tx
     .select({ id: clinicEmployees.userId, name: clinicEmployees.displayName, title: clinicEmployees.title })
@@ -152,7 +156,7 @@ type DayContext = {
 };
 
 async function loadDay(tx: Database, branchId: string, day: string, choices: readonly OnlineChoice[], own?: OwnVisit): Promise<DayContext> {
-  const settings = await loadSettings(tx);
+  const settings = await loadSettings(tx, branchId);
   if (!settings.onlineEnabled && !own) throw new ClinicError("online_off");
   if (choices.length === 0) throw new ClinicError("service_required");
   if (choices.length > MAX_SERVICES) throw new ClinicError("too_many_services");
@@ -266,7 +270,7 @@ export async function onlineSlots(tx: Database, branchId: string, day: string, c
 
 /** The first day after one with nothing free, so nobody has to press through empty weeks. */
 export async function nextFreeDay(tx: Database, branchId: string, after: string, choices: readonly OnlineChoice[]): Promise<string | null> {
-  const last = addDay(today(), (await loadSettings(tx)).onlineMaxDays);
+  const last = addDay(today(), (await loadSettings(tx, branchId)).onlineMaxDays);
   for (let day = after < today() ? today() : after; day <= last; day = addDay(day, 1)) {
     if ((await onlineSlots(tx, branchId, day, choices)).length) return day;
   }
@@ -314,13 +318,14 @@ export type OnlineBooking = {
  * to be a duplicate is merged by staff, which is the safe way round.
  */
 export async function bookOnline(tx: Database, input: OnlineBooking, signedIn?: string | null) {
-  const [mine] = signedIn ? await tx.select().from(clients).where(and(eq(clients.id, signedIn), isNull(clients.archivedAt))) : [];
+  const clinic = await onlineClinic(tx, input.clinic);
+  if (!clinic) throw new ClinicError("clinic_required");
+  // A profile at another, separate clinic is nobody here.
+  const [mine] = signedIn ? await tx.select().from(clients).where(and(eq(clients.id, signedIn), isNull(clients.archivedAt), listedAt(clients, clinic.id))) : [];
   // Signed in, it is their own profile and nobody else's, whatever was typed.
   const details = parseClient(mine ? { ...input.client, firstName: mine.firstName, lastName: mine.lastName, phone: mine.phone ?? input.client.phone, email: mine.email ?? input.client.email } : input.client);
   if (!details.phone) throw new ClinicError("phone_required");
   if ((input.notes ?? "").length > 300) throw new ClinicError("notes_too_long");
-  const clinic = await onlineClinic(tx, input.clinic);
-  if (!clinic) throw new ClinicError("clinic_required");
   await lockDay(tx, input.day);
 
   const ctx = await loadDay(tx, clinic.id, input.day, input.choices);
@@ -364,12 +369,13 @@ export async function bookOnline(tx: Database, input: OnlineBooking, signedIn?: 
         eq(clients.phone, details.phone),
         sql`lower(${clients.firstName}) = lower(${details.firstName})`,
         isNull(clients.archivedAt),
+        listedAt(clients, clinic.id),
       ),
     )
     .orderBy(asc(clients.createdAt))
     .limit(1);
   const address = site.askAddress ? input.address?.trim().slice(0, 500) || null : null;
-  const clientId = mine?.id ?? known?.id ?? (await createClient(tx, { ...input.client, address }, { actorId: null, allowDuplicate: true })).id;
+  const clientId = mine?.id ?? known?.id ?? (await createClient(tx, { ...input.client, address }, { actorId: null, allowDuplicate: true, branchId: clinic.id })).id;
 
   const status = ctx.settings.onlineApproval ? ("requested" as const) : ("scheduled" as const);
   const saved = await writeAppointment(

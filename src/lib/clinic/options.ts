@@ -275,19 +275,19 @@ export function readOptions(stored: unknown): ClinicOptions {
   return parsed.success ? parsed.data : optionsSchema.parse({});
 }
 
-export async function loadOptions(tx: Database): Promise<ClinicOptions> {
-  return readOptions((await loadSettings(tx)).options);
+export async function loadOptions(tx: Database, branchId: string): Promise<ClinicOptions> {
+  return readOptions((await loadSettings(tx, branchId)).options);
 }
 
 /** Saves one section. Anything it does not know is refused, not stored. */
-export async function saveOptions(tx: Database, name: OptionSection, value: unknown, actorId: string) {
+export async function saveOptions(tx: Database, name: OptionSection, value: unknown, actorId: string, branchId: string) {
   const parsed = sections[name]?.safeParse(value);
   if (!parsed?.success) throw new ClinicError("invalid_setting");
-  await loadSettings(tx);
-  const [row] = await tx.select({ options: clinicSettings.options }).from(clinicSettings).where(eq(clinicSettings.id, 1)).for("update");
+  const mine = eq(clinicSettings.branchId, (await loadSettings(tx, branchId)).branchId);
+  const [row] = await tx.select({ options: clinicSettings.options }).from(clinicSettings).where(mine).for("update");
   await tx
     .update(clinicSettings)
     .set({ options: { ...row.options, [name]: parsed.data }, updatedBy: actorId, updatedAt: new Date() })
-    .where(eq(clinicSettings.id, 1));
+    .where(mine);
   return parsed.data;
 }

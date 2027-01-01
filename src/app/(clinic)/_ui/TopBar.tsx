@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useTranslations } from "next-intl";
 import { useClinicSwitch, type ClinicChoice } from "@/components/ClinicSwitch";
@@ -74,7 +74,6 @@ export function TopBar({ main, more, home, demo, brand, logo, places, userName, 
   signOut: () => Promise<void>;
 }) {
   const t = useTranslations();
-  const router = useRouter();
   const path = usePathname();
   const params = useSearchParams().toString();
   const url = params ? `${path}?${params}` : path;
@@ -111,7 +110,7 @@ export function TopBar({ main, more, home, demo, brand, logo, places, userName, 
   const cell = "relative flex min-w-0 flex-1 flex-col items-center justify-center gap-1 px-1 text-[0.6875rem] leading-none font-medium md:h-full md:min-w-[4.25rem] md:flex-none md:px-2 max-md:h-14";
 
   const entry = (item: ClinicNavItem) => (
-    <Link key={item.key} href={item.href} aria-current={item.key === here ? "page" : undefined} className={`${cell} ${look(item.key === here)}`}>
+    <Link prefetch={false} key={item.key} href={item.href} aria-current={item.key === here ? "page" : undefined} className={`${cell} ${look(item.key === here)}`}>
       <Icon name={item.icon} size={22} />
       <span className="max-w-full truncate leading-tight">{item.label}</span>
       {item.badge ? <span className="tabular absolute top-1 left-1/2 ml-1.5 rounded-full bg-critical px-1.5 text-[0.625rem] leading-4 font-bold text-white">{item.badge}</span> : null}
@@ -126,7 +125,7 @@ export function TopBar({ main, more, home, demo, brand, logo, places, userName, 
   const grid = (items: ClinicNavItem[]) => (
     <div className="grid grid-cols-3 p-1.5">
       {items.map((item) => (
-        <Link
+        <Link prefetch={false}
           key={item.key} href={item.href} onClick={() => setOpen(null)}
           className={`flex min-h-[4.25rem] flex-col items-center justify-center gap-1.5 rounded-sm p-1.5 text-center text-xs ${look(item.key === here)}`}
         >
@@ -145,7 +144,7 @@ export function TopBar({ main, more, home, demo, brand, logo, places, userName, 
     <div ref={root} className="contents print:hidden">
       <header className="sticky top-0 z-30 border-b border-rule bg-surface shadow-[0_1px_4px_rgba(0,0,0,0.12)] print:hidden">
         <div className="flex h-12 items-center px-3 sm:px-5 md:h-14">
-          <Link href={home} className="min-h-11 mr-3 flex min-w-0 items-center gap-2.5 md:mr-5">
+          <Link prefetch={false} href={home} className="min-h-11 mr-3 flex min-w-0 items-center gap-2.5 md:mr-5">
             {logo ? (
               // eslint-disable-next-line @next/next/no-img-element -- the clinic's own upload, served by this app
               <img src={logo} alt={brand} className="h-9 max-w-28 object-contain" />
@@ -166,7 +165,7 @@ export function TopBar({ main, more, home, demo, brand, logo, places, userName, 
           </nav>
           <div className="ml-auto flex items-center gap-0.5">
             {messages != null && (
-              <Link href="/clinic/messages" className={round} aria-label={t("clinic.nav.messages")} title={t("clinic.nav.messages")}>
+              <Link prefetch={false} href="/clinic/messages" className={round} aria-label={t("clinic.nav.messages")} title={t("clinic.nav.messages")}>
                 <Icon name="chat" size={21} />{messages > 0 && dot(messages)}
               </Link>
             )}
@@ -177,7 +176,7 @@ export function TopBar({ main, more, home, demo, brand, logo, places, userName, 
               {shown === "bell" && (
                 <div className={`${drop} right-0 w-72 py-1 max-sm:-right-24`}>
                   {notices.length === 0 && <p className="px-4 py-3 text-sm text-muted">{t("clinic.nav.noNotices")}</p>}
-                  {notices.map((n) => <Link key={n.key} href={n.href} onClick={() => setOpen(null)} className={`${row} py-2`}>{n.text}</Link>)}
+                  {notices.map((n) => <Link prefetch={false} key={n.key} href={n.href} onClick={() => setOpen(null)} className={`${row} py-2`}>{n.text}</Link>)}
                 </div>
               )}
             </div>}
@@ -204,12 +203,12 @@ export function TopBar({ main, more, home, demo, brand, logo, places, userName, 
                     </div>
                   )}
                   {onClock != null && (
-                    <button type="button" className={row} disabled={busy} onClick={() => start(async () => { await punchAction({ on: !onClock }); setOpen(null); router.refresh(); })}>
+                    <button type="button" className={row} disabled={busy} onClick={() => start(async () => { await punchAction({ on: !onClock }); setOpen(null); })}>
                       <Icon name="time" size={18} /> {t(onClock ? "clinic.clock.clockOut" : "clinic.clock.clockIn")}
                     </button>
                   )}
-                  {staff && <Link href="/clinic/guides" className={row}><Icon name="help" size={18} /> {t("clinic.nav.guides")}</Link>}
-                  <Link href="/change-password" className={row}><Icon name="key" size={18} /> {t("auth.changePasswordTitle")}</Link>
+                  {staff && <Link prefetch={false} href="/clinic/guides" className={row}><Icon name="help" size={18} /> {t("clinic.nav.guides")}</Link>}
+                  <Link prefetch={false} href="/change-password" className={row}><Icon name="key" size={18} /> {t("auth.changePasswordTitle")}</Link>
                   <form action={signOut}><button type="submit" className={row}><Icon name="out" size={18} /> {t("nav.signOut")}</button></form>
                   <p className="border-t border-rule px-4 py-2 text-[0.6875rem] tracking-[0.16em] text-faint">{MAKER}</p>
                 </div>

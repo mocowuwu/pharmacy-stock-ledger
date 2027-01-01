@@ -17,7 +17,7 @@ import { iconButton, plain, primary } from "../../../_ui/styles";
 type People = Awaited<ReturnType<typeof branchPeople>>;
 
 /** The clinics of the business. Each has a book, a shelf, a drawer and figures of its own. */
-export function Branches({ rows, people }: { rows: BranchRow[]; people: People | null }) {
+export function Branches({ rows, people, separate }: { rows: BranchRow[]; people: People | null; separate: boolean }) {
   const t = useTranslations();
   const [open, setOpen] = useState<BranchRow | "new" | null>(null);
   const used = rows.filter((b) => !b.archived);
@@ -25,7 +25,7 @@ export function Branches({ rows, people }: { rows: BranchRow[]; people: People |
   return (
     <>
       <Panel title={t("clinic.branch.many")} actions={<button type="button" className={plain} onClick={() => setOpen("new")}><Icon name="plus" size={18} /> {t("clinic.branch.new")}</button>}>
-        <p className="px-5 pb-2 text-sm">{t("clinic.branch.hint")}</p>
+        <p className="px-5 pb-2 text-sm">{t(separate ? "clinic.branch.hintSeparate" : "clinic.branch.hint")}</p>
         {used.length > 1 && <p className="px-5 pb-2 text-sm">{t("clinic.branch.switchHint")}</p>}
         <Records
           columns={[{ label: t("clinic.branch.name") }, { label: t("clinic.branch.address") }, { label: t("clinic.branch.stock") }, { label: t("clinic.branch.usedBy") }, { label: "", end: true }]}
@@ -43,12 +43,12 @@ export function Branches({ rows, people }: { rows: BranchRow[]; people: People |
           empty={t("clinic.branch.none")}
         />
       </Panel>
-      {open && <Editor key={open === "new" ? "new" : open.id} branch={open === "new" ? null : open} others={used.filter((b) => open === "new" || b.id !== open.id)} people={people} onClose={() => setOpen(null)} />}
+      {open && <Editor key={open === "new" ? "new" : open.id} branch={open === "new" ? null : open} others={used.filter((b) => open === "new" || b.id !== open.id)} people={people} separate={separate} onClose={() => setOpen(null)} />}
     </>
   );
 }
 
-function Editor({ branch, others, people, onClose }: { branch: BranchRow | null; others: BranchRow[]; people: People | null; onClose: () => void }) {
+function Editor({ branch, others, people, separate, onClose }: { branch: BranchRow | null; others: BranchRow[]; people: People | null; separate: boolean; onClose: () => void }) {
   const t = useTranslations();
   const staff = people?.filter((p) => !p.isOwner) ?? [];
   const had = staff.filter((p) => branch && p.branches?.includes(branch.id)).map((p) => p.id);
@@ -77,7 +77,7 @@ function Editor({ branch, others, people, onClose }: { branch: BranchRow | null;
       <div className="flex flex-col gap-4">
         {branch?.main ? text("name", 80, { hint: t("clinic.branch.mainName"), placeholder: branch.shownAs }) : text("name", 80, { required: true })}
         {text("address", 300)}{text("phone", 40)}{text("licenceNumber", 80)}
-        {!branch?.main && (
+        {!branch?.main && !separate && (
           <Field label={t("clinic.branch.stock")} hint={t(draft.stockBranchId ? "clinic.branch.sharedHint" : "clinic.branch.ownHint")}>
             <select value={draft.stockBranchId} onChange={(e) => setDraft({ ...draft, stockBranchId: e.target.value })} className={inputClass}>
               <option value="">{t("clinic.branch.ownShelf")}</option>

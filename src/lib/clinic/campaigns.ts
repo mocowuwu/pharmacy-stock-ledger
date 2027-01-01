@@ -2,11 +2,13 @@ import { and, asc, eq, inArray, isNull, lte, sql, type SQL } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import { campaigns, clients, loyaltyEntries, messages, type Audience } from "@/db/schema";
 import { addDay } from "@/lib/attendance/schedule";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
+import { happenedAt, listedAt } from "@/lib/branches/separate";
 import { today } from "@/lib/format/date";
 import { CAMPAIGN_KINDS, type CampaignKind, type MessageChannel } from "./enums";
 import { ClinicError } from "./errors";
 import { activeRewards } from "./loyalty";
-import { looksLikeEmail, mailSetup } from "./mail";
+import { looksLikeEmail, mailSetupOf } from "./mail";
 import { nextDue, translator } from "./messages";
 import { loadOptions } from "./options";
 import { fill } from "./words";
@@ -18,21 +20,25 @@ import { fill } from "./words";
  * kinds look every day for whoever has come due, starting a day after they are
  * switched on so a mistake can still be caught. Nobody who has not opted in,
  * or who pressed unsubscribe, is ever written to, whoever picked them.
+ *
+ * A campaign is its clinic's. While the clinics are kept separate it reaches the
+ * clients on that clinic's list, and asks only about visits made there.
  */
 
-/** A closed visit, and what it was for. */
-const lastVisit = sql`(select max(coalesce(t.starts_at, t.closed_at)) from clinic.tickets t where t.client_id = "clinic"."clients"."id" and t.status = 'closed')`;
+/** Closed visits of a client, as this clinic may count them. */
+const visits = (at: string) => sql`from clinic.tickets t where t.client_id = "clinic"."clients"."id" and t.status = 'closed' and ${happenedAt(sql`t.branch_id`, at)}`;
+const lastVisit = (at: string) => sql`(select max(coalesce(t.starts_at, t.closed_at)) ${visits(at)})`;
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
 
-export function audienceWhere(a: Audience): SQL | undefined {
-  const rules: Array<SQL | undefined> = [isNull(clients.archivedAt), isNull(clients.mergedInto)];
+export function audienceWhere(a: Audience, at: string): SQL | undefined {
+  const rules: Array<SQL | undefined> = [isNull(clients.archivedAt), isNull(clients.mergedInto), listedAt(clients, at)];
   if (a.ids) rules.push(a.ids.length ? inArray(clients.id, a.ids) : sql`false`);
   if (a.categories?.length) rules.push(inArray(clients.category, a.categories));
-  if (a.visitedWithinDays) rules.push(sql`${lastVisit} >= ${daysAgo(a.visitedWithinDays)}::timestamptz`);
-  if (a.notVisitedForDays) rules.push(sql`${lastVisit} < ${daysAgo(a.notVisitedForDays)}::timestamptz`);
+  if (a.visitedWithinDays) rules.push(sql`${lastVisit(at)} >= ${daysAgo(a.visitedWithinDays)}::timestamptz`);
+  if (a.notVisitedForDays) rules.push(sql`${lastVisit(at)} < ${daysAgo(a.notVisitedForDays)}::timestamptz`);
   if (a.serviceIds?.length)
-    rules.push(sql`exists (select 1 from clinic.tickets t join clinic.ticket_lines l on l.ticket_id = t.id where t.client_id = "clinic"."clients"."id" and t.status = 'closed' and l.service_id in (${sql.join(a.serviceIds.map((s) => sql`${s}::uuid`), sql`, `)}))`);
-  if (a.minSpent) rules.push(sql`(select coalesce(sum(t.total), 0) from clinic.tickets t where t.client_id = "clinic"."clients"."id" and t.status = 'closed') >= ${a.minSpent}`);
+    rules.push(sql`exists (select 1 from clinic.tickets t join clinic.ticket_lines l on l.ticket_id = t.id where t.client_id = "clinic"."clients"."id" and t.status = 'closed' and ${happenedAt(sql`t.branch_id`, at)} and l.service_id in (${sql.join(a.serviceIds.map((s) => sql`${s}::uuid`), sql`, `)}))`);
+  if (a.minSpent) rules.push(sql`(select coalesce(sum(t.total), 0) ${visits(at)}) >= ${a.minSpent}`);
   return and(...rules);
 }
 
@@ -51,8 +57,8 @@ const person = {
 };
 
 /** Everybody the filter finds, with why some of them cannot be written to. */
-export async function recipients(tx: Database, audience: Audience, channel: MessageChannel, limit = 5000) {
-  const rows = await tx.select(person).from(clients).where(audienceWhere(audience)).orderBy(asc(clients.firstName), asc(clients.lastName)).limit(limit);
+export async function recipients(tx: Database, audience: Audience, channel: MessageChannel, at: string, limit = 5000) {
+  const rows = await tx.select(person).from(clients).where(audienceWhere(audience, at)).orderBy(asc(clients.firstName), asc(clients.lastName)).limit(limit);
   return rows.map((r) => ({ ...r, reason: whyNot(r, channel) }));
 }
 
@@ -68,7 +74,7 @@ async function lockCampaign(tx: Database, id: string) {
   return row;
 }
 
-export async function saveCampaign(tx: Database, input: CampaignInput, actorId: string) {
+export async function saveCampaign(tx: Database, input: CampaignInput, actorId: string, branchId: string = MAIN_BRANCH_ID) {
   if (!input.name.trim()) throw new ClinicError("name_required");
   if (!CAMPAIGN_KINDS.includes(input.kind)) throw new ClinicError("invalid_setting");
   const days = DAY_KINDS.includes(input.kind) ? (input.days ?? 1) : null;
@@ -77,7 +83,7 @@ export async function saveCampaign(tx: Database, input: CampaignInput, actorId: 
     name: input.name.trim().slice(0, 120), kind: input.kind, channel: input.channel, subject: input.subject.trim().slice(0, 200),
     body: input.body.trim().slice(0, 10_000), audience: input.audience, days, updatedAt: new Date(),
   };
-  if (!input.id) return (await tx.insert(campaigns).values({ ...values, createdBy: actorId }).returning())[0];
+  if (!input.id) return (await tx.insert(campaigns).values({ ...values, branchId, createdBy: actorId }).returning())[0];
   const row = await lockCampaign(tx, input.id);
   // Changing the words of one that is under way would leave no record of what the first half read.
   if (row.status !== "draft") throw new ClinicError("campaign_started");
@@ -88,7 +94,7 @@ export async function launchCampaign(tx: Database, input: { id: string; sendAt?:
   const row = await lockCampaign(tx, input.id);
   if (row.status !== "draft") throw new ClinicError("campaign_started");
   if (!row.body.trim() || (row.channel === "email" && !row.subject.trim())) throw new ClinicError("campaign_empty");
-  const setup = await mailSetup(tx);
+  const setup = await mailSetupOf(tx, row.branchId);
   if (row.channel === "email") {
     if (!setup.configured) throw new ClinicError("mail_off");
     // Marketing email has to say who sent it and from where.
@@ -117,7 +123,7 @@ export async function cancelCampaign(tx: Database, id: string) {
 
 /** Who a repeating campaign has reached today, and the key that makes it once. */
 async function dueNow(tx: Database, c: typeof campaigns.$inferSelect): Promise<Array<Awaited<ReturnType<typeof recipients>>[number] & { key: string; ticketId?: string | null; points?: number }>> {
-  const base = audienceWhere(c.audience);
+  const base = audienceWhere(c.audience, c.branchId);
   const on = today();
   if (c.kind === "birthday") {
     // 29 February is kept on the 28th in a year without one.
@@ -127,7 +133,7 @@ async function dueNow(tx: Database, c: typeof campaigns.$inferSelect): Promise<A
     return rows.map((r) => ({ ...r, reason: whyNot(r, c.channel), key: on.slice(0, 4) }));
   }
   if (c.kind === "loyalty") {
-    const [cheapest] = await activeRewards(tx);
+    const [cheapest] = await activeRewards(tx, c.branchId);
     if (!cheapest) return [];
     const rows = await tx
       .select({ ...person, points: sql<number>`sum(${loyaltyEntries.delta})::int` })
@@ -143,14 +149,14 @@ async function dueNow(tx: Database, c: typeof campaigns.$inferSelect): Promise<A
   const rows = await tx
     .select({
       ...person,
-      ticketId: sql<string>`(select t.id from clinic.tickets t where t.client_id = "clinic"."clients"."id" and t.status = 'closed' order by coalesce(t.starts_at, t.closed_at) desc limit 1)`,
+      ticketId: sql<string>`(select t.id ${visits(c.branchId)} order by coalesce(t.starts_at, t.closed_at) desc limit 1)`,
     })
     .from(clients)
     .where(
       and(
         base,
-        sql`${lastVisit} <= ${daysAgo(days)}::timestamptz`, sql`${lastVisit} > ${daysAgo(days + 7)}::timestamptz`,
-        c.kind === "rebooking" ? sql`not exists (select 1 from clinic.tickets t where t.client_id = "clinic"."clients"."id" and t.status in ('requested', 'scheduled', 'checked_in') and t.starts_at > now())` : undefined,
+        sql`${lastVisit(c.branchId)} <= ${daysAgo(days)}::timestamptz`, sql`${lastVisit(c.branchId)} > ${daysAgo(days + 7)}::timestamptz`,
+        c.kind === "rebooking" ? sql`not exists (select 1 from clinic.tickets t where t.client_id = "clinic"."clients"."id" and t.status in ('requested', 'scheduled', 'checked_in') and t.starts_at > now() and ${happenedAt(sql`t.branch_id`, c.branchId)})` : undefined,
       ),
     );
   return rows.map((r) => ({ ...r, reason: whyNot(r, c.channel), key: r.ticketId }));
@@ -160,18 +166,19 @@ async function dueNow(tx: Database, c: typeof campaigns.$inferSelect): Promise<A
 export async function runCampaigns(tx: Database, now = new Date()) {
   const due = await tx.select().from(campaigns).where(and(inArray(campaigns.status, ["scheduled", "active"]), lte(campaigns.sendAt, now))).for("update", { skipLocked: true });
   if (due.length === 0) return 0;
-  const [setup, options] = [await mailSetup(tx), await loadOptions(tx)];
-  const t = translator(setup.locale);
   let made = 0;
   for (const c of due) {
-    const found = c.kind === "once" ? (await recipients(tx, c.audience, c.channel)).map((r) => ({ ...r, key: "once", points: undefined })) : await dueNow(tx, c);
+    const options = await loadOptions(tx, c.branchId);
+    const setup = await mailSetupOf(tx, c.branchId);
+    const t = translator(setup.locale);
+    const found = c.kind === "once" ? (await recipients(tx, c.audience, c.channel, c.branchId)).map((r) => ({ ...r, key: "once", points: undefined })) : await dueNow(tx, c);
     const reached = found.filter((r) => r.reason == null);
     const rows = reached.map((r) => {
-      const blanks = { client: r.firstName, clinic: setup.brand, phone: setup.phone ?? "", points: r.points != null ? String(r.points) : "", link: setup.site ? `${setup.site}/book` : "" };
+      const blanks = { client: r.firstName, clinic: setup.clinic, phone: setup.phone ?? "", points: r.points != null ? String(r.points) : "", link: setup.page("/book") };
       const stop = setup.site ? t("clinic.message.unsubscribe", { link: "{link:unsubscribe}" }) : t("clinic.message.unsubscribeReply");
       const body = fill(c.body, blanks);
       return {
-        kind: "campaign", channel: c.channel, clientId: r.id, campaignId: c.id, createdBy: c.createdBy, dueAt: nextDue(options.messages, now),
+        kind: "campaign", channel: c.channel, clientId: r.id, campaignId: c.id, branchId: c.branchId, createdBy: c.createdBy, dueAt: nextDue(options.messages, now),
         recipient: c.channel === "email" ? r.email!.trim() : r.phone!, dedupeKey: `campaign:${c.id}:${r.id}:${r.key}`,
         subject: fill(c.subject, { ...blanks, link: "" }), body: `${body}\n\n---\n${stop}`,
       };

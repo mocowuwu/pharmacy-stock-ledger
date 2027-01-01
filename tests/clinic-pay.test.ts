@@ -101,7 +101,7 @@ describe("a payroll", () => {
   const pay = (over: object = {}) =>
     inTx((tx) => saveEmployeePay(tx, {
       userId: c.dewi, hourly: null, fixed: 0, higherOf: false, profileId: null, service: fixed(4000), product: fixed(1000), packageSale: fixed(500), exceptions: [], ...over,
-    }, c.ownerId));
+    }, c.ownerId, MAIN_BRANCH_ID));
   const dewi = async () => (await calculatePay(ex(), day, day)).find((p) => p.userId === c.dewi);
 
   it("pays for the work, the sale and the tip, and never twice", async () => {
@@ -114,11 +114,11 @@ describe("a payroll", () => {
       { kind: "product", itemId, employeeId: c.dewi, qty: 1 },
     ], 250_000, null, 20_000);
     expect(await dewi()).toMatchObject({ serviceSales: 150_000, productSales: 100_000, commission: 70_000, tips: 20_000, total: 90_000 });
-    await inTx((tx) => saveOptions(tx, "payroll", { originalPrice: true }, c.ownerId));
+    await inTx((tx) => saveOptions(tx, "payroll", { originalPrice: true }, c.ownerId, MAIN_BRANCH_ID));
     expect((await dewi())!.commission).toBe(90_000);
-    await inTx((tx) => saveOptions(tx, "payroll", { productOn: "profit" }, c.ownerId));
+    await inTx((tx) => saveOptions(tx, "payroll", { productOn: "profit" }, c.ownerId, MAIN_BRANCH_ID));
     expect((await dewi())!.productSales).toBeLessThan(100_000);
-    await inTx((tx) => saveOptions(tx, "payroll", {}, c.ownerId));
+    await inTx((tx) => saveOptions(tx, "payroll", {}, c.ownerId, MAIN_BRANCH_ID));
 
     const run = await inTx((tx) => runPayroll(tx, period, c.ownerId));
     expect(run.total).toBe(90_000);

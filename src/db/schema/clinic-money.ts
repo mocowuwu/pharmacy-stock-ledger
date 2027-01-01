@@ -18,7 +18,7 @@ import { clinic, tender } from "./clinic-base";
 import { clients, clinicEmployees, services, ticketLines, tickets } from "./clinic";
 import { money, qty, ts } from "./columns";
 import { users } from "./users";
-import { branchId } from "./branches";
+import { branches, branchId } from "./branches";
 
 /**
  * Discounts, promotions, points, memberships, refunds, the cash drawer and
@@ -36,6 +36,7 @@ export const promotions = clinic.table(
   "promotions",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    branchId: branchId(),
     name: text("name").notNull(),
     percent: boolean("percent").notNull(),
     /** Basis points for a percentage, rupiah for an amount. */
@@ -128,6 +129,7 @@ export const loyaltyRewards = clinic.table(
   "loyalty_rewards",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    branchId: branchId(),
     kind: text("kind").$type<RewardKind>().notNull(),
     name: text("name").notNull(),
     points: integer("points").notNull(),
@@ -201,6 +203,7 @@ export const membershipPlans = clinic.table(
   "membership_plans",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    branchId: branchId(),
     code: text("code"),
     name: text("name").notNull(),
     price: money("price").notNull(),
@@ -350,6 +353,8 @@ export const refunds = clinic.table(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     refundNumber: text("refund_number").notNull(),
+    /** Its ticket's clinic, here because the number is that clinic's. */
+    branchId: branchId(),
     ticketId: uuid("ticket_id")
       .notNull()
       .references(() => tickets.id),
@@ -376,7 +381,7 @@ export const refunds = clinic.table(
     createdAt: ts("created_at").notNull().defaultNow(),
   },
   (t) => [
-    uniqueIndex("clinic_refunds_number_idx").on(t.refundNumber),
+    uniqueIndex("clinic_refunds_number_idx").on(t.refundNumber, t.branchId),
     index("clinic_refunds_ticket_idx").on(t.ticketId),
     index("clinic_refunds_created_idx").on(t.createdAt),
     check(
@@ -485,6 +490,8 @@ export const payrolls = clinic.table(
   "payrolls",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    /** The clinic it paid for. Null paid everybody, as every run does while the clinics are one. */
+    branchId: uuid("branch_id").references(() => branches.id),
     fromDay: date("from_day", { mode: "string" }).notNull(),
     toDay: date("to_day", { mode: "string" }).notNull(),
     payDay: date("pay_day", { mode: "string" }).notNull(),

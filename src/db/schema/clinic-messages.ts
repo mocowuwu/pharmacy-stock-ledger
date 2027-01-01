@@ -15,7 +15,7 @@ import { bytea, clinic } from "./clinic-base";
 import { clients, clinicEmployees, forms, giftCards, tickets } from "./clinic";
 import { money, ts } from "./columns";
 import { users } from "./users";
-import { branchId } from "./branches";
+import { branches, branchId } from "./branches";
 
 /** What the clinic sends its clients, and the pages it opens to them. */
 
@@ -33,6 +33,7 @@ export const campaigns = clinic.table(
   "campaigns",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    branchId: branchId(),
     name: text("name").notNull(),
     kind: text("kind").$type<CampaignKind>().notNull(),
     channel: text("channel").$type<MessageChannel>().notNull().default("email"),
@@ -71,6 +72,8 @@ export const messages = clinic.table(
     employeeId: uuid("employee_id").references(() => clinicEmployees.userId),
     ticketId: uuid("ticket_id").references(() => tickets.id),
     campaignId: uuid("campaign_id").references(() => campaigns.id),
+    /** The clinic that wrote it. Null when it is about a visit, which says so itself, and for what was written before this was kept. */
+    branchId: uuid("branch_id").references(() => branches.id),
     /** An address or a number, as it was when this was written. */
     recipient: text("recipient").notNull(),
     subject: text("subject"),
@@ -167,11 +170,13 @@ export const reviews = clinic.table(
   ],
 );
 
-/** Pictures the clinic shows: its logo, its people, its gallery. */
+/** Pictures the clinic shows: its logo, its people, its gallery. Read through `picturesOf`. */
 export const clinicImages = clinic.table(
   "images",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    /** Whose logo, gallery or card design it is. A person's or a category's goes by its owner. */
+    branchId: branchId(),
     kind: text("kind").$type<ImageKind>().notNull(),
     /** The employee or category it belongs to. */
     ownerId: uuid("owner_id"),
@@ -222,6 +227,7 @@ export const giftCardOrders = clinic.table(
   "gift_card_orders",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    branchId: branchId(),
     orderNumber: text("order_number").notNull(),
     amount: money("amount").notNull(),
     design: text("design").notNull().default("plain"),
@@ -240,7 +246,7 @@ export const giftCardOrders = clinic.table(
     decidedBy: uuid("decided_by").references(() => users.id),
   },
   (t) => [
-    uniqueIndex("clinic_gift_card_orders_number_idx").on(t.orderNumber),
+    uniqueIndex("clinic_gift_card_orders_number_idx").on(t.orderNumber, t.branchId),
     check("clinic_gift_card_orders_amount", sql`${t.amount} > 0`),
     check("clinic_gift_card_orders_status", sql`${t.status} in ('waiting', 'paid', 'cancelled')`),
   ],

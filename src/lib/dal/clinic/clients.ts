@@ -17,7 +17,8 @@ import {
 } from "@/db/schema";
 import { can } from "@/lib/auth/permissions";
 import { allBranches } from "@/lib/branches/branches";
-import { isMine } from "../branches";
+import { listedAt } from "@/lib/branches/separate";
+import { assertKnown, isMine, known } from "../branches";
 import { clientBalance, redeemable } from "@/lib/clinic/checkout";
 import {
   assertClientOwns,
@@ -33,44 +34,52 @@ import { ClinicError } from "@/lib/clinic/errors";
 import type { PHOTO_KINDS } from "@/lib/clinic/enums";
 import { IMAGE_MIMES, MAX_IMAGE_BYTES, sniff } from "@/lib/clinic/files";
 import { takeForm, type FormAnswers, type FormFileInput } from "@/lib/clinic/answers";
+import { upcomingBirthdays } from "@/lib/clinic/birthdays";
 import { membershipsOf } from "@/lib/clinic/memberships";
 import { addDay, instantAt } from "@/lib/attendance/schedule";
-import { pharmacyTimezone } from "@/lib/format/date";
+import { pharmacyTimezone, today } from "@/lib/format/date";
 import { clinicRead, clinicWrite, lineNames, need } from "./write";
 
 const nameOf = sql<string>`trim(${clients.firstName} || ' ' || ${clients.lastName})`;
 
 export async function findClients(query: string) {
-  const { db } = await clinicRead("clinic.view");
-  return searchClients(db, query);
+  const { db, session } = await clinicRead("clinic.view");
+  return searchClients(db, query, session.branch.id);
 }
 
 /** One client, already chosen on another screen, for the booking form. */
 export async function pickClient(clientId: string) {
-  const { db } = await clinicRead("clinic.view");
+  const { db, session } = await clinicRead("clinic.view");
   const [row] = await db
     .select({ id: clients.id, name: nameOf, phone: clients.phone })
     .from(clients)
-    .where(and(eq(clients.id, clientId), isNull(clients.archivedAt), isNull(clients.mergedInto)));
+    .where(and(eq(clients.id, clientId), isNull(clients.archivedAt), isNull(clients.mergedInto), listedAt(clients, session.branch.id)));
   return row ?? null;
 }
 
-export const CLIENT_SORTS = ["name", "recent", "newest"] as const;
+/** Patients and staff with a birthday in the next two weeks. */
+export async function listBirthdays() {
+  const { db, session } = await clinicRead("clinic.clients");
+  return upcomingBirthdays(db, today(), session.branch.id);
+}
+
+export const CLIENT_SORTS = ["name", "lastName", "recent", "away", "newest"] as const;
 export type ClientSort = (typeof CLIENT_SORTS)[number];
 
 /** Categories and sources already in use, offered while typing a new one. */
 export async function clientWords() {
-  const { db } = await clinicRead("clinic.clients");
+  const { db, session } = await clinicRead("clinic.clients");
   const words = async (column: typeof clients.category | typeof clients.heardFrom) =>
-    (await db.selectDistinct({ word: column }).from(clients).where(isNotNull(column))).map((r) => r.word!).sort((a, b) => a.localeCompare(b));
+    (await db.selectDistinct({ word: column }).from(clients).where(and(isNotNull(column), listedAt(clients, session.branch.id)))).map((r) => r.word!).sort((a, b) => a.localeCompare(b));
   const [categories, sources] = await Promise.all([words(clients.category), words(clients.heardFrom)]);
   return { categories, sources };
 }
 
 export async function listClients(input: { query?: string; archived?: boolean; page?: number; category?: string; sort?: ClientSort }) {
-  const { db } = await clinicRead("clinic.clients");
+  const { db, session } = await clinicRead("clinic.clients");
   const size = 50;
   const where = and(
+    listedAt(clients, session.branch.id),
     input.archived ? and(isNotNull(clients.archivedAt), isNull(clients.mergedInto)) : isNull(clients.archivedAt),
     clientMatches(input.query ?? ""),
     input.category ? eq(clients.category, input.category) : undefined,
@@ -86,7 +95,11 @@ export async function listClients(input: { query?: string; archived?: boolean; p
       })
       .from(clients)
       .where(where)
-      .orderBy(...(input.sort === "recent" ? [sql`${lastVisit} desc nulls last`] : input.sort === "newest" ? [desc(clients.createdAt)] : byName))
+      .orderBy(...(input.sort === "recent" ? [sql`${lastVisit} desc nulls last`]
+        // Longest since they were in: the ones to call. Never visited is not "away".
+        : input.sort === "away" ? [sql`${lastVisit} asc nulls last`]
+        : input.sort === "newest" ? [desc(clients.createdAt)]
+        : input.sort === "lastName" ? [asc(sql`lower(${clients.lastName})`), ...byName] : byName))
       .limit(size)
       .offset(((input.page ?? 1) - 1) * size),
     db.$count(clients, where),
@@ -96,7 +109,7 @@ export async function listClients(input: { query?: string; archived?: boolean; p
 
 export async function readClient(clientId: string) {
   const { session, db } = await clinicRead("clinic.clients");
-  const [client] = await db.select().from(clients).where(eq(clients.id, clientId));
+  const [client] = await db.select().from(clients).where(and(eq(clients.id, clientId), known(session, clients)));
   if (!client) throw new ClinicError("client_not_found");
   const records = can(session.grant, "clinic.records");
   const places = await allBranches(db);
@@ -215,6 +228,7 @@ export async function saveClient(
   return clinicWrite(
     "clinic.clients",
     async (tx, session) => {
+      await assertKnown(tx, session, clients, [input.id], "client_not_found");
       const [before] = input.id
         ? await tx
             .select({ number: clients.clientNumber, serviceDiscountBps: clients.serviceDiscountBps, productDiscountBps: clients.productDiscountBps })
@@ -226,7 +240,7 @@ export async function saveClient(
       if (input.clientNumber && input.clientNumber.trim().toUpperCase() !== before?.number) need(session, "clinic.manage");
       return input.id
         ? updateClient(tx, input.id, input, session.user.id)
-        : createClient(tx, input, { actorId: session.user.id, allowDuplicate: input.allowDuplicate });
+        : createClient(tx, input, { actorId: session.user.id, branchId: session.branch.id, allowDuplicate: input.allowDuplicate });
     },
     (client) => ({
       action: input.id ? "client_edited" : "client_added", entityType: "clients", entityId: client.id,
@@ -243,7 +257,7 @@ export async function setClientContact(input: { clientId: string; phone: string;
   return clinicWrite(
     "clinic.clients",
     async (tx, session) => {
-      const [row] = await tx.select().from(clients).where(eq(clients.id, input.clientId));
+      const [row] = await tx.select().from(clients).where(and(eq(clients.id, input.clientId), known(session, clients)));
       if (!row) throw new ClinicError("client_not_found");
       return updateClient(tx, row.id, { ...row, phone: input.phone, email: input.email }, session.user.id);
     },
@@ -253,11 +267,12 @@ export async function setClientContact(input: { clientId: string; phone: string;
 
 /** The last few photos, for whoever may read records. */
 export async function recentPhotos(clientId: string) {
-  const { db } = await clinicRead("clinic.records");
+  const { db, session } = await clinicRead("clinic.records");
   return db
     .select({ id: clientPhotos.id, kind: clientPhotos.kind, caption: clientPhotos.caption, createdAt: clientPhotos.createdAt })
     .from(clientPhotos)
-    .where(and(eq(clientPhotos.clientId, clientId), isNull(clientPhotos.removedAt)))
+    .innerJoin(clients, eq(clients.id, clientPhotos.clientId))
+    .where(and(eq(clientPhotos.clientId, clientId), isNull(clientPhotos.removedAt), known(session, clients)))
     .orderBy(desc(clientPhotos.createdAt))
     .limit(12);
 }
@@ -265,11 +280,11 @@ export async function recentPhotos(clientId: string) {
 export async function setClientArchived(clientId: string, archived: boolean) {
   return clinicWrite(
     "clinic.clients",
-    async (tx) => {
+    async (tx, session) => {
       const [row] = await tx
         .update(clients)
         .set({ archivedAt: archived ? new Date() : null, updatedAt: new Date() })
-        .where(and(eq(clients.id, clientId), isNull(clients.mergedInto)))
+        .where(and(eq(clients.id, clientId), isNull(clients.mergedInto), known(session, clients)))
         .returning({ id: clients.id });
       if (!row) throw new ClinicError("client_not_found");
       return row;
@@ -282,7 +297,10 @@ export async function setClientArchived(clientId: string, archived: boolean) {
 export async function mergeTwoClients(input: Parameters<typeof mergeClients>[1]) {
   return clinicWrite(
     "clinic.manage",
-    (tx) => mergeClients(tx, input),
+    async (tx, session) => {
+      await assertKnown(tx, session, clients, [input.keepId, input.mergeId], "client_not_found");
+      return mergeClients(tx, input);
+    },
     ({ keep, gone }) => ({
       action: "clients_merged", entityType: "clients", entityId: keep.id,
       after: { kept: keep.clientNumber, merged: gone.clientNumber },
@@ -295,6 +313,7 @@ export async function addClientNote(input: { clientId: string; body: string; pop
   return clinicWrite(
     "clinic.clients",
     async (tx, session) => {
+      await assertKnown(tx, session, clients, [input.clientId], "client_not_found");
       const [note] = await tx
         .insert(clientNotes)
         .values({ clientId: input.clientId, body: input.body.trim(), popup: input.popup, createdBy: session.user.id })
@@ -317,6 +336,7 @@ export async function editClientNote(input: { noteId: string; body: string; popu
         .where(and(eq(clientNotes.id, input.noteId), isNull(clientNotes.removedAt)))
         .returning({ clientId: clientNotes.clientId });
       if (!old) throw new ClinicError("nothing_changed");
+      await assertKnown(tx, session, clients, [old.clientId], "nothing_changed");
       const [note] = await tx
         .insert(clientNotes)
         .values({ clientId: old.clientId, body: input.body.trim(), popup: input.popup, createdBy: session.user.id })
@@ -330,11 +350,14 @@ export async function editClientNote(input: { noteId: string; body: string; popu
 export async function removeClientNote(noteId: string) {
   return clinicWrite(
     "clinic.clients",
-    (tx, session) =>
-      tx
+    async (tx, session) => {
+      const [gone] = await tx
         .update(clientNotes)
         .set({ removedAt: new Date(), removedBy: session.user.id })
-        .where(and(eq(clientNotes.id, noteId), isNull(clientNotes.removedAt))),
+        .where(and(eq(clientNotes.id, noteId), isNull(clientNotes.removedAt)))
+        .returning({ clientId: clientNotes.clientId });
+      await assertKnown(tx, session, clients, [gone?.clientId]);
+    },
     () => ({ action: "client_note_removed", entityType: "client_notes", entityId: noteId }),
   );
 }
@@ -350,6 +373,7 @@ export async function addTreatmentRecord(input: {
   return clinicWrite(
     "clinic.records",
     async (tx, session) => {
+      await assertKnown(tx, session, clients, [input.clientId], "client_not_found");
       await assertClientOwns(tx, input.clientId, input);
       const [row] = await tx
         .insert(treatmentRecords)
@@ -375,6 +399,7 @@ export async function addClientPhoto(input: {
   return clinicWrite(
     "clinic.records",
     async (tx, session) => {
+      await assertKnown(tx, session, clients, [input.clientId], "client_not_found");
       await assertClientOwns(tx, input.clientId, { ticketId: input.ticketId });
       const [row] = await tx
         .insert(clientPhotos)
@@ -390,22 +415,26 @@ export async function addClientPhoto(input: {
 }
 
 export async function readPhoto(id: string) {
-  const { db } = await clinicRead("clinic.records");
+  const { db, session } = await clinicRead("clinic.records");
   const [photo] = await db
     .select({ mime: clientPhotos.mime, bytes: clientPhotos.bytes })
     .from(clientPhotos)
-    .where(and(eq(clientPhotos.id, id), isNull(clientPhotos.removedAt)));
+    .innerJoin(clients, eq(clients.id, clientPhotos.clientId))
+    .where(and(eq(clientPhotos.id, id), isNull(clientPhotos.removedAt), known(session, clients)));
   return photo ?? null;
 }
 
 export async function removeClientPhoto(id: string) {
   return clinicWrite(
     "clinic.records",
-    (tx, session) =>
-      tx
+    async (tx, session) => {
+      const [gone] = await tx
         .update(clientPhotos)
         .set({ removedAt: new Date(), removedBy: session.user.id })
-        .where(and(eq(clientPhotos.id, id), isNull(clientPhotos.removedAt))),
+        .where(and(eq(clientPhotos.id, id), isNull(clientPhotos.removedAt)))
+        .returning({ clientId: clientPhotos.clientId });
+      await assertKnown(tx, session, clients, [gone?.clientId]);
+    },
     () => ({ action: "photo_removed", entityType: "client_photos", entityId: id }),
   );
 }
@@ -419,8 +448,9 @@ export async function submitForm(input: {
   return clinicWrite(
     "clinic.view",
     async (tx, session) => {
-      const [form] = await tx.select().from(forms).where(eq(forms.id, input.formId));
+      const [form] = await tx.select().from(forms).where(and(eq(forms.id, input.formId), known(session, forms)));
       if (!form) throw new ClinicError("form_not_found");
+      await assertKnown(tx, session, clients, [input.clientId], "client_not_found");
       return takeForm(tx, { ...input, form, takenBy: session.user.id });
     },
     (row) => ({ action: "form_filled", entityType: "form_responses", entityId: row.id }),
@@ -428,7 +458,7 @@ export async function submitForm(input: {
 }
 
 export async function readFormResponse(id: string) {
-  const { db } = await clinicRead("clinic.records");
+  const { db, session } = await clinicRead("clinic.records");
   const [row] = await db
     .select({
       response: formResponses, client: nameOf, clientNumber: clients.clientNumber, by: users.fullName, color: forms.color,
@@ -439,7 +469,7 @@ export async function readFormResponse(id: string) {
     // Nobody took it when the client filled it in on their own phone.
     .leftJoin(users, eq(users.id, formResponses.takenBy))
     .innerJoin(forms, eq(forms.id, formResponses.formId))
-    .where(eq(formResponses.id, id));
+    .where(and(eq(formResponses.id, id), known(session, clients)));
   if (!row) return null;
   const files = await db
     .select({ id: formFiles.id, fieldId: formFiles.fieldId, name: formFiles.name, mime: formFiles.mime })
@@ -450,7 +480,7 @@ export async function readFormResponse(id: string) {
 
 /** Everybody's answers, newest first. */
 export async function listFormResponses(input: { query?: string; formId?: string; from?: string; to?: string; limit?: number }) {
-  const { db } = await clinicRead("clinic.records");
+  const { db, session } = await clinicRead("clinic.records");
   const zone = pharmacyTimezone();
   return db
     .select({
@@ -463,6 +493,7 @@ export async function listFormResponses(input: { query?: string; formId?: string
     .leftJoin(users, eq(users.id, formResponses.takenBy))
     .where(
       and(
+        listedAt(clients, session.branch.id),
         input.query ? clientMatches(input.query) : undefined,
         input.formId ? eq(formResponses.formId, input.formId) : undefined,
         input.from ? gte(formResponses.createdAt, instantAt(input.from, 0, zone)) : undefined,
@@ -474,22 +505,33 @@ export async function listFormResponses(input: { query?: string; formId?: string
 }
 
 export async function readFormFile(id: string) {
-  const { db } = await clinicRead("clinic.records");
-  const [file] = await db.select().from(formFiles).where(eq(formFiles.id, id));
-  return file ?? null;
+  const { db, session } = await clinicRead("clinic.records");
+  const [row] = await db
+    .select({ file: formFiles })
+    .from(formFiles)
+    .innerJoin(formResponses, eq(formResponses.id, formFiles.responseId))
+    .innerJoin(clients, eq(clients.id, formResponses.clientId))
+    .where(and(eq(formFiles.id, id), known(session, clients)));
+  return row?.file ?? null;
 }
 
 /** All that came with one answer, for the download that holds them together. */
 export async function readFormFiles(responseId: string) {
-  const { db } = await clinicRead("clinic.records");
-  return db.select().from(formFiles).where(eq(formFiles.responseId, responseId));
+  const { db, session } = await clinicRead("clinic.records");
+  const rows = await db
+    .select({ file: formFiles })
+    .from(formFiles)
+    .innerJoin(formResponses, eq(formResponses.id, formFiles.responseId))
+    .innerJoin(clients, eq(clients.id, formResponses.clientId))
+    .where(and(eq(formFiles.responseId, responseId), known(session, clients)));
+  return rows.map((row) => row.file);
 }
 
 /* --------------------------------------------------------------- referrals */
 
 /** Clients somebody sent, what they have spent since, and whether that was thanked for. */
 export async function listReferrals(input: { open?: boolean } = {}) {
-  const { db } = await clinicRead("clinic.clients");
+  const { db, session } = await clinicRead("clinic.clients");
   const referrer = alias(clients, "referrer");
   const rows = await db
     .select({
@@ -499,7 +541,7 @@ export async function listReferrals(input: { open?: boolean } = {}) {
     })
     .from(clients)
     .innerJoin(referrer, eq(referrer.id, clients.referredBy))
-    .where(and(isNull(clients.mergedInto), input.open ? isNull(clients.referralCreditedAt) : undefined))
+    .where(and(listedAt(clients, session.branch.id), isNull(clients.mergedInto), input.open ? isNull(clients.referralCreditedAt) : undefined))
     .orderBy(desc(clients.createdAt))
     .limit(500);
   return rows.map((r) => ({ ...r, spent: Number(r.spent) }));

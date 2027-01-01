@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import {
+  categories,
   batches,
   items,
   stockAdjustments,
@@ -11,6 +12,7 @@ import { applyMovement, LedgerError } from "./ledger";
 import { lockNumberSeries } from "./numbering";
 import { today } from "@/lib/format/date";
 import { shelfOf } from "@/lib/branches/branches";
+import { assertListed, seriesAt } from "@/lib/branches/separate";
 
 /**
  * Stock opname -- the physical count.
@@ -36,13 +38,13 @@ export class CountError extends Error {
   }
 }
 
-export async function nextCountNumber(tx: Database, on: string): Promise<string> {
+export async function nextCountNumber(tx: Database, on: string, branchId: string): Promise<string> {
   await lockNumberSeries(tx, "count", on);
   const prefix = `SO${on.replaceAll("-", "").slice(2)}`; // SOYYMMDD
   const [last] = await tx
     .select({ number: stockCounts.countNumber })
     .from(stockCounts)
-    .where(sql`${stockCounts.countNumber} like ${`${prefix}-%`}`)
+    .where(and(sql`${stockCounts.countNumber} like ${`${prefix}-%`}`, seriesAt(stockCounts.branchId, branchId)))
     .orderBy(desc(stockCounts.countNumber))
     .limit(1);
 
@@ -71,8 +73,9 @@ export type OpenCountRequest = {
 export async function openCount(tx: Database, request: OpenCountRequest) {
   if (!request.name.trim()) throw new CountError("name_required");
 
+  await assertListed(tx, categories, [request.categoryId], request.branchId, "category_not_found");
   const shelfId = await shelfOf(tx, request.branchId);
-  const countNumber = await nextCountNumber(tx, today());
+  const countNumber = await nextCountNumber(tx, today(), shelfId);
 
   const [count] = await tx
     .insert(stockCounts)

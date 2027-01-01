@@ -2,7 +2,7 @@ import { sql, type SQL } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import { today } from "@/lib/format/date";
 import {
-  add, atClinic, bps, clientName, count, dayOf, facts, money, NET_OF_TICKET, ofHome, ofTicket, rows, say, share, text, total, tz, unknown, within,
+  add, atClinic, bps, clientName, count, dayOf, facts, money, NET_OF_TICKET, ofRun, ofTicket, onList, rows, say, share, text, ticketNo, total, tz, unknown, within,
   type Cell, type ReportParams, type ReportResult,
 } from "./facts";
 import { productCost, suppliesCost } from "./goods";
@@ -17,7 +17,7 @@ const ISSUED = sql`e.ticket_id is not distinct from g.ticket_id`;
 
 const giftEntries = (tx: Database, p: ReportParams, issued: boolean) =>
   rows<{ day: string; code: string; ticket: string | null; client: string | null; expires: string | null; amount: number }>(tx, sql`
-    select ${dayOf(sql`e.created_at`)}::text as day, ${CODE} as code, t.ticket_number as ticket, ${clientName} as client, g.expires_on::text as expires, (e.delta * ${issued ? sql`1` : sql`-1`})::float8 as amount
+    select ${dayOf(sql`e.created_at`)}::text as day, ${CODE} as code, ${ticketNo(p)} as ticket, ${clientName} as client, g.expires_on::text as expires, (e.delta * ${issued ? sql`1` : sql`-1`})::float8 as amount
     from clinic.gift_card_entries e join clinic.gift_cards g on g.id = e.gift_card_id left join clinic.tickets t on t.id = e.ticket_id left join clinic.clients c on c.id = t.client_id
     where ${issued ? ISSUED : sql`not (${ISSUED})`} and ${within(sql`e.created_at`, p)} and ${ofTicket(sql`e.ticket_id`, p)} order by e.created_at`);
 
@@ -44,16 +44,16 @@ export async function giftCardMonths(tx: Database, p: ReportParams, issued: bool
 }
 
 /** What every card still held at the end of a day. */
-const held = (tx: Database, on: string) =>
+const held = (tx: Database, p: ReportParams, on: string) =>
   rows<{ code: string; sold: string; expires: string | null; state: string; worth: number; left: number }>(tx, sql`
     select ${CODE} as code, ${dayOf(sql`g.created_at`)}::text as sold, g.expires_on::text as expires,
       case when g.disabled_at is not null then 'disabled' when g.expires_on < ${on}::date then 'expired' else 'usable' end as state,
       ${total(sql`e.delta`, ISSUED)} as worth, sum(e.delta)::float8 as left
     from clinic.gift_cards g join clinic.gift_card_entries e on e.gift_card_id = g.id
-    where e.created_at < ((${on}::date + 1)::timestamp at time zone ${tz()}) group by g.id having sum(e.delta) <> 0 order by g.created_at`);
+    where ${onList("g", p)} and e.created_at < ((${on}::date + 1)::timestamp at time zone ${tz()}) group by g.id having sum(e.delta) <> 0 order by g.created_at`);
 
 export async function giftCardsUnused(tx: Database, p: ReportParams): Promise<ReportResult> {
-  const list = await held(tx, p.to);
+  const list = await held(tx, p, p.to);
   return {
     figures: [{ key: "giftHeld", value: add(list, (x) => x.left), format: "money" }, { key: "cards", value: list.length, format: "int" }],
     tables: [{ key: "main", columns: [text("sold", 12), text("code", 12), text("expires", 12), text("status", 14), money("worth"), money("balance")], rows: list.map((x) => [x.sold, x.code, x.expires, say(`report.card.${x.state}`), x.worth, x.left]) }],
@@ -61,8 +61,8 @@ export async function giftCardsUnused(tx: Database, p: ReportParams): Promise<Re
   };
 }
 
-export async function giftCardsOutstanding(tx: Database): Promise<ReportResult> {
-  const list = await held(tx, today());
+export async function giftCardsOutstanding(tx: Database, p: ReportParams): Promise<ReportResult> {
+  const list = await held(tx, p, today());
   const by = ["usable", "expired", "disabled"].map((state) => ({ state, list: list.filter((x) => x.state === state) }));
   return {
     figures: [{ key: "giftHeld", value: add(by[0].list, (x) => x.left), format: "money" }, { key: "cards", value: by[0].list.length, format: "int" }],
@@ -93,7 +93,7 @@ export async function expenseDetails(tx: Database, p: ReportParams): Promise<Rep
 const payrolls = (tx: Database, p: ReportParams) =>
   rows<{ day: string; pay: number; tips: number }>(tx, sql`
     select q.pay_day::text as day, sum(l.total - l.tips)::float8 as pay, sum(l.tips)::float8 as tips from clinic.payroll_lines l join clinic.payrolls q on q.id = l.payroll_id
-    where q.voided_at is null and q.pay_day between ${p.from}::date and ${p.to}::date and ${ofHome(sql`l.user_id`, p)} group by 1 order by 1`);
+    where q.voided_at is null and q.pay_day between ${p.from}::date and ${p.to}::date and ${ofRun(p)} group by 1 order by 1`);
 
 export async function profitAndLoss(tx: Database, p: ReportParams): Promise<ReportResult> {
   const [t, goods, supplies, spent, paid] = await Promise.all([
@@ -227,9 +227,9 @@ export async function campaignResults(tx: Database, p: ReportParams): Promise<Re
       count(distinct m.client_id) filter (where b.n > 0)::int as booked, ${total(sql`b.net`)} as net
     from clinic.messages m join clinic.campaigns k on k.id = m.campaign_id left join clinic.clients c on c.id = m.client_id
     left join lateral (select count(*) as n, sum(case when t.status = 'closed' then ${NET_OF_TICKET} else 0 end) as net from clinic.tickets t
-      where m.status = 'sent' and t.client_id = m.client_id and t.status not in ('cancelled', 'rejected', 'voided') and t.created_at > m.sent_at and t.created_at < m.sent_at + interval '${sql.raw(String(CREDIT_DAYS))} days'
+      where m.status = 'sent' and t.client_id = m.client_id and ${atClinic(sql`t.branch_id`, p)} and t.status not in ('cancelled', 'rejected', 'voided') and t.created_at > m.sent_at and t.created_at < m.sent_at + interval '${sql.raw(String(CREDIT_DAYS))} days'
         and not exists (select 1 from clinic.messages later where later.campaign_id is not null and later.client_id = m.client_id and later.status = 'sent' and later.sent_at > m.sent_at and later.sent_at < t.created_at)) b on true
-    where ${within(sql`coalesce(m.sent_at, m.due_at)`, p)} group by k.id order by 4 desc, 1`);
+    where ${onList("k", p)} and ${within(sql`coalesce(m.sent_at, m.due_at)`, p)} group by k.id order by 4 desc, 1`);
   return {
     figures: [{ key: "sent", value: add(list, (x) => x.sent), format: "int" }, { key: "booked", value: add(list, (x) => x.booked), format: "int" }, { key: "spent", value: add(list, (x) => x.net), format: "money" }],
     tables: [{

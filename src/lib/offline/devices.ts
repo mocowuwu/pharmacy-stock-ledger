@@ -17,6 +17,7 @@ import { ALL_PERMISSIONS } from "@/lib/auth/permissions";
 import { adoptPharmacyTimezone, today } from "@/lib/format/date";
 import { activeTax } from "@/lib/stock/sale";
 import { branchCard, mayOpen, shelfOf } from "@/lib/branches/branches";
+import { listedAt, ownFirst } from "@/lib/branches/separate";
 import {
   PASS_HOURS,
   type DeviceRole,
@@ -293,7 +294,7 @@ export async function buildSnapshot(
       isTaxExempt: items.isTaxExempt,
     })
     .from(items)
-    .where(eq(items.status, "active"))
+    .where(and(eq(items.status, "active"), listedAt(items, device.branchId)))
     .orderBy(items.genericName);
 
   const batchRows = await db
@@ -317,7 +318,11 @@ export async function buildSnapshot(
 
   const barcodeRows = await db
     .select({ itemId: itemBarcodes.itemId, barcode: itemBarcodes.barcode })
-    .from(itemBarcodes);
+    .from(itemBarcodes)
+    .innerJoin(items, eq(items.id, itemBarcodes.itemId))
+    .where(listedAt(items, device.branchId))
+    // The clinic's own product first, for a code two of them carry.
+    .orderBy(ownFirst(items, device.branchId));
 
   const batchesByItem = new Map<string, SnapshotResponse["items"][number]["batches"]>();
   for (const b of batchRows) {

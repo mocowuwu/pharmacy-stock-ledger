@@ -122,6 +122,7 @@ export async function createAttendeeAction(
       graceMinutes: field(formData, "graceMinutes"),
       password: field(formData, "password"),
       mustChange: field(formData, "mustChange") === "on",
+      staff: field(formData, "staff"),
     });
     refresh();
     return { saved: true, temporaryPassword: created.temporaryPassword, userId: created.userId };
@@ -249,4 +250,35 @@ export async function linkStaffAction(formData: FormData) {
 export async function addStaffAction(formData: FormData) {
   const id = field(formData, "id");
   await onSettings(id, () => addAttendeeToStaff(id));
+}
+
+/** The list's one button: each `staff:<account>` field that was filled in. */
+export async function connectStaffAction(formData: FormData) {
+  let error: string | null = null;
+  for (const [name, value] of formData) {
+    if (!name.startsWith("staff:") || typeof value !== "string" || !value) continue;
+    const id = name.slice("staff:".length);
+    try {
+      await (value === "new" ? addAttendeeToStaff(id) : setAttendeeEmployee(id, value));
+    } catch (e) {
+      // The others are still connected; this one stays on the list.
+      error = codeFor(e).error;
+    }
+  }
+  refresh();
+  redirect(`/clinic/attendance/places${error ? `?error=${error}` : ""}`);
+}
+
+/** The same link, made from the staff member's page. */
+export async function linkFromStaffAction(formData: FormData) {
+  const employeeId = field(formData, "employeeId");
+  const id = field(formData, "attendeeId");
+  let error: string | null = null;
+  try {
+    if (id) await setAttendeeEmployee(id, employeeId);
+  } catch (e) {
+    error = codeFor(e).error;
+  }
+  refresh();
+  redirect(`/clinic/employees/${encodeURIComponent(employeeId)}/attendance${error ? `?error=${error}` : ""}`);
 }

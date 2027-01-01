@@ -1,8 +1,10 @@
 import { asc, eq, isNull, and, sql } from "drizzle-orm";
 import Papa from "papaparse";
 import type { Database } from "@/db/client";
-import { clientNotes, clients, clinicEmployees, serviceCategories, services, users } from "@/db/schema";
+import { branchUsers, clientNotes, clients, clinicEmployees, serviceCategories, services, users } from "@/db/schema";
 import { isValidUsername, normaliseUsername } from "@/lib/accounts/rules";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
+import { listedAt, ownFirst, staffListedAt, whileSeparate } from "@/lib/branches/separate";
 import { pharmacyTimezone } from "@/lib/format/date";
 import { parseSheetMoney } from "@/lib/format/money";
 import { looksLikeZip, readFirstSheet } from "@/lib/format/xlsx";
@@ -17,6 +19,10 @@ import { normalisePhone } from "./phone";
  * The file can have any columns in any order: somebody says which column is
  * what, and that is the mapping. Checking a file is running the whole import
  * and undoing it, so what the check says is what the import does.
+ *
+ * It goes on the lists of the clinic that is open, and is compared with what is
+ * on them: while the clinics are kept separate, a file brought into one neither
+ * finds nor changes anything of another's.
  */
 
 export const IMPORT_KINDS = ["clients", "notes", "services", "employees"] as const;
@@ -207,7 +213,7 @@ function cellsOf(row: string[], { mapping, dates }: ImportOptions): Cells {
 
 type Did = "added" | "updated" | "skipped";
 /** `account` makes somebody's login and hands back the password they are given once. */
-type Context = { actorId: string; /** Where new employees start. */ branchId: string; account: (tx: Database, input: { username: string; fullName: string }) => Promise<{ userId: string; password: string }> };
+type Context = { actorId: string; /** Whose lists the file goes on. */ branchId: string; account: (tx: Database, input: { username: string; fullName: string }) => Promise<{ userId: string; password: string }> };
 
 /** Runs the whole file. A row that cannot be taken is left out and reported; the others go in. */
 export async function runImport(tx: Database, table: Table, options: ImportOptions, context: Context): Promise<ImportOutcome> {
@@ -237,8 +243,8 @@ export async function runImport(tx: Database, table: Table, options: ImportOptio
 type Taker = (tx: Database, options: ImportOptions, context: Context, outcome: ImportOutcome) => Promise<(tx: Database, cells: Cells) => Promise<Did>>;
 
 const TAKE: Record<ImportKind, Taker> = {
-  async clients(db, { rule }, { actorId }) {
-    const known = await db.select().from(clients).where(sql`${clients.mergedInto} is null`);
+  async clients(db, { rule }, { actorId, branchId }) {
+    const known = await db.select().from(clients).where(and(isNull(clients.mergedInto), listedAt(clients, branchId))).orderBy(ownFirst(clients, branchId));
     const same = (cells: Cells, name: { first: string; last: string }) => {
       const number = cells.text("clientNumber")?.toUpperCase();
       const byNumber = number && known.find((c) => c.clientNumber === number);
@@ -268,7 +274,7 @@ const TAKE: Record<ImportKind, Taker> = {
         }, actorId);
         known[known.indexOf(twin)] = saved;
       } else {
-        saved = await createClient(tx, { firstName: name.first, lastName: name.last, ...said }, { actorId, allowDuplicate: rule === "add" });
+        saved = await createClient(tx, { firstName: name.first, lastName: name.last, ...said }, { actorId, branchId, allowDuplicate: rule === "add" });
         known.push(saved);
       }
       const note = cells.text("note");
@@ -279,8 +285,9 @@ const TAKE: Record<ImportKind, Taker> = {
     };
   },
 
-  async notes(db, { rule }, { actorId }) {
-    const people = await db.select({ id: clients.id, number: clients.clientNumber, phone: clients.phone }).from(clients).where(sql`${clients.mergedInto} is null`);
+  async notes(db, { rule }, { actorId, branchId }) {
+    const people = await db.select({ id: clients.id, number: clients.clientNumber, phone: clients.phone }).from(clients)
+      .where(and(isNull(clients.mergedInto), listedAt(clients, branchId))).orderBy(ownFirst(clients, branchId));
     return async (tx, cells) => {
       const number = cells.text("clientNumber")?.toUpperCase();
       const phone = cells.text("phone") && normalisePhone(cells.text("phone")!);
@@ -297,8 +304,11 @@ const TAKE: Record<ImportKind, Taker> = {
     };
   },
 
-  async services(db, { rule }, { actorId }) {
-    const [known, groups] = [await db.select({ id: services.id, code: services.code, name: services.name, days: services.days }).from(services), await db.select().from(serviceCategories)];
+  async services(db, { rule }, { actorId, branchId }) {
+    const [known, groups] = [
+      await db.select({ id: services.id, code: services.code, name: services.name, days: services.days }).from(services).where(listedAt(services, branchId)).orderBy(ownFirst(services, branchId)),
+      await db.select().from(serviceCategories).where(listedAt(serviceCategories, branchId)).orderBy(ownFirst(serviceCategories, branchId)),
+    ];
     return async (tx, cells) => {
       const name = cells.text("name");
       if (!name) throw new ClinicError("name_required");
@@ -313,7 +323,7 @@ const TAKE: Record<ImportKind, Taker> = {
       if (minutes !== undefined && !(minutes >= 5 && minutes <= 720)) throw new ClinicError("invalid_duration");
       const heading = cells.text("category");
       const there = heading && groups.find((g) => g.name.toLowerCase() === heading.toLowerCase());
-      const fresh = heading && !there ? await saveCategory(tx, { name: heading, color: "#3a8fb7" }) : null;
+      const fresh = heading && !there ? await saveCategory(tx, { name: heading, color: "#3a8fb7" }, branchId) : null;
       const group = there || fresh;
       if (twin) {
         await tx.update(services).set({
@@ -329,7 +339,7 @@ const TAKE: Record<ImportKind, Taker> = {
       const saved = await saveService(tx, {
         code: code ?? freeCode(name, known.map((s) => s.code)), name, clientDescription: cells.text("description"), categoryId: group.id, price, durationMinutes: minutes ?? 60,
         taxable: cells.yes("taxable") ?? false, depositMode: "none", depositValue: 0, onlineBookable: cells.yes("online") ?? false, employeeIds: [], resourceIds: [], consumables: [],
-      }, actorId);
+      }, actorId, branchId);
       known.push({ id: saved.id, code: saved.code, name: saved.name, days: saved.days });
       // Remembered only now: a row that fails takes its new category back with it.
       if (fresh) groups.push(fresh);
@@ -338,13 +348,22 @@ const TAKE: Record<ImportKind, Taker> = {
   },
 
   async employees(db, { rule }, { actorId, branchId, account }, outcome) {
-    const known = await db.select({ id: users.id, username: users.username, name: users.fullName, record: clinicEmployees }).from(users).leftJoin(clinicEmployees, eq(clinicEmployees.userId, users.id));
+    const known = await db
+      .select({
+        id: users.id, username: users.username, name: users.fullName, record: clinicEmployees,
+        // Two clinics that are kept separate may each have a Sari. Somebody on no staff list yet is where they may sign in.
+        here: sql<boolean>`case when ${clinicEmployees.userId} is not null then ${staffListedAt(branchId)} else ${whileSeparate(
+          sql`(exists (select 1 from ${branchUsers} b where b.user_id = ${users.id} and b.branch_id = ${branchId}) or (${branchId} = ${MAIN_BRANCH_ID} and not exists (select 1 from ${branchUsers} b where b.user_id = ${users.id})))`,
+          sql`true`,
+        )} end`,
+      })
+      .from(users).leftJoin(clinicEmployees, eq(clinicEmployees.userId, users.id));
     return async (tx, cells) => {
       const { first, last } = cells.names();
       const name = `${first} ${last}`.trim();
       if (!name) throw new ClinicError("name_required");
       const typed = cells.text("username") && normaliseUsername(cells.text("username")!);
-      const twin = (typed && known.find((u) => u.username === typed)) || known.find((u) => u.name.toLowerCase() === name.toLowerCase());
+      const twin = (typed && known.find((u) => u.username === typed)) || known.find((u) => u.here && u.name.toLowerCase() === name.toLowerCase());
       if (twin?.record && rule === "skip") return "skipped";
       const old = twin?.record;
       const details: EmployeeInput["details"] = {
@@ -359,7 +378,7 @@ const TAKE: Record<ImportKind, Taker> = {
         const made = await account(tx, { username, fullName: name });
         userId = made.userId;
         const row = await saveEmployee(tx, { userId, ...record }, actorId);
-        known.push({ id: userId, username, name, record: row });
+        known.push({ id: userId, username, name, record: row, here: true });
         outcome.accounts.push({ name, username, password: made.password });
         return "added";
       }
@@ -388,27 +407,27 @@ const heading = (field: string) => field.replace(/([A-Z])/gu, (c) => ` ${c.toLow
 const yes = (on: boolean) => (on ? "yes" : "no");
 const percentText = (bps: number) => (bps ? String(bps / 100) : null);
 
-const GIVE: Record<ImportKind, (tx: Database) => Promise<Array<Record<string, string | number | null>>>> = {
-  async clients(tx) {
-    const rows = await tx.select().from(clients).where(and(isNull(clients.mergedInto), isNull(clients.archivedAt))).orderBy(asc(clients.clientNumber));
+const GIVE: Record<ImportKind, (tx: Database, branchId: string) => Promise<Array<Record<string, string | number | null>>>> = {
+  async clients(tx, branchId) {
+    const rows = await tx.select().from(clients).where(and(isNull(clients.mergedInto), isNull(clients.archivedAt), listedAt(clients, branchId))).orderBy(asc(clients.clientNumber));
     return rows.map((c) => ({
       clientNumber: c.clientNumber, firstName: c.firstName, lastName: c.lastName, phone: c.phone, email: c.email, birthday: c.birthday, gender: c.gender, address: c.address, city: c.city, province: c.province,
       postalCode: c.postalCode, category: c.category, heardFrom: c.heardFrom, promoOptIn: yes(c.promoOptIn), serviceDiscount: percentText(c.serviceDiscountBps), productDiscount: percentText(c.productDiscountBps),
     }));
   },
-  async notes(tx) {
+  async notes(tx, branchId) {
     const rows = await tx
       .select({ clientNumber: clients.clientNumber, phone: clients.phone, body: clientNotes.body, day: sql<string>`to_char(${clientNotes.createdAt} at time zone ${sql.raw(`'${pharmacyTimezone().replace(/'/gu, "")}'`)}, 'YYYY-MM-DD')`, popup: clientNotes.popup })
       .from(clientNotes).innerJoin(clients, eq(clients.id, clientNotes.clientId))
-      .where(and(isNull(clientNotes.removedAt), isNull(clients.archivedAt))).orderBy(asc(clients.clientNumber), asc(clientNotes.createdAt));
+      .where(and(isNull(clientNotes.removedAt), isNull(clients.archivedAt), listedAt(clients, branchId))).orderBy(asc(clients.clientNumber), asc(clientNotes.createdAt));
     return rows.map((n) => ({ ...n, popup: yes(n.popup) }));
   },
-  async services(tx) {
-    const rows = await tx.select({ service: services, category: serviceCategories.name }).from(services).innerJoin(serviceCategories, eq(serviceCategories.id, services.categoryId)).where(isNull(services.archivedAt)).orderBy(asc(serviceCategories.name), asc(services.name));
+  async services(tx, branchId) {
+    const rows = await tx.select({ service: services, category: serviceCategories.name }).from(services).innerJoin(serviceCategories, eq(serviceCategories.id, services.categoryId)).where(and(isNull(services.archivedAt), listedAt(services, branchId))).orderBy(asc(serviceCategories.name), asc(services.name));
     return rows.map(({ service: s, category }) => ({ code: s.code, name: s.name, category, price: s.price, minutes: s.durationMinutes, description: s.clientDescription, taxable: yes(s.taxable), online: yes(s.onlineBookable) }));
   },
-  async employees(tx) {
-    const rows = await tx.select({ record: clinicEmployees, username: users.username, fullName: users.fullName }).from(clinicEmployees).innerJoin(users, eq(users.id, clinicEmployees.userId)).where(eq(clinicEmployees.active, true)).orderBy(asc(users.fullName));
+  async employees(tx, branchId) {
+    const rows = await tx.select({ record: clinicEmployees, username: users.username, fullName: users.fullName }).from(clinicEmployees).innerJoin(users, eq(users.id, clinicEmployees.userId)).where(and(eq(clinicEmployees.active, true), staffListedAt(branchId))).orderBy(asc(users.fullName));
     return rows.map(({ record: e, username, fullName }) => ({ username, fullName, title: e.title, phone: e.phone, email: e.email, address: e.address, birthday: e.birthday, hiredOn: e.hiredOn }));
   },
 };
@@ -417,8 +436,8 @@ const GIVE: Record<ImportKind, (tx: Database) => Promise<Array<Record<string, st
  * One list as a table this same screen can read back in. Every cell is text,
  * so a phone number keeps its plus and nothing a client typed becomes a formula.
  */
-export async function exportTable(tx: Database, kind: ImportKind): Promise<Table> {
-  const rows = await GIVE[kind](tx);
+export async function exportTable(tx: Database, kind: ImportKind, branchId: string = MAIN_BRANCH_ID): Promise<Table> {
+  const rows = await GIVE[kind](tx, branchId);
   const fields = importFields(kind).filter((f) => rows.some((r) => f in r));
   return { header: fields.map(heading), rows: rows.map((r) => fields.map((f) => (r[f] == null ? "" : String(r[f])))) };
 }

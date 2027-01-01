@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import { today } from "@/lib/format/date";
 import {
-  add, atClinic, average, bps, byStaff, clientName, count, dayOf, facts, money, NET_OF_TICKET, ofTicket, onShelf, rows, share, SOLD, text, total, unknown, within,
+  add, atClinic, average, bps, byStaff, clientName, count, dayOf, facts, money, NET_OF_TICKET, ofTicket, onList, onShelf, rows, share, SOLD, text, total, unknown, within,
   type Column, type ReportParams, type ReportResult,
 } from "./facts";
 
@@ -62,13 +62,13 @@ export async function servicesByCategoryDay(tx: Database, p: ReportParams): Prom
   };
 }
 
-export async function prepaidBalances(tx: Database): Promise<ReportResult> {
+export async function prepaidBalances(tx: Database, p: ReportParams): Promise<ReportResult> {
   const list = await rows<{ client: string; phone: string | null; package: string; name: string; since: string; bought: number; used: number; last: string | null }>(tx, sql`
     select ${clientName} as client, c.phone, k.name as package, i.service_name as name, ${dayOf(sql`k.created_at`)}::text as since, i.qty::int as bought,
       coalesce(u.used, 0)::int as used, u.last::text as last
     from clinic.client_package_items i join clinic.client_packages k on k.id = i.client_package_id join clinic.clients c on c.id = k.client_id
     left join lateral (select sum(x.qty) as used, max(${dayOf(sql`x.created_at`)}) as last from clinic.package_uses x where x.item_id = i.id) u on true
-    where k.voided_at is null and i.qty > coalesce(u.used, 0) order by 1, k.created_at, 4`);
+    where k.voided_at is null and ${onList("c", p)} and i.qty > coalesce(u.used, 0) order by 1, k.created_at, 4`);
   return {
     figures: [{ key: "left", value: add(list, (x) => x.bought - x.used), format: "int" }, { key: "clients", value: new Set(list.map((x) => `${x.client}|${x.phone}`)).size, format: "int" }],
     tables: [{
@@ -169,7 +169,7 @@ export async function suppliesUsed(tx: Database, p: ReportParams, showCost: bool
 export async function onlineIncome(tx: Database, p: ReportParams): Promise<ReportResult> {
   const list = await rows<{ day: string; number: string; client: string | null; services: number; products: number; net: number }>(tx, sql`
     select f.day::text as day, f.ticket_number as number, max(${clientName}) as client, ${total(sql`f.net`, sql`f.kind <> 'product'`)} as services, ${total(sql`f.net`, sql`f.kind = 'product'`)} as products, ${total(sql`f.net`)} as net
-    from ${facts(p)} f left join clinic.clients c on c.id = f.client_id where f.source = 'online' group by f.event, 1, 2 order by 1, 2`);
+    from ${facts(p)} f left join clinic.clients c on c.id = f.client_id where f.source = 'online' group by f.event, 1, 2, f.ticket_id order by 1, 2`);
   const [all] = await rows<{ net: number }>(tx, sql`select ${total(sql`f.net`)} as net from ${facts(p)} f`);
   const net = add(list, (x) => x.net);
   return {

@@ -4,6 +4,7 @@ import type { Database } from "@/db/client";
 import { clients, clinicEmployees, clinicImages, kiosks, serviceCategories, services } from "@/db/schema";
 import { addDay, instantAt } from "@/lib/attendance/schedule";
 import { allBranches } from "@/lib/branches/branches";
+import { clinicsSeparate, listedAt, listedIds } from "@/lib/branches/separate";
 import { pharmacyTimezone, today } from "@/lib/format/date";
 import { loadLimits, loadShifts, lockDay, servicesAt, shiftsAt, writeAppointment } from "./book";
 import { createClient, parseClient } from "./clients";
@@ -12,6 +13,7 @@ import { linkHash } from "./links";
 import { walkInNow, type OnlineChoice } from "./online";
 import { loadOptions } from "./options";
 import { normalisePhone } from "./phone";
+import { picturesOf } from "./pictures";
 import { arrive, visitsToday } from "./portal";
 import { saveWaitlist } from "./waitlist";
 
@@ -47,22 +49,25 @@ export async function kioskOf(tx: Database, token: string | undefined) {
 
 /** What can be asked for at the desk, and who is there to do it. */
 export async function kioskCatalogue(tx: Database, branchId: string) {
-  const { kiosk } = await loadOptions(tx);
+  const { kiosk } = await loadOptions(tx, branchId);
   const [doneHere, shiftOf] = [await servicesAt(tx, branchId), shiftsAt(await loadShifts(tx, [today()]), branchId)];
   const several = (await allBranches(tx)).length > 1;
+  // A clinic that started from a copy of the main one's settings may still hold its choice of categories. One that is on none of this clinic's own has not been made for it.
+  const picked = kiosk.categoryIds && [...(await listedIds(tx, serviceCategories, kiosk.categoryIds, branchId))];
+  const only = picked && (picked.length > 0 || !(await clinicsSeparate(tx))) ? picked : null;
   const [all, team, pictures] = await Promise.all([
     tx
       .select({ id: services.id, name: services.name, description: services.clientDescription, category: serviceCategories.name, categoryId: services.categoryId, price: services.price, minutes: services.durationMinutes })
       .from(services)
       .innerJoin(serviceCategories, eq(serviceCategories.id, services.categoryId))
-      .where(and(isNull(services.archivedAt), isNull(serviceCategories.archivedAt), eq(services.video, false), kiosk.categoryIds ? inArray(services.categoryId, kiosk.categoryIds) : undefined))
+      .where(and(isNull(services.archivedAt), isNull(serviceCategories.archivedAt), eq(services.video, false), only ? inArray(services.categoryId, only) : undefined))
       .orderBy(asc(serviceCategories.sortOrder), asc(serviceCategories.name), asc(services.sortOrder), asc(services.name)),
     tx
       .select({ id: clinicEmployees.userId, name: clinicEmployees.displayName, title: clinicEmployees.title })
       .from(clinicEmployees)
       .where(and(eq(clinicEmployees.active, true), eq(clinicEmployees.onBook, true), eq(clinicEmployees.onSite, true)))
       .orderBy(asc(clinicEmployees.sortOrder), asc(clinicEmployees.displayName)),
-    tx.select({ id: clinicImages.id, ownerId: clinicImages.ownerId, kind: clinicImages.kind }).from(clinicImages).where(and(inArray(clinicImages.kind, ["employee", "kiosk", "category"]), isNull(clinicImages.removedAt))).orderBy(desc(clinicImages.createdAt)),
+    tx.select({ id: clinicImages.id, ownerId: clinicImages.ownerId, kind: clinicImages.kind }).from(clinicImages).where(and(inArray(clinicImages.kind, ["employee", "kiosk", "category"]), picturesOf(branchId))).orderBy(desc(clinicImages.createdAt)),
   ]);
   const rows = all.filter((r) => doneHere(r.id));
   // With one clinic, whoever is off today is still shown; with several, only who is at this one.
@@ -104,18 +109,18 @@ export type WalkIn = {
   as: "book" | "waitlist";
 };
 
-async function walkInClient(tx: Database, input: WalkIn) {
-  const { kiosk } = await loadOptions(tx);
+async function walkInClient(tx: Database, branchId: string, input: WalkIn) {
+  const { kiosk } = await loadOptions(tx, branchId);
   const details = parseClient({ firstName: input.firstName, lastName: input.lastName, phone: input.phone, email: kiosk.email === "no" ? null : input.email });
   if (!details.phone) throw new ClinicError("phone_required");
   if (kiosk.email === "require" && !details.email) throw new ClinicError("email_required");
   const [known] = await tx
     .select({ id: clients.id, firstName: clients.firstName })
     .from(clients)
-    .where(and(eq(clients.phone, details.phone), isNull(clients.archivedAt)))
+    .where(and(eq(clients.phone, details.phone), isNull(clients.archivedAt), listedAt(clients, branchId)))
     .orderBy(asc(clients.createdAt))
     .then((rows) => rows.filter((r) => r.firstName.toLowerCase() === details.firstName.toLowerCase()));
-  return known?.id ?? (await createClient(tx, { firstName: details.firstName, lastName: details.lastName, phone: details.phone, email: details.email }, { actorId: null, allowDuplicate: true, source: "kiosk" })).id;
+  return known?.id ?? (await createClient(tx, { firstName: details.firstName, lastName: details.lastName, phone: details.phone, email: details.email }, { actorId: null, allowDuplicate: true, source: "kiosk", branchId })).id;
 }
 
 const choiceOf = (input: Pick<WalkIn, "serviceId" | "employeeId">): OnlineChoice[] => [{ serviceId: input.serviceId, employeeId: input.employeeId }];
@@ -136,14 +141,14 @@ export async function kioskWalkIn(tx: Database, branchId: string, input: WalkIn)
   if (!catalogue.services.some((s) => s.id === input.serviceId)) throw new ClinicError("service_not_found");
   if (input.employeeId && !catalogue.employees.some((e) => e.id === input.employeeId)) throw new ClinicError("employee_not_found");
   if (input.as === "waitlist") {
-    const clientId = await walkInClient(tx, input);
+    const clientId = await walkInClient(tx, branchId, input);
     const row = await saveWaitlist(tx, { branchId, clientId, serviceId: input.serviceId, employeeId: input.employeeId, times: [{ day: today(), from: null, to: null }], here: true }, null);
     return { as: "waitlist" as const, id: row.id, minute: null, employee: null };
   }
   await lockDay(tx, today());
   const found = await walkInNow(tx, branchId, choiceOf(input), catalogue.employees.map((e) => e.id));
   if (!found) throw new ClinicError("slot_taken");
-  const clientId = await walkInClient(tx, input);
+  const clientId = await walkInClient(tx, branchId, input);
   const saved = await writeAppointment(
     tx, { branchId, clientId, day: today(), lines: found.plan.map((l) => l.input) }, { day: today(), lines: found.plan }, { id: null }, null,
     { status: "scheduled", source: "kiosk" },

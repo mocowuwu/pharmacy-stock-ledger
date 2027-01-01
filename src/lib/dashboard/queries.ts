@@ -4,6 +4,7 @@ import { alerts, batches, items, returns, sales } from "@/db/schema";
 import { addDays, daysBetween } from "@/lib/format/date";
 import type { AlertRules, Thresholds } from "@/lib/alerts/rules";
 import { inScope, type BranchScope } from "@/lib/branches/branches";
+import { clinicsSeparate } from "@/lib/branches/separate";
 import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 
 /**
@@ -196,16 +197,18 @@ export type StockHealth = { items: number; out: number; low: number; healthy: nu
  * counts -- the shelf is no fuller for having been snoozed.
  *
  * Out of how many follows the alert job as well: the main shelf answers for the
- * whole catalogue, another clinic's for what it has ever kept.
+ * whole catalogue, another clinic's for what it has ever kept, and a separate
+ * clinic's for its own products.
  */
 export async function stockHealth(tx: Database, shelfId: string): Promise<StockHealth> {
+  const separate = await clinicsSeparate(tx);
   const [catalogue] = await tx
     .select({ items: sql<number>`count(*)::int` })
     .from(items)
     .where(
       and(
         eq(items.status, "active"),
-        sql`(${shelfId} = (select coalesce(m.stock_branch_id, m.id) from clinic.branches m where m.id = ${MAIN_BRANCH_ID}) or exists (select 1 from batches b where b.item_id = "items"."id" and b.branch_id = ${shelfId}))`,
+        sql`(${separate ? eq(items.branchId, shelfId) : sql`${shelfId} = (select coalesce(m.stock_branch_id, m.id) from clinic.branches m where m.id = ${MAIN_BRANCH_ID})`} or exists (select 1 from batches b where b.item_id = "items"."id" and b.branch_id = ${shelfId}))`,
       ),
     );
 

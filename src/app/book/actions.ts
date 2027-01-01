@@ -28,8 +28,8 @@ export async function sendBookingAction(input: {
 }) {
   return attempt(() => booking.sendBooking(input));
 }
-export async function openDoorAction(password: string) {
-  return attempt(() => booking.openDoor(password));
+export async function openDoorAction(password: string, clinic: string | null) {
+  return attempt(() => booking.openDoor(password, clinic));
 }
 
 /* ---- one visit */
@@ -64,14 +64,14 @@ export async function stopAction(token: string, stop: boolean) {
 }
 
 /* ---- accounts */
-export async function clientSignInAction(input: { who: string; password: string }) {
+export async function clientSignInAction(input: { clinic: string | null; who: string; password: string }) {
   return attempt(() => portal.clientSignIn(input));
 }
 export async function clientSignOutAction() {
   return attempt(() => portal.clientSignOut());
 }
-export async function accountLinkAction(email: string) {
-  return attempt(() => portal.askAccountLink(email));
+export async function accountLinkAction(email: string, clinic: string | null) {
+  return attempt(() => portal.askAccountLink(email, clinic));
 }
 export async function joinAction(token: string, password: string) {
   return attempt(() => portal.joinWithPassword(token, password));
@@ -84,8 +84,8 @@ export async function saveMyDetailsAction(input: Parameters<typeof portal.saveMy
 export async function orderGiftAction(input: Parameters<typeof shop.orderGift>[0]) {
   return attempt(() => shop.orderGift(input));
 }
-export async function giftBalanceAction(code: string) {
-  return attempt(() => shop.giftBalance(code));
+export async function giftBalanceAction(code: string, clinic: string | null) {
+  return attempt(() => shop.giftBalance(code, clinic));
 }
 
 /* ---- the tablet at the front desk */

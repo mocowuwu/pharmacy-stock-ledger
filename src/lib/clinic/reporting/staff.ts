@@ -7,7 +7,7 @@ import { loadShifts } from "../book";
 import { workedDays } from "../payroll";
 import type { PaidLine } from "../pay";
 import {
-  add, atClinic, average, bps, byStaff, clientName, count, dayOf, facts, money, rows, say, share, SOLD, text, total, tz, unknown, within,
+  add, atClinic, average, bps, byStaff, clientName, count, dayOf, facts, money, ofHome, ofRun, rows, say, share, SOLD, text, ticketNo, total, tz, unknown, within,
   type ReportParams, type ReportResult,
 } from "./facts";
 
@@ -174,9 +174,9 @@ export async function hoursWorked(tx: Database, p: ReportParams): Promise<Report
     from clinic.time_entries x
     where x.voided_at is null and x.out_at is not null and ${within(sql`x.in_at`, p)} and ${byStaff(sql`x.user_id`, p)} group by 1, 2`);
   const times = new Map(punched.map((x) => [`${x.id} ${x.day}`, x]));
-  const names = await rows<{ id: string; staff: string }>(tx, sql`select id, full_name as staff from public.users`);
+  const names = await rows<{ id: string; staff: string }>(tx, sql`select u.id, u.full_name as staff from public.users u where ${ofHome(sql`u.id`, p)}`);
   const nameOf = new Map(names.map((x) => [x.id, x.staff]));
-  const list = [...paid]
+  const list = [...paid].filter(([id]) => nameOf.has(id))
     .flatMap(([id, days]) => days.map((d) => {
       const at = d.source === "attendance" ? undefined : times.get(`${id} ${d.day}`);
       return { id, staff: nameOf.get(id) ?? "", day: d.day, minutes: d.minutes, source: d.source, first: at?.first ?? null, last: at?.last ?? null };
@@ -196,7 +196,7 @@ const clockHours = (minutes: number) => `${Math.floor(minutes / 60)}.${String(mi
 
 const tipRows = (tx: Database, p: ReportParams) =>
   rows<{ id: string; staff: string; day: string; number: string; client: string | null; kind: string; amount: number; settled: string | null }>(tx, sql`
-    select e.user_id as id, e.display_name as staff, ${dayOf(sql`t.closed_at`)}::text as day, t.ticket_number as number, ${clientName} as client, x.kind::text as kind, x.amount::float8 as amount,
+    select e.user_id as id, e.display_name as staff, ${dayOf(sql`t.closed_at`)}::text as day, ${ticketNo(p)} as number, ${clientName} as client, x.kind::text as kind, x.amount::float8 as amount,
       ${dayOf(sql`x.settled_at`)}::text as settled
     from clinic.ticket_tips x join clinic.tickets t on t.id = x.ticket_id join clinic.employees e on e.user_id = x.employee_id left join clinic.clients c on c.id = t.client_id
     where t.status = 'closed' and x.removed_at is null and ${within(sql`t.closed_at`, p)} and ${atClinic(sql`t.branch_id`, p)} and ${byStaff(sql`x.employee_id`, p)} order by 2, t.closed_at`);
@@ -216,7 +216,7 @@ export async function tipsClaimed(tx: Database, p: ReportParams): Promise<Report
 
 export async function returnsByEmployee(tx: Database, p: ReportParams): Promise<ReportResult> {
   const list = await rows<{ staff: string | null; day: string; number: string; ticket: string; client: string | null; kind: string; name: string; qty: number; amount: number; tender: string; tenderName: string | null; reason: string; by: string }>(tx, sql`
-    select e.display_name as staff, ${dayOf(sql`r.created_at`)}::text as day, r.refund_number as number, t.ticket_number as ticket, ${clientName} as client, l.kind::text as kind, l.name, r.qty::float8 as qty,
+    select e.display_name as staff, ${dayOf(sql`r.created_at`)}::text as day, r.refund_number as number, ${ticketNo(p)} as ticket, ${clientName} as client, l.kind::text as kind, l.name, r.qty::float8 as qty,
       r.amount::float8 as amount, r.tender::text as tender, r.tender_name as "tenderName", r.reason, u.full_name as by
     from clinic.refunds r join clinic.tickets t on t.id = r.ticket_id join clinic.ticket_lines l on l.id = r.line_id left join clinic.employees e on e.user_id = r.employee_id
       left join clinic.clients c on c.id = t.client_id join public.users u on u.id = r.created_by
@@ -238,7 +238,7 @@ export async function commissionDetails(tx: Database, p: ReportParams): Promise<
     select q.from_day::text as "from", q.to_day::text as "to", q.pay_day::text as pay, u.full_name as staff, l.wage::float8 as wage, l.fixed::float8 as fixed, l.service_sales::float8 as service, l.product_sales::float8 as product,
       l.commission::float8 as commission, l.bonus::float8 as bonus, l.tips::float8 as tips, l.total::float8 as total, l.detail
     from clinic.payroll_lines l join clinic.payrolls q on q.id = l.payroll_id join public.users u on u.id = l.user_id
-    where q.voided_at is null and q.pay_day between ${p.from}::date and ${p.to}::date and ${byStaff(sql`l.user_id`, p)} order by q.pay_day, 4`);
+    where q.voided_at is null and q.pay_day between ${p.from}::date and ${p.to}::date and ${byStaff(sql`l.user_id`, p)} and ${ofRun(p)} order by q.pay_day, 4`);
   return {
     figures: [{ key: "commission", value: add(list, (x) => x.commission + x.bonus), format: "money" }, { key: "paidOut", value: add(list, (x) => x.total), format: "money" }],
     tables: [

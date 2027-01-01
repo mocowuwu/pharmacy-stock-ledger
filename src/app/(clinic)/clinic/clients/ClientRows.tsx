@@ -25,7 +25,7 @@ export function ClientRows({ rows, total, mayMerge, children }: { rows: Row[]; t
         <span className="text-sm text-muted italic">{t("clinic.client.found")} <span className="tabular">{total}</span></span>
       </Strip>
       <div className="px-0 sm:px-6">
-        <Records
+        <Records sortable={false} find={false}
           columns={[{ label: t("clinic.client.firstName") }, { label: t("clinic.client.lastName"), wide: true }, { label: t("clinic.client.email") }, { label: t("clinic.client.phone") }, { label: t("clinic.client.lastVisitTitle") }]}
           empty={t("clinic.client.none")}
           rows={rows.map((r) => ({

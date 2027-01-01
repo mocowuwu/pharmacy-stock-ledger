@@ -31,8 +31,9 @@ async function atTheDesk() {
 }
 
 export async function deskPage() {
-  const clinic = await publicClinic();
-  const kiosk = clinic.on ? await kioskOf(clinic.db, (await cookies()).get(KIOSK_COOKIE)?.value) : null;
+  const { db, on } = await publicClinic();
+  const kiosk = on ? await kioskOf(db, (await cookies()).get(KIOSK_COOKIE)?.value) : null;
+  const clinic = await publicClinic(kiosk?.branchId);
   // With several clinics the tablet says which one it is standing in.
   const card = kiosk && (await branchCard(clinic.db, kiosk.branchId));
   return { name: clinic.name && clinicTitle(clinic.name, card?.branch), logo: clinic.logo, look: clinic.options.kiosk, catalogue: kiosk ? await kioskCatalogue(clinic.db, kiosk.branchId) : null };

@@ -34,7 +34,7 @@ export default async function CampaignsPage({ searchParams }: PageProps<"/clinic
         <FilterSelect name="status" label={t("common.status")} options={[{ value: "", label: t("clinic.list.allStatuses") }, ...CAMPAIGN_STATUSES.map((s) => ({ value: s, label: t(`clinic.campaign.status.${s}`) }))]} />
       </TitleBar>
       <div className="sm:px-6">
-        <Records
+        <Records find={false}
           columns={[{ label: t("common.name") }, { label: t("clinic.campaign.kindLabel") }, { label: t("clinic.campaign.channel") }, { label: t("common.date") }, { label: t("clinic.campaign.messages") }, { label: t("clinic.campaign.madeBy") }, { label: t("common.status") }]}
           rows={list.map((c) => ({
             key: c.id, href: `/clinic/campaigns/${c.id}`,

@@ -53,16 +53,16 @@ async function past(clientId: string, days: number) {
   return id;
 }
 const of = (kind: string, clientId?: string) => db.select().from(messages).where(and(eq(messages.kind, kind), clientId ? eq(messages.clientId, clientId) : undefined));
-const on = (change: Record<string, unknown>) => saveOptions(ex(), "messages", { from: 0, to: 1440, ...change } as never, c.ownerId);
+const on = (change: Record<string, unknown>) => saveOptions(ex(), "messages", { from: 0, to: 1440, ...change } as never, c.ownerId, MAIN_BRANCH_ID);
 const code = (run: Promise<unknown>) => run.then(() => "no refusal", (e: { code?: string }) => e.code);
 
 beforeAll(async () => {
   ({ db, close } = await createTestDb());
   c = await seedClinic(ex());
-  await loadSettings(ex());
+  await loadSettings(ex(), MAIN_BRANCH_ID);
   await db.insert(settings).values({ id: 1 }).onConflictDoNothing();
   await db.update(settings).set({ clinicEnabled: true, businessName: "Orchid", businessAddress: "Jl. Mawar 1", businessPhone: "0361 1", receiptLocale: "en", smtpHost: "mail.test", smtpFrom: "a@orchid.test", smtpUser: "a", smtpPassword: "x" }).where(eq(settings.id, 1));
-  await saveOptions(ex(), "site", { address: "https://orchid.test" } as never, c.ownerId);
+  await saveOptions(ex(), "site", { address: "https://orchid.test" } as never, c.ownerId, MAIN_BRANCH_ID);
   serviceId = (await c.service({ name: "Facial" })).id;
 });
 beforeEach(() => { posted.length = 0; broken = false; });
@@ -129,7 +129,7 @@ describe("appointment messages", () => {
     expect(await visitShape(ex(), id)).not.toBe(before);
   });
   it("tells the addresses in Settings about an online request", async () => {
-    await saveOptions(ex(), "site", { address: "https://orchid.test", staffAddress: "https://staff.test", notifyTo: ["desk@orchid.test"], approveByEmail: true } as never, c.ownerId);
+    await saveOptions(ex(), "site", { address: "https://orchid.test", staffAddress: "https://staff.test", notifyTo: ["desk@orchid.test"], approveByEmail: true } as never, c.ownerId, MAIN_BRANCH_ID);
     const id = await visit(await person("Ask"));
     await db.update(tickets).set({ status: "requested" }).where(eq(tickets.id, id));
     await inTx((tx) => queueRequest(tx, id));
@@ -241,7 +241,7 @@ describe("campaigns", () => {
     const left = await person("Left", { unsubscribedAt: new Date() });
     const blank = await person("Blank", { email: null });
     const ids = [yes, never, left, blank];
-    const found = await recipients(ex(), { ids }, "email");
+    const found = await recipients(ex(), { ids }, "email", MAIN_BRANCH_ID);
     expect(Object.fromEntries(found.map((r) => [r.id, r.reason]))).toEqual({ [yes]: null, [never]: "no_opt_in", [left]: "unsubscribed", [blank]: "no_email" });
     const id = await run({ audience: { ids } });
     expect(await to(id)).toEqual([yes]);
@@ -257,7 +257,7 @@ describe("campaigns", () => {
     await past(old, 100);
     await past(fresh, 5);
     const ids = [old, fresh, none];
-    const who = async (a: object) => (await recipients(ex(), { ids, ...a }, "email")).map((r) => r.id);
+    const who = async (a: object) => (await recipients(ex(), { ids, ...a }, "email", MAIN_BRANCH_ID)).map((r) => r.id);
     expect(await who({ visitedWithinDays: 30 })).toEqual([fresh]);
     expect(await who({ notVisitedForDays: 30 })).toEqual([old]);
     expect(await who({ serviceIds: [serviceId] })).toHaveLength(2);
@@ -316,7 +316,7 @@ describe("campaigns", () => {
 
 describe("review requests", () => {
   it("asks some days after a paid visit, and never the same person too often", async () => {
-    await saveOptions(ex(), "reviews", { enabled: true, afterDays: 2, everyDays: 90 } as never, c.ownerId);
+    await saveOptions(ex(), "reviews", { enabled: true, afterDays: 2, everyDays: 90 } as never, c.ownerId, MAIN_BRANCH_ID);
     const who = await person("Rate", { remindBy: "email" });
     await past(who, 4);
     await past(who, 3);

@@ -34,7 +34,7 @@ export default async function FormResponsesPage({ searchParams }: PageProps<"/cl
         <RangeFilter {...range} options={PRESETS.map((p) => ({ value: p, label: t(`reports.preset.${p}`) }))} />
       </TitleBar>
       <div className="sm:px-6">
-        <Records
+        <Records find={false}
           columns={[{ label: t("clinic.nav.clients") }, { label: t("clinic.form.one") }, { label: t("clinic.form.downloadFiles") }, { label: t("common.date") }, { label: t("clinic.form.by") }]}
           rows={rows.map((r) => ({
             key: r.id, href: `/clinic/forms/responses/${r.id}`,

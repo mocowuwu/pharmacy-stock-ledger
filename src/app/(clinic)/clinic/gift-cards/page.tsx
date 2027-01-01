@@ -36,7 +36,7 @@ export default async function GiftCardsPage({ searchParams }: PageProps<"/clinic
         <FilterSelect name="show" label={t("common.status")} usual="outstanding" options={[...GIFT_CARD_STATES.map((s) => ({ value: s as string, label: t(`clinic.giftCard.state.${s}`) })), { value: "all", label: t("clinic.giftCard.everyState") }]} />
       </TitleBar>
       <div className="sm:px-6">
-        <Records
+        <Records find={false}
           columns={[{ label: t("clinic.giftCard.code") }, { label: t("clinic.giftCard.type") }, { label: t("clinic.giftCard.balance"), end: true }, { label: t("clinic.giftCard.expiration") }, { label: t("common.status") }, { label: t("clinic.giftCard.lastUsedOn") }, { label: t("clinic.giftCard.lastClient") }]}
           rows={cards.map((c) => ({
             key: c.id, href: `/clinic/gift-cards/${c.id}`, faint: c.state === "off",

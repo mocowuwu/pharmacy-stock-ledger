@@ -9,26 +9,35 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import { drugClass, dosageForm, itemStatus } from "./enums";
+import { branchId } from "./branches";
 import { money, qty, ts } from "./columns";
 import { users } from "./users";
 
+/**
+ * `branch_id` on the tables here is the clinic whose list a record is on. It
+ * matters only while the clinics are kept separate (`src/lib/branches/separate.ts`);
+ * the rest of the time there is one list. Names and codes are unique per clinic
+ * because two clinics that were never one business have both used "001".
+ */
 export const categories = pgTable(
   "categories",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    branchId: branchId(),
     // Category names are data the owner types, not UI copy, so they are stored
     // exactly as entered and never translated.
     name: text("name").notNull(),
     sortOrder: integer("sort_order").notNull().default(0),
     createdAt: ts("created_at").notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("categories_name_lower_idx").on(sql`lower(${t.name})`)],
+  (t) => [uniqueIndex("categories_name_lower_idx").on(t.branchId, sql`lower(${t.name})`)],
 );
 
 export const suppliers = pgTable(
   "suppliers",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    branchId: branchId(),
     name: text("name").notNull(),
     contactPerson: text("contact_person"),
     phone: text("phone"),
@@ -45,7 +54,7 @@ export const suppliers = pgTable(
     isActive: boolean("is_active").notNull().default(true),
     createdAt: ts("created_at").notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("suppliers_name_lower_idx").on(sql`lower(${t.name})`)],
+  (t) => [uniqueIndex("suppliers_name_lower_idx").on(t.branchId, sql`lower(${t.name})`)],
 );
 
 /**
@@ -57,6 +66,7 @@ export const items = pgTable(
   "items",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    branchId: branchId(),
     code: text("code").notNull(),
 
     genericName: text("generic_name").notNull(),
@@ -93,7 +103,7 @@ export const items = pgTable(
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },
   (t) => [
-    uniqueIndex("items_code_lower_idx").on(sql`lower(${t.code})`),
+    uniqueIndex("items_code_lower_idx").on(t.branchId, sql`lower(${t.code})`),
     index("items_generic_name_idx").on(t.genericName),
     index("items_brand_name_idx").on(t.brandName),
     index("items_status_idx").on(t.status),
@@ -113,6 +123,8 @@ export const itemBarcodes = pgTable(
   "item_barcodes",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    /** Always its item's, kept here so one box may be on two clinics' lists. */
+    branchId: branchId(),
     itemId: uuid("item_id")
       .notNull()
       .references(() => items.id, { onDelete: "cascade" }),
@@ -123,7 +135,7 @@ export const itemBarcodes = pgTable(
     createdAt: ts("created_at").notNull().defaultNow(),
   },
   (t) => [
-    uniqueIndex("item_barcodes_barcode_idx").on(t.barcode),
+    uniqueIndex("item_barcodes_barcode_idx").on(t.barcode, t.branchId),
     index("item_barcodes_item_idx").on(t.itemId),
   ],
 );

@@ -3,6 +3,7 @@ import "server-only";
 import { and, asc, eq } from "drizzle-orm";
 import { categories, clinicEmployees, reportFavorites, serviceCategories } from "@/db/schema";
 import { branchCard } from "@/lib/branches/branches";
+import { clinicsSeparate, listedAt, staffListedAt, type Listed } from "@/lib/branches/separate";
 import { can } from "@/lib/auth/permissions";
 import type { ActiveSession } from "@/lib/auth/session";
 import { loadOptions, readOptions } from "@/lib/clinic/options";
@@ -46,20 +47,21 @@ export async function openReport(key: string, query: Query) {
   const pick = (name: "employee" | "category", on: boolean) => { const id = query(name); return on && id && isUuid(id) ? id : null; };
   // The clinic that is open, another they may open, or all of theirs.
   const { clinic, ...scope } = reportScope(session, query("clinic"));
+  const shared = entry.shared && !(await clinicsSeparate(db));
   const params: ReportParams = {
     from, to,
     // Their own totals are always theirs, whatever the address says.
     employeeId: key === "my_totals" ? session.user.id : pick("employee", entry.filters.includes("employee")),
     categoryId: pick("category", entry.filters.includes("category") || entry.filters.includes("itemCategory")),
-    scope: entry.shared ? undefined : scope,
+    scope: shared ? undefined : scope,
   };
   const result = await RUN[key](db, params, { cost: can(session.grant, "reports.financial") });
   const several = session.branches.length > 1;
-  const one = several && !entry.shared && clinic !== ALL_CLINICS;
+  const one = several && !shared && clinic !== ALL_CLINICS;
   return {
     key, entry, params, preset, result,
     /** Which clinic it is about; null while there is only one. "all" is every one of theirs. */
-    clinic: several ? (entry.shared ? ALL_CLINICS : clinic) : null,
+    clinic: several ? (shared ? ALL_CLINICS : clinic) : null,
     /** Its name, for the head of the page and the file. Blank for all of them. */
     clinicName: one ? (session.branches.find((b) => b.id === clinic)?.name ?? "") : "",
     /** Its address, for the letterhead. */
@@ -68,15 +70,19 @@ export async function openReport(key: string, query: Query) {
 }
 
 /** What a report can be narrowed by, and whether it is starred. */
-export async function reportChoices(key: ClinicReportKey) {
+export async function reportChoices(key: ClinicReportKey, clinic?: string | null) {
   const { session, db } = await clinicRead("clinic.view");
-  const { filters, shared } = reportEntry(key);
+  const { filters, ...entry } = reportEntry(key);
+  const shared = entry.shared && !(await clinicsSeparate(db));
+  // The people and headings of the clinics the report is about.
+  const about = reportScope(session, clinic).branches;
+  const listed = (table: Listed) => (about ? listedAt(table, about) : undefined);
   const has = (filter: (typeof filters)[number]) => filters.includes(filter);
   const [employees, groups, star] = await Promise.all([
-    has("employee") ? db.select({ id: clinicEmployees.userId, name: clinicEmployees.displayName }).from(clinicEmployees).orderBy(asc(clinicEmployees.sortOrder), asc(clinicEmployees.displayName)) : [],
+    has("employee") ? db.select({ id: clinicEmployees.userId, name: clinicEmployees.displayName }).from(clinicEmployees).where(about ? staffListedAt(about) : undefined).orderBy(asc(clinicEmployees.sortOrder), asc(clinicEmployees.displayName)) : [],
     has("category")
-      ? db.select({ id: serviceCategories.id, name: serviceCategories.name }).from(serviceCategories).orderBy(asc(serviceCategories.sortOrder), asc(serviceCategories.name))
-      : has("itemCategory") ? db.select({ id: categories.id, name: categories.name }).from(categories).orderBy(asc(categories.name)) : [],
+      ? db.select({ id: serviceCategories.id, name: serviceCategories.name }).from(serviceCategories).where(listed(serviceCategories)).orderBy(asc(serviceCategories.sortOrder), asc(serviceCategories.name))
+      : has("itemCategory") ? db.select({ id: categories.id, name: categories.name }).from(categories).where(listed(categories)).orderBy(asc(categories.name)) : [],
     db.select().from(reportFavorites).where(and(eq(reportFavorites.userId, session.user.id), eq(reportFavorites.report, key))),
   ]);
   return { employees, categories: groups, clinics: !shared && session.branches.length > 1 ? session.branches.map(({ id, name }) => ({ id, name })) : [], starred: star.length > 0 };
@@ -99,6 +105,6 @@ export async function clinicDashboard(range: { from: string; to: string }, clini
   const { clinic: chosen, ...scope } = reportScope(session, clinic);
   // A goal is one clinic's; several added together have none.
   const everywhere = session.branches.length > 1 && chosen === ALL_CLINICS;
-  const [data, options, may] = await Promise.all([dashboard(db, { ...range, scope }), loadOptions(db), allowed(db, session)]);
+  const [data, options, may] = await Promise.all([dashboard(db, { ...range, scope }), loadOptions(db, everywhere ? session.branch.id : chosen), allowed(db, session)]);
   return { ...data, clinic: session.branches.length > 1 ? chosen : null, leaders: may("performance") ? data.leaders : null, goals: everywhere ? NO_GOALS : options.goals, mayGoals: can(session.grant, "clinic.manage") };
 }

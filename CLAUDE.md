@@ -27,6 +27,9 @@ relax one without saying so explicitly.
   transactions do identically; the unique index then refuses the loser, and the
   cashier sees an opaque database error instead of a receipt. The advisory lock
   makes that a queue. Take it as late as possible, immediately before the insert.
+  Ask `seriesAt(column, clinic)` in the read: one series for the business, or one
+  for each clinic while they are kept separate. The unique indexes are on the
+  number *and* its clinic, so a number alone names a document only inside one.
 - **The name, description and timezone are the owner's, not the code's.** The
   sidebar, the sign-in screen and the receipt read `settings.businessName` and
   fall back to the i18n string only when it is blank. The timezone is any IANA
@@ -384,6 +387,14 @@ relax one without saying so explicitly.
   renewed at the desk. Payroll works out what is owed and pays nobody; a run is
   never edited, only voided and worked out again, and only the latest one. A
   time entry is voided and replaced, never rewritten.
+- **An Orchid backup is read, never restored.** `src/lib/clinic/orchid/` decodes
+  the SQL Server pages in the zip itself (verified against Orchid 9.0.2 only; a
+  table whose rows do not add up is refused). Settings → Import brings clients,
+  services, products, staff and past *product* sales; running it again adds
+  nothing. It creates no stock, writes no balance or prepaid visit (those are a
+  list to check), never asks for password or card columns, and brings products in
+  as `consumable` because Orchid records no drug class. A real backup is patient
+  data: never commit one; `ORCHID_BACKUP=<zip> npm test` tests against it.
 - **Checkout takes its locks in one order**: tickets (sorted), clients (sorted),
   gift cards, packages, memberships, supplies, batches, then the pharmacy's sale
   number. Group checkout closes several tickets in that same order; a new lock
@@ -391,11 +402,55 @@ relax one without saying so explicitly.
 - **Several clinics are one business in one database.** Clients, services, the
   catalogue, prices, item minimums, suppliers, gift cards, packages, memberships,
   points, balances, payroll, settings, the timezone and every number series are
-  shared. What *happened* belongs to a clinic: tickets, the waitlist, rooms,
+  shared, until the owner keeps the clinics separate (the next rule). What *happened* belongs to a clinic: tickets, the waitlist, rooms,
   closed days, the drawer, expenses, purchase orders, sales, returns, counts,
   panel entries, history, kiosks and phones each carry `branch_id`. The rules are
   in `src/lib/branches/`, the permission side in `src/lib/dal/branches.ts`. With
   one clinic every screen looks as it did before there could be two.
+- **Clinics can be kept separate: each then runs on its own.** The owner's words
+  for it: independent, except where the owner does not want it. It is a switch
+  over how lists are read, not a second copy of the records. `settings.clinics_separate` (the owner's, on
+  Settings, Locations; off by default) decides; `src/lib/branches/separate.ts`
+  holds the one rule. Clients, services and their categories, packages,
+  memberships, promotions, rewards, forms, gift cards, campaigns, service taxes,
+  commission profiles, products, product categories, barcodes and suppliers each carry the clinic that made them
+  (`branch_id`), written whichever way the switch stands. Off, nobody reads it.
+  On, every list is `listedAt(table, clinic)` and every record opened by its id
+  is checked with `known` / `assertKnown` in the DAL. **A new query on one of
+  those tables must say one or the other, and a new insert must be given the
+  clinic that is open**: a library function left to its default writes to the
+  main one. `tests/clinics-separate.test.ts` makes one of everything at the
+  second clinic to catch that.
+  What both clinics had used by the day of the switch stays on both lists
+  (`shared_records`): splitting a patient or a product in two would rewrite a
+  history or the ledger. Turning it back deletes and merges nothing, so a code
+  may then stand on two records; lookups take the clinic's own first
+  (`ownFirst`), and a record may always be saved with the code it already has.
+  Codes, names, numbers and barcodes are unique per clinic in the database, and
+  across the shared list in code while there is one; a gift card's code is
+  unique in the whole business. Separating is refused while a shelf is shared or
+  a transfer is on its way, and while it is on neither can be started. Each
+  shelf's alerts then answer for its own clinic's products.
+- **While separate, each clinic also has its own numbers, settings, website and
+  payroll.** `clinic.settings` is a row per clinic (`settingsOf`): the main one's
+  holds for everybody while they are one, the others start as a copy of it with
+  their website unpublished (`startSettings`) and keep their row for next time.
+  So `loadSettings`, `loadOptions`, `saveOptions`, `mailSetup` and `taxesOf` are
+  always told which clinic is asking: the ticket's, else the client's, else the
+  open one. Logos, gallery and card designs go with the settings (`picturesOf`).
+  A public page is for the clinic its address names (`?clinic=`, written with
+  `clinicPath`, read by `publicClinic(wanted)`), and a link in a message is for
+  the clinic that sent it (`clinicOfLink`). A payroll run carries its clinic, or
+  none when it paid everybody: hours and fixed pay follow the person's usual
+  clinic, commission and tips the ticket's, and a run for everybody can be read
+  but not changed from one of them. A visit moved to another clinic takes a new
+  number there, and its history says the old one. What stays the business's:
+  accounts and access levels, PPN, the mailbox, the timezone, the pharmacy's
+  alert rules and module switches, the receipt's footer and language.
+- **A file or an Orchid backup goes into the clinic that is open**, and is
+  compared only with what is on that clinic's lists, so two clinics' backups may
+  use the same numbers, codes and staff names without touching each other. The
+  same file of past sales may be brought in once at each separate clinic.
 - **The open clinic lives on the session** (`sessions.branch_id`), never in the
   address or the browser. Two rules hold in all DAL code: a *list* is of the
   clinic that is open; *one record by its id* may be read or acted on in any
@@ -430,14 +485,22 @@ relax one without saying so explicitly.
 - **A person works at one clinic a day.** `clinic_shifts` names the clinic of each
   weekday and each odd day; the other clinics' books say where they are, and two
   bookings for one person clash whichever clinics they are in. Payroll is the
-  business's; a clinic's profit report counts the wages of those whose usual
-  clinic it is, and says so.
+  business's unless the clinics are kept separate; a clinic's profit report counts
+  its own runs, and of a run for everybody the wages of those whose usual clinic
+  it is, and says so.
 - **Attendance's clinics are a separate list** (`attendance_clinics`): a perimeter
   and a week for the Confi-D app, not a book, a shelf or a till. Each may name
   the location it is (`branch_id`).
 - **An attendance account may be somebody on the staff list**
-  (`attendance_profiles.employee_id`). It stays an attendee with no permission;
-  for a linked person the shift is the clinic schedule, not the attendance week.
+  (`attendance_profiles.employee_id`), and from the start is one: creating an
+  account makes the staff record (or takes the one chosen), and migration 0022
+  did the same for older accounts. It stays an attendee with no permission;
+  for a linked person the shift is the clinic schedule, not the attendance week. An
+  account left unconnected (unlinked by hand, a name a staff member already has,
+  an overnight week) is connected from the locations list, its settings or the
+  staff member's page. A matching name is only suggested (`suggestStaff`): a
+  link to *another* record decides pay, so it is never made without somebody
+  pressing the button.
 - **An hour is paid once** (`src/lib/clinic/hours.ts`), a day at a time: hours a
   manager wrote into the time clock, else attendance (regular plus approved
   overtime, even when that is nothing), else the person's own clock. Payroll,
@@ -555,6 +618,17 @@ steps as numbered keys (`"1"`, `"2"`...) because the catalogues are trees of
 strings. When a screen's behaviour changes, change its guide too -- a guide
 that describes the old till is worse than none.
 
+**A page is small, because the server is a Chromebook.** The translations reach
+the browser as a script it fetches once (`src/i18n/browser/Words.tsx`), never as
+a prop: `NextIntlClientProvider` in a layout wrote 365 KB into every page and
+every save (`tests/page-weight.test.ts`). `change()` already brings the fresh
+page back with the answer, so no `router.refresh()` after it. Links in menus and
+lists are `prefetch={false}`: no screen has a `loading.tsx`, so a prefetch draws
+nothing early and still costs the server a request per row. The settings row is
+read through `settingsRow` and the clinic's through `loadSettings`, both once per
+render. A job that touches many rows does it in one statement, as `runAlertJob`
+does.
+
 **Every literal message key exists.** `tests/message-keys.test.ts` scans `src`
 for `t("a.b.c")` and fails on any key that is not text in both catalogues; a
 missing key renders as its own name on screen. It cannot see keys built at run
@@ -621,7 +695,9 @@ only, set in DM Sans, with a white top bar of icons over labels
 `TitleBar` with tabs, a `Strip` (blue button first, then grey search and
 filters) and `Records`; one thing is a `RecordBar` with a close cross over
 centred `Panel`s and a `SaveBar`; checkout and the form builder number their
-steps in the bar. A row that needs one or two fields opens a small `Dialog`
+steps in the bar. `Records` sorts and finds by the words on screen; a list that arrives a page
+at a time passes `sortable={false}` and sorts in its query, and a screen with
+its own `SearchBox` passes `find={false}`. A row that needs one or two fields opens a small `Dialog`
 where it was pressed; the large appointment window keeps its button in the dark
 bar at the top. Settings and Products each have a side menu (`_ui/SideMenu.tsx`): Settings one
 subject per page, Products its lists, in the route group `clinic/(stock)`. A list
@@ -646,6 +722,7 @@ Attendance stays an area of its own and is linked, not rebuilt.
 
 **Clinic options are one JSON column with a default for every field**
 (`src/lib/clinic/options.ts`): a section that does not parse falls back alone.
+There is a row of them per clinic, read through `settingsOf`.
 Report choices change nothing until Run Report is pressed.
 
 **A paper names its clinic through `paperOf(branchId)`**, a report through

@@ -1,7 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import {
-  add, atClinic, average, bps, byStaff, clientName, count, dayOf, facts, money, rows, say, share, SOLD, text, ofTicket, ticketOfStaff, total, unknown, within,
+  add, atClinic, average, bps, byStaff, clientName, count, dayOf, facts, money, rows, say, share, SOLD, text, ofTicket, onList, ticketNo, ticketOfStaff, total, unknown, within,
   type Cell, type ReportParams, type ReportResult, type ReportTable,
 } from "./facts";
 
@@ -69,7 +69,7 @@ export async function salesTotalsReport(tx: Database, p: ReportParams): Promise<
     rows<{ day: string; number: string; client: string | null; services: number; products: number; discount: number; ppn: number; net: number; back: boolean }>(tx, sql`
       select f.day::text as day, f.ticket_number as number, max(${clientName}) as client, ${total(sql`f.net`, sql`f.kind <> 'product'`)} as services,
         ${total(sql`f.net`, sql`f.kind = 'product'`)} as products, ${total(sql`f.discount`)} as discount, ${total(sql`f.ppn`)} as ppn, ${total(sql`f.net`)} as net, f.event = 'refund' as back
-      from ${facts(p)} f left join clinic.clients c on c.id = f.client_id group by f.event, f.day, f.ticket_number order by 1, 2, 9`),
+      from ${facts(p)} f left join clinic.clients c on c.id = f.client_id group by f.event, f.day, f.ticket_id, f.ticket_number order by 1, 2, 9`),
     rows<{ name: string | null; services: number; products: number; net: number }>(tx, sql`
       select e.display_name as name, ${total(sql`f.net`, sql`f.kind <> 'product'`)} as services, ${total(sql`f.net`, sql`f.kind = 'product'`)} as products, ${total(sql`f.net`)} as net
       from ${facts(p)} f left join clinic.employees e on e.user_id = f.employee_id group by e.user_id, e.display_name order by 4 desc, 1`),
@@ -185,7 +185,7 @@ export async function byPlace(tx: Database, p: ReportParams, place: "city" | "po
 }
 
 /** What an open ticket would come to, and what has been paid on it. */
-const OPEN = sql`(select t.id, t.ticket_number, t.status::text as status, t.starts_at, t.created_at, t.client_id,
+const openOnes = (p: ReportParams) => sql`(select t.id, ${ticketNo(p)} as ticket_number, t.status::text as status, t.starts_at, t.created_at, t.client_id,
     coalesce((select sum(l.qty * l.unit_price - l.discount) from clinic.ticket_lines l where l.ticket_id = t.id), 0) as estimate,
     coalesce((select sum(y.amount) from clinic.ticket_payments y where y.ticket_id = t.id), 0) as paid,
     (select string_agg(l.name, ', ' order by l.sort_order) from clinic.ticket_lines l where l.ticket_id = t.id and l.kind <> 'credit') as names,
@@ -196,7 +196,7 @@ export async function openTickets(tx: Database, p: ReportParams): Promise<Report
   const list = await rows<{ day: string; number: string; status: string; client: string | null; staff: string | null; names: string | null; estimate: number; paid: number }>(tx, sql`
     select ${dayOf(sql`coalesce(o.starts_at, o.created_at)`)}::text as day, o.ticket_number as number, o.status, ${clientName} as client, o.staff, o.names,
       o.estimate::float8 as estimate, o.paid::float8 as paid
-    from ${OPEN} o left join clinic.clients c on c.id = o.client_id where ${ticketOfStaff(sql`o.id`, p)} order by coalesce(o.starts_at, o.created_at), 2`);
+    from ${openOnes(p)} o left join clinic.clients c on c.id = o.client_id where ${ticketOfStaff(sql`o.id`, p)} order by coalesce(o.starts_at, o.created_at), 2`);
   return {
     figures: [
       { key: "tickets", value: list.length, format: "int" }, { key: "estimate", value: add(list, (x) => x.estimate), format: "money" },
@@ -215,7 +215,7 @@ export async function forecast(tx: Database, p: ReportParams): Promise<ReportRes
     salesBy(tx, p, "day"),
     rows<{ day: string; tickets: number; estimate: number }>(tx, sql`
       select ${dayOf(sql`o.starts_at`)}::text as day, count(*)::int as tickets, sum(o.estimate)::float8 as estimate
-      from ${OPEN} o where ${within(sql`o.starts_at`, p)} and ${ticketOfStaff(sql`o.id`, p)} group by 1`),
+      from ${openOnes(p)} o where ${within(sql`o.starts_at`, p)} and ${ticketOfStaff(sql`o.id`, p)} group by 1`),
   ]);
   const days = [...new Set([...closed.map((x) => String(x.at)), ...open.map((x) => x.day)])].sort();
   const list = days.map((day) => {
@@ -317,7 +317,7 @@ export async function ticketReferralsReport(tx: Database, p: ReportParams): Prom
 
 export async function deposits(tx: Database, p: ReportParams): Promise<ReportResult> {
   const list = await rows<{ day: string; number: string; client: string | null; visit: string | null; status: string; tender: string; name: string | null; amount: number }>(tx, sql`
-    select ${dayOf(sql`y.created_at`)}::text as day, t.ticket_number as number, ${clientName} as client, ${dayOf(sql`t.starts_at`)}::text as visit, t.status::text as status,
+    select ${dayOf(sql`y.created_at`)}::text as day, ${ticketNo(p)} as number, ${clientName} as client, ${dayOf(sql`t.starts_at`)}::text as visit, t.status::text as status,
       y.tender::text as tender, y.tender_name as name, y.amount::float8 as amount
     from clinic.ticket_payments y join clinic.tickets t on t.id = y.ticket_id left join clinic.clients c on c.id = t.client_id
     where y.kind = 'deposit' and ${within(sql`y.created_at`, p)} and ${atClinic(sql`t.branch_id`, p)} order by y.created_at`);
@@ -337,15 +337,15 @@ export async function membershipValue(tx: Database, p: ReportParams): Promise<Re
     select ${clientName} as client, m.name, m.started_on::text as since, m.ended_on::text as ended,
       coalesce((select sum(l.qty * l.unit_price - l.discount) from clinic.membership_periods q join clinic.tickets t on t.id = q.ticket_id
         join clinic.ticket_lines l on l.ticket_id = t.id and l.kind = 'membership' and (l.membership_id = m.id or l.membership_plan_id = m.plan_id)
-        where q.membership_id = m.id and q.voided_at is null and t.status = 'closed' and ${within(sql`t.closed_at`, p)}), 0)::float8 as paid,
+        where q.membership_id = m.id and q.voided_at is null and t.status = 'closed' and ${atClinic(sql`t.branch_id`, p)} and ${within(sql`t.closed_at`, p)}), 0)::float8 as paid,
       coalesce(u.visits, 0)::int as visits, coalesce(u.worth, 0)::float8 as worth,
       coalesce((select sum(d.amount) from clinic.ticket_discounts d join clinic.tickets t on t.id = d.ticket_id
-        where d.kind = 'membership' and t.client_id = m.client_id and t.status = 'closed' and ${within(sql`t.closed_at`, p)}), 0)::float8 as discount
+        where d.kind = 'membership' and t.client_id = m.client_id and t.status = 'closed' and ${atClinic(sql`t.branch_id`, p)} and ${within(sql`t.closed_at`, p)}), 0)::float8 as discount
     from clinic.memberships m join clinic.clients c on c.id = m.client_id
     left join lateral (select sum(x.qty) as visits, sum(x.qty * s.price) as worth from clinic.membership_uses x
       join clinic.membership_periods q on q.id = x.period_id join clinic.services s on s.id = x.service_id
       where q.membership_id = m.id and ${within(sql`x.created_at`, p)}) u on true
-    where m.started_on <= ${p.to}::date and (m.ended_on is null or m.ended_on >= ${p.from}::date) order by 2, 1`);
+    where ${onList("c", p)} and m.started_on <= ${p.to}::date and (m.ended_on is null or m.ended_on >= ${p.from}::date) order by 2, 1`);
   const paid = add(list, (x) => x.paid);
   const used = add(list, (x) => x.worth + x.discount);
   return {
@@ -380,7 +380,7 @@ export async function packageSales(tx: Database, p: ReportParams): Promise<Repor
 
 export async function endedTickets(tx: Database, p: ReportParams): Promise<ReportResult> {
   const list = await rows<{ day: string; number: string; status: string; visit: string | null; client: string | null; names: string | null; amount: number; reason: string | null; by: string | null }>(tx, sql`
-    select ${dayOf(sql`t.ended_at`)}::text as day, t.ticket_number as number, t.status::text as status, ${dayOf(sql`t.starts_at`)}::text as visit, ${clientName} as client,
+    select ${dayOf(sql`t.ended_at`)}::text as day, ${ticketNo(p)} as number, t.status::text as status, ${dayOf(sql`t.starts_at`)}::text as visit, ${clientName} as client,
       (select string_agg(l.name, ', ' order by l.sort_order) from clinic.ticket_lines l where l.ticket_id = t.id and l.kind <> 'credit') as names,
       coalesce(t.total, (select sum(l.qty * l.unit_price - l.discount) from clinic.ticket_lines l where l.ticket_id = t.id), 0)::float8 as amount, t.end_reason as reason, u.full_name as by
     from clinic.tickets t left join clinic.clients c on c.id = t.client_id left join public.users u on u.id = t.ended_by

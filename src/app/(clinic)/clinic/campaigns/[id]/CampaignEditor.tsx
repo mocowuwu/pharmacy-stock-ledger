@@ -47,11 +47,11 @@ export function CampaignEditor({ id, initial, presets, samples, choices, earlier
   useEffect(() => {
     let live = true;
     const timer = setTimeout(async () => {
-      const result = await previewAudienceAction(audience, channel);
+      const result = await previewAudienceAction(audience, channel, id);
       if (live && result.ok) setFound(result.data);
     }, 350);
     return () => { live = false; clearTimeout(timer); };
-  }, [audience, channel]);
+  }, [audience, channel, id]);
 
   // Changing the kind changes the words, unless somebody has already written their own.
   const setKind = (kind: CampaignKind) => {

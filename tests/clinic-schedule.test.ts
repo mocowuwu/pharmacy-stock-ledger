@@ -30,7 +30,7 @@ const freshDay = () => addDays(today(), next++);
 beforeAll(async () => {
   ({ db, close } = await createTestDb());
   c = await seedClinic(ex());
-  await loadSettings(ex());
+  await loadSettings(ex(), MAIN_BRANCH_ID);
 });
 afterAll(async () => { await close(); });
 
@@ -64,8 +64,8 @@ describe("working hours", () => {
     const day = addDays(today(), 5);
     await inTx(async (tx) => {
       const { saveSettings } = await import("@/lib/clinic/catalogue");
-      const now = await loadSettings(tx);
-      await saveSettings(tx, { ...now, onlineEnabled: true, onlineMaxDays: 60 }, c.ownerId);
+      const now = await loadSettings(tx, MAIN_BRANCH_ID);
+      await saveSettings(tx, { ...now, onlineEnabled: true, onlineMaxDays: 60 }, c.ownerId, MAIN_BRANCH_ID);
     });
     await saveShiftDay(ex(), { userId: c.dewi, day, hours: { start: 540, end: 840, breakStart: 660, breakEnd: 720 } }, c.ownerId);
     const starts = (await onlineSlots(ex(), MAIN_BRANCH_ID, day, [{ serviceId: service.id, employeeId: null }])).map((s) => s.minute);
@@ -164,15 +164,15 @@ describe("what a booking costs", () => {
     const day = freshDay();
     const [plain] = await book(day, { serviceId: service.id }, { clientId: client.id }, false);
     expect((await lineOf(plain.id)).unitPrice).toBe(300_000);
-    await inTx((tx) => saveOptions(tx, "book", { previousPrice: "on" }, c.ownerId));
+    await inTx((tx) => saveOptions(tx, "book", { previousPrice: "on" }, c.ownerId, MAIN_BRANCH_ID));
     const [kept] = await book(day, { serviceId: service.id, startMinute: 720 }, { clientId: client.id }, false);
     expect((await lineOf(kept.id)).unitPrice).toBe(250_000);
-    await inTx((tx) => saveOptions(tx, "book", { previousPrice: "ask" }, c.ownerId));
+    await inTx((tx) => saveOptions(tx, "book", { previousPrice: "ask" }, c.ownerId, MAIN_BRANCH_ID));
     const [asked] = await book(day, { serviceId: service.id, startMinute: 840, unitPrice: 250_000 }, { clientId: client.id }, false);
     expect((await lineOf(asked.id)).unitPrice).toBe(250_000);
     const other = await refusal(book(day, { serviceId: service.id, startMinute: 900, unitPrice: 200_000 }, { clientId: client.id }, false));
     expect(other.code).toBe("price_not_allowed");
-    await inTx((tx) => saveOptions(tx, "book", { previousPrice: "off" }, c.ownerId));
+    await inTx((tx) => saveOptions(tx, "book", { previousPrice: "off" }, c.ownerId, MAIN_BRANCH_ID));
   });
 });
 

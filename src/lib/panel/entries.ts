@@ -1,5 +1,6 @@
-import { and, desc, eq, gte, ilike, isNull, lte, ne, notInArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, ilike, inArray, isNull, lte, ne, notInArray, or, sql } from "drizzle-orm";
 import { inScope, type BranchScope } from "@/lib/branches/branches";
+import { listedAt, seriesAt } from "@/lib/branches/separate";
 import { alias } from "drizzle-orm/pg-core";
 import type { Database } from "@/db/client";
 import { items, panelEntries, settings, taxRates, users } from "@/db/schema";
@@ -174,13 +175,13 @@ export function parsePanelInput(raw: RawPanelInput, on: string = today()): Panel
 }
 
 /** Sequential per day and never reused, like the sale, return and disposal numbers. */
-export async function nextPanelNumber(tx: Database, on: string): Promise<string> {
+export async function nextPanelNumber(tx: Database, on: string, branchId: string): Promise<string> {
   await lockNumberSeries(tx, "panel", on);
   const prefix = `PNL${on.replaceAll("-", "").slice(2)}`; // PNLYYMMDD
   const [last] = await tx
     .select({ number: panelEntries.entryNumber })
     .from(panelEntries)
-    .where(sql`${panelEntries.entryNumber} like ${`${prefix}-%`}`)
+    .where(and(sql`${panelEntries.entryNumber} like ${`${prefix}-%`}`, seriesAt(panelEntries.branchId, branchId)))
     .orderBy(desc(panelEntries.entryNumber))
     .limit(1);
 
@@ -210,14 +211,11 @@ export async function recordPanelEntry(
   tx: Database,
   input: PanelInput & { actorId: string; actorIsOwner?: boolean; branchId: string },
 ) {
-  const [known] = await tx
-    .select({ drugClass: items.drugClass })
-    .from(items)
-    .where(sql`lower(${items.code}) = lower(${input.itemCode})`)
-    .limit(1);
-  if (known && (PANEL_RESTRICTED_CLASSES as readonly string[]).includes(known.drugClass)) {
-    throw new PanelError("restricted_class");
-  }
+  const restricted = await tx.$count(
+    items,
+    and(sql`lower(${items.code}) = lower(${input.itemCode})`, inArray(items.drugClass, [...PANEL_RESTRICTED_CLASSES]), listedAt(items, input.branchId)),
+  );
+  if (restricted > 0) throw new PanelError("restricted_class");
 
   if (input.pharmacistId) {
     const [pharmacist] = await tx
@@ -253,7 +251,7 @@ export async function recordPanelEntry(
 
   const needsApproval = !!config?.panelApprovalRequired && !input.actorIsOwner;
 
-  const entryNumber = await nextPanelNumber(tx, today());
+  const entryNumber = await nextPanelNumber(tx, today(), input.branchId);
   const [created] = await tx
     .insert(panelEntries)
     .values({
@@ -553,7 +551,7 @@ function literal(query: string): string {
  * The item picker's search. Active catalogue items only, never the classes a
  * panel entry refuses, so the screen cannot offer what the save would reject.
  */
-export async function searchPanelItems(db: Database, query: string, limit = 10) {
+export async function searchPanelItems(db: Database, query: string, branchId: string, limit = 10) {
   const term = query.trim();
   if (term.length < 2) return [];
   const pattern = `%${literal(term)}%`;
@@ -572,6 +570,7 @@ export async function searchPanelItems(db: Database, query: string, limit = 10) 
     .where(
       and(
         eq(items.status, "active"),
+        listedAt(items, branchId),
         notInArray(items.drugClass, [...PANEL_RESTRICTED_CLASSES]),
         or(
           ilike(items.code, pattern),

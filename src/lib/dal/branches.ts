@@ -3,9 +3,10 @@ import "server-only";
 import { inArray, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { openBranch, type ActiveSession } from "@/lib/auth/session";
-import { getDb } from "@/db";
+import { getDb, type Database } from "@/db";
 import { BranchError, branchCard, clinicTitle, shelvesOf, type Scope } from "@/lib/branches/branches";
 import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
+import { assertListed, listedAt, type Listed } from "@/lib/branches/separate";
 import { assertSession } from "./session";
 
 /**
@@ -16,6 +17,10 @@ import { assertSession } from "./session";
  * acted on in any clinic they may work at: it says itself where it belongs, and
  * switching clinics in another tab must not turn it into somebody else's. A
  * record of a clinic that is not theirs is answered as if it did not exist.
+ *
+ * Clients, products, services and offers follow the same two rules while the
+ * clinics are kept separate (`src/lib/branches/separate.ts`): a list reads
+ * `listedAt(table, session.branch.id)`, one record reads `known(session, table)`.
  */
 
 export { BranchError };
@@ -24,6 +29,13 @@ export { BranchError };
 export function mine(session: ActiveSession, column: AnyPgColumn): SQL {
   return inArray(column, session.branches.map((branch) => branch.id));
 }
+
+/** On the list of any clinic this person may open. Everything, while the clinics share one list. */
+export const known = (session: ActiveSession, table: Listed): SQL => listedAt(table, session.branches.map((branch) => branch.id));
+
+/** Refuses a record that is on no list this person may open, as if it did not exist. */
+export const assertKnown = (tx: Database, session: ActiveSession, table: Listed, ids: ReadonlyArray<string | null | undefined>, code?: string) =>
+  assertListed(tx, table, ids, session.branches.map((branch) => branch.id), code);
 
 /** Batches, counts and alerts on any shelf this person may work with. */
 export function onMyShelves(session: ActiveSession, column: AnyPgColumn): SQL {

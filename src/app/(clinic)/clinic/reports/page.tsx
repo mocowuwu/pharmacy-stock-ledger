@@ -42,7 +42,7 @@ export default async function ReportsPage({ searchParams }: PageProps<"/clinic/r
       <div className="flex flex-1 flex-col md:flex-row">
         <nav aria-label={t("clinic.report.categories")} className="flex shrink-0 overflow-x-auto border-rule max-md:border-b md:w-52 md:flex-col md:border-r md:py-3">
           {shelves.map((key) => (
-            <Link key={key} href={`/clinic/reports?show=${key}`} aria-current={show === key ? "page" : undefined} className={`flex min-h-11 shrink-0 items-center px-5 text-sm font-medium whitespace-nowrap pointer-fine:min-h-9 ${show === key ? "bg-accent-soft text-accent" : "hover:bg-surface-2"}`}>
+            <Link prefetch={false} key={key} href={`/clinic/reports?show=${key}`} aria-current={show === key ? "page" : undefined} className={`flex min-h-11 shrink-0 items-center px-5 text-sm font-medium whitespace-nowrap pointer-fine:min-h-9 ${show === key ? "bg-accent-soft text-accent" : "hover:bg-surface-2"}`}>
               {t(`clinic.report.category.${key}`)}
             </Link>
           ))}

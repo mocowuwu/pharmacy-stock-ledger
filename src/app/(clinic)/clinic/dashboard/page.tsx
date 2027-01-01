@@ -3,9 +3,11 @@ import Link from "next/link";
 import { getLocale, getTranslations } from "next-intl/server";
 import type { ReactNode } from "react";
 import { moduleFlags } from "@/lib/catalogue/modules";
+import { BIRTHDAY_DAYS } from "@/lib/clinic/birthdays";
 import { attendanceBoard } from "@/lib/dal/attendance";
 import { clinicChoices } from "@/lib/dal/branches";
 import { listAppointments } from "@/lib/dal/clinic/book";
+import { listBirthdays } from "@/lib/dal/clinic/clients";
 import { clinicDashboard } from "@/lib/dal/clinic/reports";
 import { myLayout } from "@/lib/dal/dashboard";
 import { requireSession } from "@/lib/dal/session";
@@ -57,10 +59,11 @@ export default async function ClinicDashboardPage({ searchParams }: PageProps<"/
   const shows = (key: WidgetKey) => layout.includes(key);
   const reporting = layout.some((key) => key.startsWith("clinic_"));
 
-  const [d, places, appointments, board, stock] = await Promise.all([
+  const [d, places, appointments, birthdays, board, stock] = await Promise.all([
     reporting ? clinicDashboard(range, text("clinic")) : null,
     reporting ? clinicChoices() : null,
     shows("appointments_today") ? listAppointments({ from: today(), to: today() }) : null,
+    shows("birthdays") ? listBirthdays() : null,
     shows("attendance_today") ? attendanceBoard() : null,
     stockCards(session, layout),
   ]);
@@ -84,6 +87,34 @@ export default async function ClinicDashboardPage({ searchParams }: PageProps<"/
                 </Link>
               </li>
             ))}
+          </ul>
+        )}
+      </Card>
+    );
+  }
+
+  if (birthdays) {
+    const short = new Intl.DateTimeFormat(locale, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+    widgets.birthdays = (
+      <Card title={t("dashboardEditor.widget.birthdays")} note={t("dashboard.birthdays.window", { days: BIRTHDAY_DAYS })}>
+        {birthdays.length === 0 ? (
+          <p className="py-8 text-center text-sm text-muted">{t("dashboard.birthdays.none")}</p>
+        ) : (
+          <ul className="max-h-96 overflow-y-auto px-4 py-1 text-sm">
+            {birthdays.map((b) => {
+              const row = (
+                <>
+                  <span className={`w-24 shrink-0 ${b.inDays === 0 ? "font-medium text-accent" : ""}`}>{b.inDays === 0 ? t("dashboard.birthdays.today") : b.inDays === 1 ? t("dashboard.birthdays.tomorrow") : short.format(new Date(b.day))}</span>
+                  <span className="min-w-0 flex-1 truncate">{b.name}</span>
+                  <span className="shrink-0 text-xs text-muted">{[b.kind === "staff" ? t("dashboard.birthdays.staff") : null, b.turns == null ? null : t("dashboard.birthdays.turns", { age: b.turns })].filter(Boolean).join(" · ")}</span>
+                </>
+              );
+              return (
+                <li key={`${b.kind}-${b.id}`} className="border-b border-rule last:border-b-0">
+                  {b.kind === "client" ? <Link href={`/clinic/clients/${b.id}`} className="flex min-h-11 items-center gap-3 py-2 hover:text-accent">{row}</Link> : <div className="flex min-h-11 items-center gap-3 py-2">{row}</div>}
+                </li>
+              );
+            })}
           </ul>
         )}
       </Card>

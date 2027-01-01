@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { type AnyPgColumn, boolean, check, integer, text, uuid } from "drizzle-orm/pg-core";
+import { type AnyPgColumn, boolean, check, integer, primaryKey, text, uuid } from "drizzle-orm/pg-core";
 import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
 import { clinic } from "./clinic-base";
 import { ts } from "./columns";
@@ -48,3 +48,20 @@ export const branchId = () =>
     .notNull()
     .default(MAIN_BRANCH_ID)
     .references(() => branches.id);
+
+/**
+ * While the clinics are kept separate, the records that are on a second clinic's
+ * list as well as their own: what both had already used on the day they were
+ * separated. Written by `separateClinics`, read through `listedAt`.
+ *
+ * `record_id` is a client's, an item's, a service's and so on. Ids are unique
+ * across all of them, so one table answers for every kind.
+ */
+export const sharedRecords = clinic.table(
+  "shared_records",
+  {
+    recordId: uuid("record_id").notNull(),
+    branchId: uuid("branch_id").notNull().references(() => branches.id),
+  },
+  (t) => [primaryKey({ columns: [t.recordId, t.branchId] })],
+);

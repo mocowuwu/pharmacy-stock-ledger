@@ -24,6 +24,7 @@ export const WIDGETS = [
   "clinic_retention",
   "clinic_visits",
   "appointments_today",
+  "birthdays",
   "attendance_today",
   "alerts_summary",
   "takings_today",
@@ -62,6 +63,7 @@ export const WIDGET_PERMISSION: Record<WidgetKey, Permission> = {
   clinic_retention: "clinic.reports",
   clinic_visits: "clinic.reports",
   appointments_today: "clinic.view",
+  birthdays: "clinic.clients",
   attendance_today: "attendance.view",
   alerts_summary: "alerts.view",
   takings_today: "sales.create",
@@ -91,6 +93,7 @@ export const WIDGET_MODULE: Partial<Record<WidgetKey, ModuleKey>> = {
   clinic_retention: "clinic",
   clinic_visits: "clinic",
   appointments_today: "clinic",
+  birthdays: "clinic",
 };
 
 /** How many of a row's four columns. */
@@ -111,6 +114,7 @@ export const WIDGET_SIZE: Record<WidgetKey, Span> = {
   clinic_retention: 2,
   clinic_visits: 2,
   appointments_today: 2,
+  birthdays: 2,
   attendance_today: 2,
   alerts_summary: 4,
   takings_today: 4,

@@ -165,7 +165,7 @@ export function Checkout({ ticket, choices, offers, group, rights }: {
       <>
         <CheckoutBar over={t("clinic.nav.checkout")} title={name} step={2} back={() => setStep(1)} />
         <Payment
-          ticketIds={[ticket.id]} payerClientId={null} bill={<BillLines lines={lines} parts={result.parts} totals={totals} />}
+          ticketIds={[ticket.id]} clinicId={ticket.branchId} payerClientId={null} bill={<BillLines lines={lines} parts={result.parts} totals={totals} />}
           total={totals.total} paid={paid} onPaid={(amount) => setPaid((p) => p + amount)}
           people={rows.map((r) => r.employeeId).filter((id): id is string => id != null)} employees={choices.employees}
           options={offers.payments} tipOffer={offers.tips} servicesTotal={rows.filter((r) => r.kind === "service" && !r.cover).reduce((s, r) => s + r.qty * r.price - (result.byLine.get(r.key) ?? 0), 0)} balance={client ? balance : null} hasClient={client != null} onBack={() => setStep(1)}

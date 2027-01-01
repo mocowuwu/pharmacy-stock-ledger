@@ -32,8 +32,8 @@ export default async function ReportPage({ params, searchParams }: PageProps<"/c
     // Which reports somebody may open differs by person, so it is known only here.
     .catch((error: unknown) => { if (error instanceof PermissionError) redirect("/clinic/reports"); throw error; });
   if (!opened) notFound();
-  const choices = await reportChoices(report);
   const { entry, params: p, preset, result, clinic, clinicName, card: at } = opened;
+  const choices = await reportChoices(report, clinic);
   const model = reportModel(t, locale, report, result);
   const title = t(`clinic.report.names.${report}.title`);
   const picks = [
@@ -61,7 +61,7 @@ export default async function ReportPage({ params, searchParams }: PageProps<"/c
       <style>{"@media print { @page { size: A4; margin: 14mm; } }"}</style>
       <RecordBar over={t("clinic.report.run")} title={title} close={`/clinic/reports?show=${entry.category}`} />
       <div className={`${column} print:max-w-none! print:p-0`}>
-        <PrintLetterhead business={settings.businessName || t("app.name")} address={at ? at.address : settings.businessAddress} title={title} period={[days, ...chosen].join(" · ")} printedBy={t("reports.printedBy", { name: session.user.fullName, when: formatDateTime(new Date(), locale) })} />
+        <PrintLetterhead business={(at ? at.name : settings.businessName) || t("app.name")} address={at ? at.address : settings.businessAddress} title={title} period={[days, ...chosen].join(" · ")} printedBy={t("reports.printedBy", { name: session.user.fullName, when: formatDateTime(new Date(), locale) })} />
         <General key={`${p.from}${p.to}${preset}${clinic}`} report={report} name={title} starred={choices.starred} period={entry.period} days={{ preset, from: p.from, to: p.to }} picks={picks} />
         <p className="-my-1 text-sm text-muted print:hidden">{[days, ...chosen].join(" · ")}</p>
         {drawn >= 0 && <Bars table={model.tables[drawn]} title={t("clinic.report.col.net")} at={result.tables[drawn].columns.findIndex((c) => c.key === "net")} />}

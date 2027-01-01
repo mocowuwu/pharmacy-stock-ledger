@@ -13,9 +13,9 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function FormBuilderPage({ params }: PageProps<"/clinic/forms/[id]">) {
-  await requirePermission("clinic.manage");
+  const session = await requirePermission("clinic.manage");
   const { id } = await params;
-  const [forms, { services }, look] = await Promise.all([listForms({ drafts: true }), listServices(), clinicLook()]);
+  const [forms, { services }, look] = await Promise.all([listForms({ drafts: true }), listServices(), clinicLook(session.branch.id)]);
   const form = forms.find((f) => f.id === id);
   if (!form && id !== "new") notFound();
   // The paragraphs that only say what to write, in whichever language the form was begun.

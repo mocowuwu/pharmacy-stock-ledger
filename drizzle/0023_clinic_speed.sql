@@ -1,0 +1,3 @@
+CREATE INDEX "clinic_tickets_open_idx" ON "clinic"."tickets" USING btree ("branch_id") WHERE "clinic"."tickets"."status" in ('scheduled', 'checked_in');--> statement-breakpoint
+CREATE INDEX "clinic_tickets_ended_idx" ON "clinic"."tickets" USING btree ("ended_at") WHERE "clinic"."tickets"."ended_at" is not null;--> statement-breakpoint
+CREATE INDEX "clinic_tickets_online_idx" ON "clinic"."tickets" USING btree ("created_at") WHERE "clinic"."tickets"."source" = 'online';

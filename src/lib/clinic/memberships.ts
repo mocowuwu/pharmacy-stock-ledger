@@ -8,6 +8,8 @@ import {
   membershipUses,
   services,
 } from "@/db/schema";
+import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
+import { assertListed } from "@/lib/branches/separate";
 import { addDays, daysBetween, today } from "@/lib/format/date";
 import type { MembershipState } from "./enums";
 import { ClinicError } from "./errors";
@@ -68,7 +70,7 @@ export type PlanInput = {
   services: Array<{ serviceId: string; qty: number; commission: number }>;
 };
 
-export async function savePlan(tx: Database, input: PlanInput, actorId: string) {
+export async function savePlan(tx: Database, input: PlanInput, actorId: string, branchId: string = MAIN_BRANCH_ID) {
   const name = input.name.trim();
   if (!name) throw new ClinicError("name_required");
   const inRange = (n: number, min: number, max: number) => Number.isInteger(n) && n >= min && n <= max;
@@ -95,8 +97,9 @@ export async function savePlan(tx: Database, input: PlanInput, actorId: string) 
   };
   const [plan] = input.id
     ? await tx.update(membershipPlans).set(values).where(eq(membershipPlans.id, input.id)).returning()
-    : await tx.insert(membershipPlans).values({ ...values, createdBy: actorId }).returning();
+    : await tx.insert(membershipPlans).values({ ...values, branchId, createdBy: actorId }).returning();
   if (!plan) throw new ClinicError("plan_not_found");
+  await assertListed(tx, services, input.services.map((s) => s.serviceId), plan.branchId, "service_not_found");
   // Members already on it keep the visits their paid period was sold with.
   await tx.delete(membershipPlanServices).where(eq(membershipPlanServices.planId, plan.id));
   if (input.services.length > 0) {

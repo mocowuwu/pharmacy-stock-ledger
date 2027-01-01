@@ -14,7 +14,11 @@ import { orderGiftAction } from "../actions";
 import { GiftCardFace } from "../_ui/GiftCardFace";
 
 /** Design and amount, who it is from and for, then the order. Nothing is charged here. */
-export function GiftFlow({ shop, brand }: { shop: GiftShop; brand: string }) {
+export function GiftFlow({ shop, brand, at }: {
+  shop: GiftShop; brand: string;
+  /** The one clinic the card is good at, when each keeps its own. */
+  at: { id: string; name: string } | null;
+}) {
   const t = useTranslations();
   const [step, setStep] = useState(0);
   const [design, setDesign] = useState(shop.designs[0]);
@@ -58,6 +62,7 @@ export function GiftFlow({ shop, brand }: { shop: GiftShop; brand: string }) {
       </div>
       {step === 0 ? (
         <div className="flex flex-col gap-6">
+          {at && <p className="text-muted">{t("clinic.gift.goodAt", { clinic: at.name })}</p>}
           <fieldset>
             <legend className="mb-2 font-semibold">{t("clinic.gift.design")}</legend>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -124,6 +129,7 @@ export function GiftFlow({ shop, brand }: { shop: GiftShop; brand: string }) {
           type="button" className={`${primary} min-h-12 w-full`} disabled={busy || !(step === 0 ? fits : ready)}
           onClick={() => step === 0 ? go(1) : start(async () => {
             const result = await orderGiftAction({
+              clinic: at?.id,
               amount: amount ?? 0, design, agreed, senderName: from.name, senderPhone: from.phone, senderEmail: from.email || null, message: forMe ? null : message || null,
               recipientName: forMe ? null : to.name, recipientEmail: forMe ? null : to.email || null, recipientPhone: forMe ? null : to.phone || null,
             });
