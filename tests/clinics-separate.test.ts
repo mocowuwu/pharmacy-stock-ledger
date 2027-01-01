@@ -396,6 +396,7 @@ const backup = (who: string): OrchidData => ({
     { code: "ORF1", name: `Facial ${who}`, product: false, category: "Terapis", price: 150_000, minutes: 30, pack: "" },
   ],
   employees: [{ firstName: "Sari", lastName: "", title: "Terapis", phone: "" }],
+  visits: [], hours: [],
   sales: [{ day: "2021-03-02", ticket: 7, code: "ORC1", name: `Krim Malam ${who}`, qty: 2, price: 70_000, total: 140_000, cost: 40_000, payment: "Cash", cashier: "Sari" }],
   prepaid: [{ clientId: 2, code: "ORF1", name: `Facial ${who}`, left: 3, price: 100_000 }],
 });
@@ -410,7 +411,7 @@ describe("an Orchid backup for each clinic", () => {
   it("goes in whole at the clinic that is open, even when the other brought in the same numbers and codes", async () => {
     for (const [who, at] of [["SBY", MAIN_BRANCH_ID], ["Aotik", north]] as const) {
       const done = await orchid(backup(who), at);
-      expect([who, done.left, done.parts.map((p) => [p.part, p.added])]).toEqual([who, [], [["clients", 2], ["services", 1], ["products", 1], ["employees", 1], ["balances", 1], ["prepaid", 1], ["sales", 1]]]);
+      expect([who, done.left, done.parts.map((p) => [p.part, p.added])]).toEqual([who, [], [["clients", 2], ["services", 1], ["products", 1], ["employees", 1], ["pay", 0], ["bonuses", 0], ["balances", 1], ["prepaid", 1], ["sales", 1], ["visits", 0], ["hours", 0]]]);
     }
     for (const table of [clients, services, items] as Listed[]) {
       const code = table === clients ? sql`client_number = 'ORC-1'` : table === services ? sql`code = 'ORF1'` : sql`code = 'ORC1'`;
@@ -428,7 +429,7 @@ describe("an Orchid backup for each clinic", () => {
     const count = () => Promise.all([clients, services, items, clinicEmployees, historyImports].map((t) => db.$count(t as typeof items)));
     const before = await count();
     const again = await orchid(backup("Aotik"), north);
-    expect(again.parts.map((p) => p.added)).toEqual([0, 0, 0, 0, 0, 0, 0]);
+    expect(again.parts.map((p) => p.added)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     expect(await count()).toEqual(before);
     expect((await db.select({ n: clients.firstName }).from(clients).where(and(eq(clients.clientNumber, "ORC-1"), eq(clients.branchId, MAIN_BRANCH_ID))))[0].n).toBe("Pasien SBY");
   });

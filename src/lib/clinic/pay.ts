@@ -107,7 +107,9 @@ export function payLines(
       // Taken off first, the clinic's supplies never earn anybody commission.
       let base = line.backbarAfter ? line.base : line.base - supplies;
       if (Math.sign(base) !== Math.sign(line.base)) base = 0;
-      out[i].bonus = each(line.bonus, line.units);
+      // A flat bonus goes with commission: somebody earning none on this
+      // gets no bonus for it either, as Orchid paid it.
+      if (rule.mode !== "none" || line.exception || line.flat != null) out[i].bonus = each(line.bonus, line.units);
       if (line.flat != null) out[i].commission = each(line.flat, line.units);
       else if (line.exception) {
         out[i].commission = line.exception.percent ? applyRateBps(base, line.exception.value) : each(line.exception.value, line.units);

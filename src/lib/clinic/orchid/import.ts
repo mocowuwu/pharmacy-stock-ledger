@@ -1,11 +1,13 @@
 import { createHash } from "node:crypto";
 import type { Database } from "@/db/client";
 import { and, eq, isNull } from "drizzle-orm";
-import { balanceEntries, categories, clientNotes, clientPackageItems, clientPackages, clients, items, services } from "@/db/schema";
+import { balanceEntries, categories, clientNotes, clientPackageItems, clientPackages, clients, clinicEmployees, employeePay, historyHours, historyImports, historyLines, historySaleLines, historyTickets, items, services, users } from "@/db/schema";
 import { normaliseCode } from "@/lib/catalogue/code";
 import { commitImportRows } from "@/lib/catalogue/import";
 import type { DosageForm } from "@/lib/catalogue/enums";
-import { listedAt, ownFirst } from "@/lib/branches/separate";
+import { listedAt, ownFirst, staffListedAt } from "@/lib/branches/separate";
+import { saveEmployeePay } from "../payroll";
+import type { CommissionRule } from "../enums";
 import { today } from "@/lib/format/date";
 import { commitHistoryRows, validateHistoryRows, type ParsedHistoryRow } from "@/lib/history/import";
 import { adjustBalance } from "../checkout";
@@ -22,12 +24,15 @@ import type { OrchidClient, OrchidData, OrchidPrepaid } from "./read";
  * over as what a client owes, holds or has left, never as a sale: the money
  * changed hands before this system.
  *
+ * Pay setups go only to staff who have none, so one set or changed by hand
+ * stays as it is.
+ *
  * A backup belongs to one clinic and goes on that clinic's lists. While the
  * clinics are kept separate, only those are looked at to see what is already
  * here: another clinic's client ORC-12 or product F01 is another one.
  */
 
-export const ORCHID_PARTS = ["clients", "services", "products", "employees", "balances", "prepaid", "sales"] as const;
+export const ORCHID_PARTS = ["clients", "services", "products", "employees", "pay", "bonuses", "balances", "prepaid", "sales", "visits", "hours"] as const;
 export type OrchidPart = (typeof ORCHID_PARTS)[number];
 
 export type OrchidLeft = { part: OrchidPart; what: string; code: string };
@@ -140,6 +145,48 @@ const TAKE: Record<OrchidPart, Taker> = {
     })), (n) => `${data.employees[n].firstName} ${data.employees[n].lastName}`, context, outcome);
   },
 
+  async pay(tx, data, { actorId, branchId }, outcome) {
+    const staff = await tx
+      .select({ userId: clinicEmployees.userId, fullName: users.fullName, displayName: clinicEmployees.displayName })
+      .from(clinicEmployees).innerJoin(users, eq(users.id, clinicEmployees.userId)).where(staffListedAt(branchId));
+    const set = new Set((await tx.select({ id: employeePay.userId }).from(employeePay)).map((p) => p.id));
+    const none: CommissionRule = { mode: "none", bps: 0, tiers: [] };
+    const flat = (percent: number): CommissionRule => (percent > 0 ? { mode: "fixed", bps: Math.round(percent * 100), tiers: [] } : none);
+    const nameOfStaff = (e: OrchidData["employees"][number]) => `${e.firstName} ${e.lastName}`.trim();
+    const paid = data.employees.filter((e) => e.pay && (e.pay.unknown || e.pay.hourly || e.pay.fixed || e.pay.service || e.pay.product));
+    return each(tx, "pay", paid, nameOfStaff, outcome, async (inner, e) => {
+      const pay = e.pay!;
+      if (pay.unknown) throw new ClinicError("orchid_pay_unknown");
+      const name = nameOfStaff(e).toLowerCase();
+      const found = staff.filter((s) => s.fullName.toLowerCase() === name || s.displayName.toLowerCase() === name);
+      // Two people of one name: whose pay it is has to be said by hand.
+      if (found.length !== 1) throw new ClinicError("employee_not_found");
+      if (set.has(found[0].userId)) return "skipped";
+      await saveEmployeePay(inner, {
+        userId: found[0].userId, hourly: pay.hourly || null, fixed: pay.fixed, higherOf: false, profileId: null,
+        service: flat(pay.service), product: flat(pay.product), packageSale: none, exceptions: [],
+      }, actorId, branchId);
+      set.add(found[0].userId);
+      return "added";
+    });
+  },
+
+  async bonuses(tx, data, { branchId }, outcome) {
+    const wanted = data.items.filter((i) => !i.product && i.bonus);
+    const here = await tx.select({ id: services.id, code: services.code, bonus: services.bonus }).from(services).where(listedAt(services, branchId)).orderBy(ownFirst(services, branchId));
+    // A list that has any bonus on it has been set up, by an earlier run or by
+    // hand: one taken off since is not put back.
+    const setUp = here.some((s) => s.bonus > 0);
+    return each(tx, "bonuses", wanted, (i) => `${i.code} ${i.name}`, outcome, async (inner, i) => {
+      if (setUp) return "skipped";
+      const code = normaliseCode(i.code).toLowerCase();
+      const service = here.find((s) => s.code.toLowerCase() === code);
+      if (!service) throw new ClinicError("service_not_found");
+      await inner.update(services).set({ bonus: i.bonus }).where(eq(services.id, service.id));
+      return "added";
+    });
+  },
+
   async products(tx, data, { actorId, branchId }, outcome) {
     const here = new Set((await tx.select({ code: items.code }).from(items).where(listedAt(items, branchId))).map((i) => i.code.toLowerCase()));
     const groups = new Map((await tx.select().from(categories).where(listedAt(categories, branchId)).orderBy(ownFirst(categories, branchId))).reverse().map((c) => [c.name.toLowerCase(), c.id]));
@@ -235,15 +282,73 @@ const TAKE: Record<OrchidPart, Taker> = {
         },
       };
     });
+    // A later backup holds the earlier one's tickets again: only those not here yet go in.
+    const had = new Set((await tx
+      .selectDistinct({ receipt: historySaleLines.receiptNumber })
+      .from(historySaleLines)
+      .innerJoin(historyImports, eq(historyImports.id, historySaleLines.importId))
+      .where(and(eq(historyImports.branchId, context.branchId), eq(historyImports.status, "active")))).map((r) => r.receipt));
+    const fresh = rows.filter((r) => !had.has(r.raw.receipt_number));
+    count.skipped = rows.length - fresh.length;
+    if (fresh.length === 0) return count;
     // Of the backup's sales only, so the same backup is recognised whatever the catalogue holds by then.
-    const fileHash = createHash("sha256").update(JSON.stringify(data.sales)).digest("hex");
-    const preview = await validateHistoryRows(tx, rows, { fileHash, branchId: context.branchId, timezone: context.timezone });
+    const fileHash = createHash("sha256").update(JSON.stringify(data.sales.filter((s) => !had.has(`ORC-${s.ticket}`)))).digest("hex");
+    const preview = await validateHistoryRows(tx, fresh, { fileHash, branchId: context.branchId, timezone: context.timezone });
     if (preview.duplicateOf) return { ...count, skipped: rows.length };
     outcome.left.push(...preview.errors.map((e) => ({ part: "sales" as const, what: `${rows[e.row - 2].raw.receipt_number} ${rows[e.row - 2].raw.item_name}`, code: "import_refused" })));
     if (preview.validRows.length > 0) await commitHistoryRows(tx, { actorId: context.actorId, branchId: context.branchId, rows: preview.validRows, fileHash, fileName: "Orchid" });
     return { ...count, added: preview.validRows.length, left: preview.errors.length };
   },
+
+  async visits(tx, data, { actorId, branchId, timezone }, outcome) {
+    const count: Count = { part: "visits", added: 0, skipped: 0, left: 0 };
+    const known = await tx.select({ id: clients.id, number: clients.clientNumber, mergedInto: clients.mergedInto }).from(clients).where(listedAt(clients, branchId)).orderBy(ownFirst(clients, branchId));
+    const byNumber = new Map(known.reverse().map((c) => [c.number, c.mergedInto ?? c.id]));
+    const here = new Map((await tx.select({ id: historyTickets.id, number: historyTickets.number, clientId: historyTickets.clientId }).from(historyTickets).where(eq(historyTickets.branchId, branchId))).map((t) => [t.number, t]));
+    const now = today(timezone);
+    const fresh: OrchidData["visits"] = [];
+    for (const v of data.visits) {
+      const had = here.get(v.ticket);
+      if (had) {
+        count.skipped += 1;
+        const clientId = byNumber.get(orchidNumber(v.clientId));
+        // The one thing filled in later: whose it was, once that client is here.
+        if (!had.clientId && clientId) await tx.update(historyTickets).set({ clientId }).where(and(eq(historyTickets.id, had.id), isNull(historyTickets.clientId)));
+      } else if (v.day >= now) {
+        // Today belongs to the app.
+        count.left += 1;
+        outcome.left.push({ part: "visits", what: `${orchidNumber(v.clientId)} #${v.ticket} ${v.day}`, code: "orchid_day_not_past" });
+      } else fresh.push(v);
+    }
+    for (const chunk of chunks(fresh)) {
+      const made = await tx.insert(historyTickets)
+        .values(chunk.map((v) => ({ branchId, number: v.ticket, day: v.day, clientId: byNumber.get(orchidNumber(v.clientId)) ?? null, total: v.total, payment: v.payment || null, importedBy: actorId })))
+        .returning({ id: historyTickets.id, number: historyTickets.number });
+      const ids = new Map(made.map((t) => [t.number, t.id]));
+      const lines = chunk.flatMap((v) => v.lines.map((l) => ({ ticketId: ids.get(v.ticket)!, position: l.position, kind: l.kind, code: l.code, name: l.name, qty: l.qty, total: l.total, staffName: l.staff || null })));
+      for (const part of chunks(lines)) await tx.insert(historyLines).values(part);
+      count.added += chunk.length;
+    }
+    return count;
+  },
+
+  async hours(tx, data, { actorId, branchId }) {
+    const count: Count = { part: "hours", added: 0, skipped: 0, left: 0 };
+    for (const chunk of chunks(data.hours)) {
+      const made = await tx.insert(historyHours)
+        .values(chunk.map((h) => ({ branchId, number: h.number, day: h.day, staffName: h.staff, inTime: h.inTime, outTime: h.outTime, minutes: h.minutes, comment: h.comment || null, importedBy: actorId })))
+        .onConflictDoNothing({ target: [historyHours.branchId, historyHours.number] })
+        .returning({ id: historyHours.id });
+      count.added += made.length;
+      count.skipped += chunk.length - made.length;
+    }
+    return count;
+  },
 };
+
+function chunks<T>(list: readonly T[], size = 1000): T[][] {
+  return Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
+}
 
 /** Finds the client a backup means, following a duplicate that has since been merged away. */
 async function orchidClients(tx: Database, branchId: string) {

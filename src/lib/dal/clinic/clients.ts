@@ -6,6 +6,7 @@ import {
   balanceEntries,
   categories as productCategories,
   clientNotes,
+  historyTickets,
   clientPhotos,
   clients,
   formResponses,
@@ -126,7 +127,7 @@ export async function readClient(clientId: string) {
   const places = await allBranches(db);
   /** Where a visit was, said once there is more than one place. */
   const placeOf = (id: string | null) => (places.length > 1 && id ? (places.find((b) => b.id === id)?.name ?? null) : null);
-  const [balance, notes, visits, sessions, referrer, entries, stats, member, bought, sent] = await Promise.all([
+  const [balance, notes, visits, sessions, referrer, entries, stats, member, bought, sent, before] = await Promise.all([
     clientBalance(db, clientId),
     db
       .select({ id: clientNotes.id, body: clientNotes.body, popup: clientNotes.popup, createdAt: clientNotes.createdAt, by: users.fullName })
@@ -188,6 +189,19 @@ export async function readClient(clientId: string) {
       .from(clients)
       .where(and(eq(clients.referredBy, clientId), isNull(clients.mergedInto)))
       .orderBy(desc(clients.createdAt)),
+    // Tickets from before this system. Told, never linked: there is no ticket here to open.
+    db
+      .select({
+        id: historyTickets.id, number: historyTickets.number, day: historyTickets.day, total: historyTickets.total,
+        services: sql<string | null>`(select string_agg(l.name, ', ' order by l.position) from clinic.history_lines l where l.ticket_id = "clinic"."history_tickets"."id" and l.kind = 'service')`,
+        products: sql<string | null>`(select string_agg(l.qty || ' × ' || l.name, ', ' order by l.position) from clinic.history_lines l where l.ticket_id = "clinic"."history_tickets"."id" and l.kind = 'product')`,
+        employees: sql<string | null>`(select string_agg(distinct l.staff_name, ', ') from clinic.history_lines l where l.ticket_id = "clinic"."history_tickets"."id")`,
+        all: sql<number>`count(*) over ()::int`,
+      })
+      .from(historyTickets)
+      .where(eq(historyTickets.clientId, clientId))
+      .orderBy(desc(historyTickets.day), desc(historyTickets.number))
+      .limit(200),
   ]);
   // Health data is fetched only for someone who may read it, not hidden after.
   const health = records
@@ -225,6 +239,7 @@ export async function readClient(clientId: string) {
   const placed = <T extends { branchId: string | null }>(rows: T[]) =>
     rows.map(({ branchId, ...row }) => ({ ...row, clinic: placeOf(branchId), opens: branchId != null && isMine(session, branchId) }));
   return {
+    before,
     client, balance, notes, visits: placed(visits), sessions, entries: placed(entries), health, memberships: member, bought: placed(bought), sent,
     mayPrice: can(session.grant, "clinic.price"),
     referrer: referrer[0] ?? null,

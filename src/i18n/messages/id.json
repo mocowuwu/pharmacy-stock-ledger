@@ -5034,12 +5034,14 @@
       "orchid_not_a_backup": "Itu bukan cadangan Orchid. Pilih file .zip buatan Orchid.",
       "orchid_unreadable": "Cadangan ini tidak bisa dibaca. Mungkin dari versi Orchid lain, atau rusak.",
       "orchid_nothing": "Pilih minimal satu yang akan diimpor.",
+      "orchid_pay_unknown": "Gaji orang ini di Orchid memakai sesuatu yang tidak dikenal impor ini. Atur secara manual.",
       "orchid_balance_by_hand": "Saldo pasien ini sudah pernah diubah dengan tangan. Periksa.",
       "separate_shelf_shared": "Ada lokasi yang masih menjual dari stok lokasi lain. Beri lokasi itu stok sendiri dulu, lalu pisahkan.",
       "separate_stock_moving": "{transfers, plural, other {# kiriman stok antarlokasi}} masih di jalan. Terima atau batalkan dulu kirimannya.",
       "shelf_while_separate": "Lokasi yang dipisahkan tidak bisa memakai stok bersama.",
       "barcode_taken": "Barcode ini sudah dipakai produk lain.",
       "campaign_not_found": "Kampanye itu sudah tidak ada di sini.",
+      "orchid_day_not_past": "Ditutup hari ini atau sesudahnya. Impor dari cadangan yang dibuat setelah hari ini.",
       "clock_off": "Absen masuk lewat tombol sedang dimatikan."
     },
     "page": "Halaman {page} dari {pages}",
@@ -5270,7 +5272,9 @@
       "adjustment": "Perubahan",
       "balanceShort": "Saldo",
       "comment": "Catatan",
-      "balanceTitle": "Saldo Pasien"
+      "balanceTitle": "Saldo Pasien",
+      "before": "Sebelum sistem ini",
+      "beforeMore": "{shown} tiket terbaru dari {n}."
     },
     "balanceKind": {
       "pay_later": "Bayar nanti",
@@ -5999,7 +6003,11 @@
         "by_weekday": "Per hari dalam minggu",
         "by_hour": "Per jam",
         "by_week": "Per minggu",
-        "by_month": "Per bulan"
+        "by_month": "Per bulan",
+        "historyMonths": "Bulan",
+        "historyItems": "Item",
+        "historyStaff": "Penjualan per staf",
+        "historyHours": "Jam absen"
       },
       "col": {
         "account": "Akun",
@@ -6142,7 +6150,13 @@
         "withProduct": "Tiket dengan produk",
         "withheldTips": "Ditahan klinik",
         "worth": "Nilai",
-        "source": "Sumber"
+        "source": "Sumber",
+        "reductions": "Diskon dan retur",
+        "creditAdded": "Kredit ditambahkan",
+        "balanceUsed": "Saldo dan kredit terpakai",
+        "otherLines": "Lainnya",
+        "entries": "Catatan",
+        "noClockOut": "Jam pulang tidak terpakai"
       },
       "figure": {
         "afterSupplies": "Setelah bahan",
@@ -6208,7 +6222,9 @@
         "tipsOpen": "Belum dibayarkan",
         "units": "Unit",
         "worth": "Nilai",
-        "voided": "Dibatalkan (void)"
+        "voided": "Dibatalkan (void)",
+        "historyServices": "Layanan",
+        "historyProducts": "Produk"
       },
       "note": {
         "sales": "Penjualan dihitung saat tiket ditutup, setelah diskon dan tanpa PPN. Pengembalian dikurangi pada hari diberikan. Voucher dan saldo pasien baru dihitung saat dipakai.",
@@ -6237,7 +6253,8 @@
         "ledger": "Pembayaran tercatat di \"Dibayar di muka\" sampai tiketnya ditutup. Debit dan kredit selalu sama.",
         "campaigns": "Pemesanan dihitung untuk kampanye jika dibuat dalam {days} hari setelah pesan dan belum ada kampanye lain yang lebih baru.",
         "wagesHome": "Upah dihitung di lokasi utama tiap staf, juga untuk hari kerja di lokasi lain.",
-        "attendanceHours": "Satu hari dihitung sekali: jam yang diisi manajer, kalau tidak ada maka aplikasi absensi (jam biasa dan lembur yang disetujui), kalau tidak ada maka mesin absen."
+        "attendanceHours": "Satu hari dihitung sekali: jam yang diisi manajer, kalau tidak ada maka aplikasi absensi (jam biasa dan lembur yang disetujui), kalau tidak ada maka mesin absen.",
+        "history": "Catatan dari sebelum sistem ini, ditampilkan apa adanya. Tidak masuk total penjualan lain, laci kas, komisi, maupun gaji."
       },
       "names": {
         "sales_totals": {
@@ -6479,6 +6496,18 @@
         "campaign_results": {
           "title": "Hasil kampanye",
           "hint": "Pesan yang terkirim dan pemesanan setelahnya."
+        },
+        "history_sales": {
+          "title": "Riwayat: Penjualan per Bulan",
+          "hint": "Tiket sebelum sistem ini, dibawa dari Orchid."
+        },
+        "history_items": {
+          "title": "Riwayat: Layanan dan Produk",
+          "hint": "Yang terjual sebelum sistem ini, per item."
+        },
+        "history_staff": {
+          "title": "Riwayat: Staf dan Jam",
+          "hint": "Siapa mengerjakan apa, dan jam absen, sebelum sistem ini."
         }
       },
       "access": {
@@ -8380,11 +8409,15 @@
         "services": "Layanan",
         "products": "Produk",
         "employees": "Staf",
+        "pay": "Pengaturan gaji",
+        "bonuses": "Bonus layanan",
         "balances": "Saldo (pasien)",
         "prepaid": "Kunjungan prabayar (pasien)",
-        "sales": "Penjualan produk lama (untuk laporan)"
+        "sales": "Penjualan produk lama (untuk laporan)",
+        "visits": "Tiket dan kunjungan lama",
+        "hours": "Jam absen lama"
       },
-      "about": "Saldo dan kunjungan prabayar masuk ke setiap pasien dan tidak dihitung sebagai penjualan. Layanan yang punya kunjungan prabayar tetapi sudah tidak ada di daftar Orchid dibuat lagi. Semua produk masuk sebagai barang habis pakai tanpa stok: ubah golongan yang merupakan obat. Penjualan lama muncul di Penjualan dan Laba kotor, di lokasi ini.",
+      "about": "Saldo dan kunjungan prabayar masuk ke setiap pasien dan tidak dihitung sebagai penjualan. Layanan yang punya kunjungan prabayar tetapi sudah tidak ada di daftar Orchid dibuat lagi. Semua produk masuk sebagai barang habis pakai tanpa stok: ubah golongan yang merupakan obat. Penjualan lama muncul di Penjualan dan Laba kotor, di lokasi ini. Pengaturan gaji hanya masuk ke staf yang belum punya, dan bonus layanan hanya jika belum ada layanan berbonus. Periksa di bagian gaji setiap staf. Tiket lama dan jam absen disimpan sebagai riwayat yang hanya bisa dibaca: di tab Riwayat tiap pasien dan di laporan Riwayat.",
       "owed": "{count, plural, other {# pasien}} punya saldo atau kunjungan prabayar di cadangan.",
       "download": "Unduh daftarnya",
       "owes": "Berutang",

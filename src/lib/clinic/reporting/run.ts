@@ -5,6 +5,7 @@ import * as clients from "./clients";
 import { AWAY_DAYS } from "./clients";
 import { add, type Cell, type ReportParams, type ReportResult } from "./facts";
 import * as goods from "./goods";
+import * as history from "./history";
 import * as cash from "./money";
 import { CREDIT_DAYS } from "./money";
 import * as sales from "./sales";
@@ -33,6 +34,10 @@ export const RUN: Record<ClinicReportKey, Run> = {
   memberships: sales.membershipValue,
   package_sales: sales.packageSales,
   ended_tickets: sales.endedTickets,
+
+  history_sales: history.historySales,
+  history_items: history.historyItems,
+  history_staff: history.historyStaff,
 
   new_clients: clients.newClients,
   new_client_survey: clients.newClientSurvey,
