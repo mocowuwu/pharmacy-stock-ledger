@@ -226,6 +226,7 @@ export const GUIDES: readonly Guide[] = [
       { id: "locations", tip: true, warn: true },
       { id: "separate", tip: true, warn: true },
       { id: "system", permissions: ["settings.manage"], warn: true },
+      { id: "calendar", permissions: ["settings.manage"], warn: true },
     ],
   },
   {

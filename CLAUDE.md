@@ -570,6 +570,14 @@ relax one without saying so explicitly.
   shows only fields named there), and photos are served only through
   `/clinic/photos/[id]`, which checks `clinic.records`. Pictures uploaded for
   the website and staff are public by design and live apart from them.
+- **Google Calendar is a copy of the book, written one way.** Nothing is read
+  back. `src/lib/clinic/calendar-sync.ts` works out what every calendar should
+  hold and sends the difference, so nothing that changes a booking has to tell
+  it; it runs every minute. It signs in as a service account the owner made and
+  shares calendars with (`google.ts`), outgoing requests only. Google is sent a
+  first name, time, staff and clinic -- service names only if the owner turns
+  that on, and never notes, records or a phone number. The key is a secret like
+  the SMTP password: never sent to the browser or the audit log.
 
 ## Conventions
 
