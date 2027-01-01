@@ -129,6 +129,7 @@ export default async function ClientPage({ params, searchParams }: PageProps<"/c
               {!locked && sending.accounts && <SendBy what={{ kind: "invite", clientId: id }} label={t("clinic.message.invite")} phone={client.phone} email={client.email} mail={sending.mail} className={link} />}
               {!client.mergedInto && <ArchiveClient clientId={id} archived={client.archivedAt != null} />}
             </div>
+            {profile.before.length > 0 && <p className="text-sm"><Link prefetch={false} className={link} href={`${at}?tab=history`}>{t("clinic.profile.before")}: {profile.before[0].all}</Link></p>}
             {section(t("clinic.profile.recent"), visits(past.slice(0, 5), t("clinic.profile.noVisits")), past.length > 5 && <Link prefetch={false} className="text-sm text-accent hover:underline" href={`${at}?tab=history`}>{t("clinic.profile.seeAll")}</Link>)}
             {section(t("clinic.profile.upcoming"), visits(upcoming.slice(0, 5), t("clinic.profile.noUpcoming")))}
             {profile.sent.length > 0 && section(t("clinic.referral.sentBy", { n: profile.sent.length }), (
@@ -146,6 +147,19 @@ export default async function ClientPage({ params, searchParams }: PageProps<"/c
         {tab === "history" && (
           <>
             <Panel title={t("clinic.profile.history")} className="px-2 pb-2">{visits(profile.visits, t("clinic.profile.noVisits"), true)}</Panel>
+            {profile.before.length > 0 && (
+              <Panel title={t("clinic.profile.before")} className="px-2 pb-2">
+                <Records
+                  columns={[{ label: t("common.date") }, { label: t("clinic.line.service") }, { label: t("clinic.line.product") }, { label: t("clinic.book.with") }, { label: t("clinic.profile.ticketId") }, { label: t("common.total"), end: true }]}
+                  empty=""
+                  rows={profile.before.map((v) => ({
+                    key: v.id,
+                    cells: [<span key="d" className="tabular">{formatDate(v.day, locale)}</span>, v.services, v.products, v.employees, <span key="n" className="tabular">{v.number}</span>, <span key="t" className="tabular">{formatMoney(v.total)}</span>],
+                  }))}
+                />
+                {profile.before[0].all > profile.before.length && <p className="px-3 text-sm text-muted">{t("clinic.profile.beforeMore", { shown: profile.before.length, n: profile.before[0].all })}</p>}
+              </Panel>
+            )}
             <Panel title={t("clinic.profile.products")} className="px-2 pb-2">
               <Records
                 columns={[{ label: t("clinic.profile.item") }, { label: t("common.quantity"), end: true }, { label: t("common.date") }, { label: t("clinic.profile.ticketId") }, { label: t("common.total"), end: true }]}

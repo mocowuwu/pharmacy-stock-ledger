@@ -407,6 +407,24 @@ relax one without saying so explicitly.
   package with no ticket, so neither is a sale anywhere. It never asks for password or card columns, and brings products in
   as `consumable` because Orchid records no drug class. A real backup is patient
   data: never commit one; `ORCHID_BACKUP=<zip> npm test` tests against it.
+- **Pay is brought over from Orchid, and proven against it.** Hourly rate,
+  salary, service and product percentages go to staff who have no pay setup;
+  service bonuses only while no service has one. A setting Orchid uses that has
+  never been seen in a backup (a table, a deduction) leaves that person out. A
+  flat bonus is paid only where commission on that line is, as Orchid did.
+  `tests/clinic-orchid-pay.test.ts` compares `calculatePay` with every
+  commission calculation a real backup holds; Orchid keeps no wage calculation,
+  so hourly pay has nothing to be compared with.
+- **Orchid's past tickets and time clock are history, apart from everything.**
+  `clinic.history_tickets`, `history_lines` and `history_hours` hold what
+  happened before this system, as Orchid had it. They are no ticket, sale,
+  payment or time entry: nothing is in the ledger, the drawer, `facts`,
+  commission or payroll. Only the History reports (`reporting/history.ts`) and
+  the client's record read them, and nothing rewrites a row -- except that a
+  client who was missing is filled in on a later run, and a merge carries
+  theirs over. Products sold are also in `history_sale_lines` for the
+  pharmacy's reports, so the two are never added together. A run adds only the
+  ticket and time clock numbers that are not there yet.
 - **Checkout takes its locks in one order**: tickets (sorted), clients (sorted),
   gift cards, packages, memberships, supplies, batches, then the pharmacy's sale
   number. Group checkout closes several tickets in that same order; a new lock

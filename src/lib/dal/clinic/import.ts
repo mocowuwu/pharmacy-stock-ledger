@@ -77,7 +77,7 @@ export async function writeImport(input: unknown, bytes: Uint8Array): Promise<Im
 }
 
 /** What each part of an Orchid backup takes, beside `clinic.manage`. */
-const ORCHID_NEEDS: Record<OrchidPart, Permission> = { clients: "clinic.clients", services: "clinic.manage", products: "items.import", employees: "users.manage", balances: "clinic.balance", prepaid: "clinic.balance", sales: "sales.import_history" };
+const ORCHID_NEEDS: Record<OrchidPart, Permission> = { clients: "clinic.clients", services: "clinic.manage", products: "items.import", employees: "users.manage", pay: "clinic.payroll", bonuses: "clinic.payroll", balances: "clinic.balance", prepaid: "clinic.balance", sales: "sales.import_history", visits: "sales.import_history", hours: "clinic.payroll" };
 
 const orchidPartsFor = (session: ActiveSession) => ORCHID_PARTS.filter((part) => can(session.grant, ORCHID_NEEDS[part]));
 
@@ -106,7 +106,8 @@ export async function readOrchidBackup(bytes: Uint8Array) {
   const may = orchidPartsFor(session);
   const counts: Record<OrchidPart, number> = {
     clients: data.clients.length, services: data.items.filter((i) => !i.product).length, products: data.items.filter((i) => i.product).length, employees: data.employees.length,
-    balances: data.clients.filter((c) => c.balance !== 0).length, prepaid: new Set(data.prepaid.map((p) => p.clientId)).size, sales: data.sales.length,
+    pay: data.employees.filter((e) => e.pay && (e.pay.unknown || e.pay.hourly || e.pay.fixed || e.pay.service || e.pay.product)).length, bonuses: data.items.filter((i) => !i.product && i.bonus).length,
+    balances: data.clients.filter((c) => c.balance !== 0).length, prepaid: new Set(data.prepaid.map((p) => p.clientId)).size, sales: data.sales.length, visits: data.visits.length, hours: data.hours.length,
   };
   return { parts: may.map((part) => ({ part, count: counts[part] })), owed: may.includes("clients") ? owed(data) : [] };
 }

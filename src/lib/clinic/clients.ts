@@ -9,6 +9,7 @@ import {
   clientPhotos,
   clients,
   formResponses,
+  historyTickets,
   loyaltyEntries,
   memberships,
   messages,
@@ -265,7 +266,7 @@ export async function mergeClients(tx: Database, input: { keepId: string; mergeI
 
   for (const table of [
     tickets, clientNotes, treatmentRecords, clientPhotos, balanceEntries, clientPackages, formResponses, waitlist,
-    loyaltyEntries, messages, reviews,
+    loyaltyEntries, messages, reviews, historyTickets,
   ]) {
     await tx.update(table).set({ clientId: keep.id }).where(eq(table.clientId, gone.id));
   }
