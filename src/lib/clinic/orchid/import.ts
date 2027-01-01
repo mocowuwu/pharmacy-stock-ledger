@@ -1,30 +1,33 @@
 import { createHash } from "node:crypto";
 import type { Database } from "@/db/client";
-import { categories, clientNotes, clients, items } from "@/db/schema";
+import { and, eq, isNull } from "drizzle-orm";
+import { balanceEntries, categories, clientNotes, clientPackageItems, clientPackages, clients, items, services } from "@/db/schema";
 import { normaliseCode } from "@/lib/catalogue/code";
 import { commitImportRows } from "@/lib/catalogue/import";
 import type { DosageForm } from "@/lib/catalogue/enums";
 import { listedAt, ownFirst } from "@/lib/branches/separate";
 import { today } from "@/lib/format/date";
 import { commitHistoryRows, validateHistoryRows, type ParsedHistoryRow } from "@/lib/history/import";
+import { adjustBalance } from "../checkout";
 import { createClient } from "../clients";
 import { ClinicError } from "../errors";
 import { importFields, runImport, type ImportKind, type NewAccount } from "../import";
 import { normalisePhone } from "../phone";
-import type { OrchidClient, OrchidData } from "./read";
+import type { OrchidClient, OrchidData, OrchidPrepaid } from "./read";
 
 /**
  * Writes what an Orchid backup holds into the clinic. Safe to run again: what
  * is already here is left alone. No stock is created -- the counts in an old
- * backup are not what is on the shelf -- and no money is owed or credited:
- * balances and prepaid visits come back as a list to check.
+ * backup are not what is on the shelf. Balances and prepaid visits are brought
+ * over as what a client owes, holds or has left, never as a sale: the money
+ * changed hands before this system.
  *
  * A backup belongs to one clinic and goes on that clinic's lists. While the
  * clinics are kept separate, only those are looked at to see what is already
  * here: another clinic's client ORC-12 or product F01 is another one.
  */
 
-export const ORCHID_PARTS = ["clients", "services", "products", "employees", "sales"] as const;
+export const ORCHID_PARTS = ["clients", "services", "products", "employees", "balances", "prepaid", "sales"] as const;
 export type OrchidPart = (typeof ORCHID_PARTS)[number];
 
 export type OrchidLeft = { part: OrchidPart; what: string; code: string };
@@ -44,13 +47,16 @@ export type OrchidContext = {
 /** Orchid's own client number, kept so the paper records still find their person. */
 export const orchidNumber = (id: number) => `ORC-${id}`;
 
+/** On the balance entry this import writes, which is how a second run knows it. */
+export const ORCHID_BALANCE = "Orchid backup";
+
 const nameOf = (c: OrchidClient) => `${c.firstName} ${c.lastName}`.trim();
 const phoneOf = (c: OrchidClient) => c.phones.map((p) => normalisePhone(p)).find(Boolean) ?? null;
 
 export async function runOrchid(tx: Database, data: OrchidData, parts: readonly OrchidPart[], context: OrchidContext): Promise<OrchidOutcome> {
   const outcome: OrchidOutcome = { parts: [], left: [], accounts: [] };
   // Products before sales, so a sold line finds its product.
-  for (const part of ["clients", "services", "products", "employees", "sales"] as const) {
+  for (const part of ORCHID_PARTS) {
     if (parts.includes(part)) outcome.parts.push(await TAKE[part](tx, data, context, outcome));
   }
   return outcome;
@@ -160,6 +166,59 @@ const TAKE: Record<OrchidPart, Taker> = {
     });
   },
 
+  async balances(tx, data, { actorId, branchId }, outcome) {
+    const find = await orchidClients(tx, branchId);
+    return each(tx, "balances", data.clients.filter((c) => c.balance !== 0), (c) => `${orchidNumber(c.id)} ${nameOf(c)}`, outcome, async (inner, c) => {
+      const clientId = find(c.id);
+      const manual = await inner.select({ comment: balanceEntries.comment }).from(balanceEntries).where(and(eq(balanceEntries.clientId, clientId), eq(balanceEntries.kind, "manual")));
+      if (manual.some((e) => e.comment === ORCHID_BALANCE)) return "skipped";
+      // Somebody has already put a figure on this client by hand. Adding to it
+      // could count the same debt twice.
+      if (manual.length > 0) throw new ClinicError("orchid_balance_by_hand");
+      // Orchid counts what is owed upwards; here it is below zero.
+      await adjustBalance(inner, { clientId, delta: -c.balance, comment: ORCHID_BALANCE }, actorId);
+      return "added";
+    });
+  },
+
+  async prepaid(tx, data, context, outcome) {
+    const { branchId } = context;
+    const find = await orchidClients(tx, branchId);
+    const names = new Map(data.clients.map((c) => [c.id, nameOf(c)]));
+    const catalogue = async () => tx.select({ id: services.id, code: services.code, name: services.name }).from(services).where(listedAt(services, branchId)).orderBy(ownFirst(services, branchId));
+    const key = (value: string | null) => (value ?? "").trim().toLowerCase();
+    const serviceFor = (list: Awaited<ReturnType<typeof catalogue>>, p: OrchidPrepaid) =>
+      list.find((s) => p.code && key(s.code) === key(p.code)) ?? list.find((s) => key(s.name) === key(p.name));
+
+    // A visit can only be used against a service, and Orchid keeps visits of
+    // services since deleted. Those are made again, at what the visit cost.
+    let list = await catalogue();
+    const gone = new Map<string, OrchidPrepaid>();
+    for (const p of data.prepaid) if (!serviceFor(list, p)) gone.set(key(p.code) || key(p.name), p);
+    if (gone.size > 0) {
+      const records = [...gone.values()].map((p) => ({ code: p.code, name: p.name, category: "Orchid", price: String(p.price), minutes: "" }));
+      await throughImporter(tx, "services", "services", records, (i) => `${records[i].code} ${records[i].name}`, context, { parts: [], left: outcome.left, accounts: [] });
+      list = await catalogue();
+    }
+
+    const byClient = new Map<number, OrchidPrepaid[]>();
+    for (const p of data.prepaid) byClient.set(p.clientId, [...(byClient.get(p.clientId) ?? []), p]);
+    // Counted by client: theirs all go in, or none do.
+    return each(tx, "prepaid", [...byClient], ([id]) => `${orchidNumber(id)} ${names.get(id) ?? ""}`, outcome, async (inner, [id, rows]) => {
+      const clientId = find(id);
+      const [brought] = await inner.select({ id: clientPackages.id }).from(clientPackages).where(and(eq(clientPackages.clientId, clientId), isNull(clientPackages.ticketId))).limit(1);
+      if (brought) return "skipped";
+      for (const p of rows) {
+        const service = serviceFor(list, p);
+        if (!service) throw new ClinicError("service_not_found");
+        const name = p.name || service.name;
+        const [pack] = await inner.insert(clientPackages).values({ clientId, name, price: p.price * p.left }).returning({ id: clientPackages.id });
+        await inner.insert(clientPackageItems).values({ clientPackageId: pack.id, serviceId: service.id, serviceName: name, qty: p.left });
+      }
+      return "added";
+    });
+  },
+
   async sales(tx, data, context, outcome) {
     const count: Count = { part: "sales", added: 0, skipped: 0, left: 0 };
     if (data.sales.length === 0) return count;
@@ -186,7 +245,18 @@ const TAKE: Record<OrchidPart, Taker> = {
   },
 };
 
-/** Who Orchid says is owed something, or owes it. Nothing here is written anywhere. */
+/** Finds the client a backup means, following a duplicate that has since been merged away. */
+async function orchidClients(tx: Database, branchId: string) {
+  const rows = await tx.select({ id: clients.id, number: clients.clientNumber, mergedInto: clients.mergedInto }).from(clients).where(listedAt(clients, branchId)).orderBy(ownFirst(clients, branchId));
+  const byNumber = new Map(rows.reverse().map((c) => [c.number, c.mergedInto ?? c.id]));
+  return (id: number) => {
+    const found = byNumber.get(orchidNumber(id));
+    if (!found) throw new ClinicError("client_not_found");
+    return found;
+  };
+}
+
+/** Who Orchid says is owed something, or owes it. */
 export function owed(data: OrchidData): OrchidOwed[] {
   return data.clients.flatMap((c) => {
     const prepaid = data.prepaid.filter((p) => p.clientId === c.id).map((p) => `${p.left} x ${p.name}`).join("; ");

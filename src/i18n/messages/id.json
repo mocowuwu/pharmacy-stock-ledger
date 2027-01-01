@@ -5031,6 +5031,7 @@
       "orchid_not_a_backup": "Itu bukan cadangan Orchid. Pilih file .zip buatan Orchid.",
       "orchid_unreadable": "Cadangan ini tidak bisa dibaca. Mungkin dari versi Orchid lain, atau rusak.",
       "orchid_nothing": "Pilih minimal satu yang akan diimpor.",
+      "orchid_balance_by_hand": "Saldo pasien ini sudah pernah diubah dengan tangan. Periksa.",
       "separate_shelf_shared": "Ada lokasi yang masih menjual dari stok lokasi lain. Beri lokasi itu stok sendiri dulu, lalu pisahkan.",
       "separate_stock_moving": "{transfers, plural, other {# kiriman stok antarlokasi}} masih di jalan. Terima atau batalkan dulu kirimannya.",
       "shelf_while_separate": "Lokasi yang dipisahkan tidak bisa memakai stok bersama.",
@@ -6720,6 +6721,7 @@
     },
     "prepaid": {
       "bought": "{qty} dibeli {date}",
+        "broughtOver": "Dibawa dari Orchid",
       "unused": "Belum dipakai.",
       "fix": "Perbaiki jumlah",
       "leftNow": "Sisa sebenarnya"
@@ -8373,9 +8375,11 @@
         "services": "Layanan",
         "products": "Produk",
         "employees": "Staf",
+        "balances": "Saldo (pasien)",
+        "prepaid": "Kunjungan prabayar (pasien)",
         "sales": "Penjualan produk lama (untuk laporan)"
       },
-      "about": "Saldo dan kunjungan prabayar tidak diimpor. Setiap produk masuk sebagai barang habis pakai tanpa stok: ubah golongan produk yang merupakan obat. Penjualan lama tampil di laporan Penjualan dan Laba kotor, di lokasi ini.",
+      "about": "Saldo dan kunjungan prabayar masuk ke setiap pasien dan tidak dihitung sebagai penjualan. Layanan yang punya kunjungan prabayar tetapi sudah tidak ada di daftar Orchid dibuat lagi. Semua produk masuk sebagai barang habis pakai tanpa stok: ubah golongan yang merupakan obat. Penjualan lama muncul di Penjualan dan Laba kotor, di lokasi ini.",
       "owed": "{count, plural, other {# pasien}} punya saldo atau kunjungan prabayar di cadangan.",
       "download": "Unduh daftarnya",
       "owes": "Berutang",

@@ -5031,6 +5031,7 @@
       "orchid_not_a_backup": "That is not an Orchid backup. Choose the .zip file Orchid made.",
       "orchid_unreadable": "This backup cannot be read. It may be from another version of Orchid, or damaged.",
       "orchid_nothing": "Choose at least one thing to import.",
+      "orchid_balance_by_hand": "This client's balance was already changed by hand. Check it.",
       "separate_shelf_shared": "One location still sells from another's shelf. Give it its own shelf first, then separate them.",
       "separate_stock_moving": "{transfers, plural, one {# transfer between locations is} other {# transfers between locations are}} still on the way. Receive or call back what was sent first.",
       "shelf_while_separate": "Locations that are kept separate cannot share a shelf.",
@@ -6720,6 +6721,7 @@
     },
     "prepaid": {
       "bought": "{qty} bought on {date}",
+        "broughtOver": "Brought over from Orchid",
       "unused": "Not used yet.",
       "fix": "Correct the count",
       "leftNow": "How many are really left?"
@@ -8373,9 +8375,11 @@
         "services": "Services",
         "products": "Products",
         "employees": "Employees",
+        "balances": "Balances (clients)",
+        "prepaid": "Prepaid visits (clients)",
         "sales": "Past product sales (for reports)"
       },
-      "about": "Balances and prepaid visits are not imported. Every product comes in as a consumable with no stock: change the class of anything that is medicine. Past sales show under Sales and Gross profit, at this location.",
+      "about": "Balances and prepaid visits go on each client and count as no sale. A service that has prepaid visits but is no longer on Orchid's list is made again. Every product comes in as a consumable with no stock: change the class of anything that is medicine. Past sales show under Sales and Gross profit, at this location.",
       "owed": "{count, plural, one {# client has} other {# clients have}} a balance or prepaid visits in the backup.",
       "download": "Download that list",
       "owes": "Owes",

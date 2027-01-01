@@ -1,0 +1,1 @@
+ALTER TABLE "clinic"."client_packages" ALTER COLUMN "ticket_id" DROP NOT NULL;

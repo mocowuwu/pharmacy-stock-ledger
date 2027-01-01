@@ -15,7 +15,7 @@ export type OrchidClient = {
 export type OrchidItem = { code: string; name: string; product: boolean; category: string; price: number; minutes: number; pack: string };
 export type OrchidEmployee = { firstName: string; lastName: string; title: string; phone: string };
 export type OrchidSale = { day: string; ticket: number; code: string; name: string; qty: number; price: number; total: number; cost: number; payment: string; cashier: string };
-export type OrchidPrepaid = { clientId: number; name: string; left: number };
+export type OrchidPrepaid = { clientId: number; code: string; name: string; left: number; /** What one visit was sold for. */ price: number };
 export type OrchidData = {
   clients: OrchidClient[]; items: OrchidItem[]; employees: OrchidEmployee[];
   /** Product lines of closed tickets. Services are not here: the pharmacy's reports never hold them. */
@@ -86,9 +86,11 @@ export function readOrchid(zip: Uint8Array): OrchidData {
       };
     });
 
-  const prepaid = db.read("tblClientsPrePaid", ["fldClientID", "fldDescription", "fldCurrentQnt"])
+  const prepaid = db.read("tblClientsPrePaid", ["fldClientID", "fldPSID", "fldDescription", "fldCurrentQnt", "fldPrice"])
     .filter((p) => num(p.fldCurrentQnt) > 0)
-    .map((p) => ({ clientId: num(p.fldClientID), name: text(p.fldDescription), left: num(p.fldCurrentQnt) }));
+    .map((p) => ({ clientId: num(p.fldClientID), code: text(p.fldPSID), name: text(p.fldDescription), left: Math.round(num(p.fldCurrentQnt)), price: Math.max(0, Math.round(num(p.fldPrice))) }))
+    // Nobody collects a visit held by the walk-in.
+    .filter((p) => p.left > 0 && p.clientId > 0);
 
   return { clients, items, employees, sales, prepaid };
 }

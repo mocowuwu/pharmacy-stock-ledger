@@ -35,7 +35,7 @@ export function SessionRow({ session: s, mayCorrect }: { session: ClientProfile[
       </span>
       {history && (
         <Dialog title={history.name} onClose={() => setHistory(null)}>
-          <p className="text-sm text-muted">{t("clinic.prepaid.bought", { qty: history.qty, date: formatDate(history.boughtAt, locale) })} · <Link className="text-accent hover:underline" href={`/clinic/tickets/${history.ticketId}`}>{history.ticket}</Link></p>
+          <p className="text-sm text-muted">{t("clinic.prepaid.bought", { qty: history.qty, date: formatDate(history.boughtAt, locale) })} · {history.ticketId ? <Link className="text-accent hover:underline" href={`/clinic/tickets/${history.ticketId}`}>{history.ticket}</Link> : t("clinic.prepaid.broughtOver")}</p>
           <ul className="mt-2 divide-y divide-rule text-sm">
             {history.uses.map((u) => (
               <li key={u.id} className="flex justify-between gap-3 py-2.5">
