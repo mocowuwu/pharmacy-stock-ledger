@@ -383,6 +383,13 @@ relax one without saying so explicitly.
   the payment type, as correcting rows; never what was sold or for how much.
   Payments, balances, points, gift cards and package visits are append-only
   entries whose sum is the balance; nothing stores a running total.
+- **A discount category (VVIP, VIP) is a named rate a patient is put in**
+  (`clinic.discount_levels`, Settings > Discount Categories, `clinic.manage`;
+  putting a patient in one needs `clinic.price`). The better of the category's
+  rate and the patient's own is taken, never both, and a rate set for one
+  service or product category on the patient stands over both. Changing or
+  switching off a category reprices its patients' unpaid tickets. Categories
+  are the business's, not one clinic's.
 - **Every discount is worked out in `discounts.ts`, in one fixed order.** The
   line, then the client's own or their membership's (whichever is better for
   them), then promotions, then the whole ticket, then loyalty. The screen and

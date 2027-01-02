@@ -34,7 +34,7 @@ export default async function MergePage({ searchParams }: PageProps<"/clinic/cli
               name: `${client.firstName} ${client.lastName}`.trim(), phone: client.phone ?? "", email: client.email ?? "",
               address: [client.address, client.city, client.province, client.postalCode].filter(Boolean).join(", "),
               birthday: client.birthday ? formatDate(client.birthday, locale) : "", category: client.category ?? "", heardFrom: client.heardFrom ?? "",
-              discount: client.serviceDiscountBps + client.productDiscountBps > 0 || client.categoryDiscounts?.length ? `${formatRateBps(client.serviceDiscountBps)} / ${formatRateBps(client.productDiscountBps)}` : "",
+              discount: client.serviceDiscountBps + client.productDiscountBps > 0 || client.categoryDiscounts?.length || client.discountLevelId ? `${formatRateBps(client.serviceDiscountBps)} / ${formatRateBps(client.productDiscountBps)}` : "",
             },
           }))}
         />

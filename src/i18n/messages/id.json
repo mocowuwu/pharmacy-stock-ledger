@@ -2845,7 +2845,7 @@
           "discounts": {
             "title": "Diskon dan promosi",
             "steps": {
-              "1": "Diskon milik pasien diatur di profilnya dan terpotong sendiri. Hapus centangnya di tiket bila tidak dipakai. Kategori layanan atau produk bisa diberi tarif sendiri di sana, sebagai ganti tarif umum.",
+              "1": "Diskon milik pasien diatur di profilnya dan terpotong sendiri. Hapus centangnya di tiket bila tidak dipakai. Kategori layanan atau produk bisa diberi tarif sendiri di sana, sebagai ganti tarif umum. Pasien dalam kategori diskon, misalnya VVIP, mendapat tarifnya dengan cara yang sama: pilih kategorinya di profil; tarifnya diatur di Pengaturan, Kategori Diskon.",
               "2": "Centang promosi di ringkasan. Bila tidak berlaku, layar menyebutkan alasannya.",
               "3": "Bila akun Anda boleh mengubah harga, Anda juga bisa memberi potongan persen atau rupiah untuk satu baris atau seluruh tiket."
             }
@@ -4518,7 +4518,11 @@
       "edit": "Ubah Pasien",
       "lastVisitTitle": "Kunjungan terakhir",
       "basic": "Data Dasar",
-      "contact": "Preferensi Kontak"
+      "contact": "Preferensi Kontak",
+      "discountLevel": "Kategori diskon",
+      "noDiscountLevel": "Tidak ada",
+      "levelOption": "{name} (layanan {services}, produk {products})",
+      "levelOff": "{name} (nonaktif)"
     },
     "ticket": {
       "title": "Janji",
@@ -4822,7 +4826,8 @@
         "attendance": "Lokasi Kehadiran",
         "dashboards": "Dasbor",
         "timeclock": "Jam Kerja",
-        "calendar": "Google Calendar"
+        "calendar": "Google Calendar",
+        "discounts": "Kategori Diskon"
       },
       "typeNumber": "Jenis janji temu {n}",
       "addType": "Tambah Jenis",
@@ -4840,7 +4845,14 @@
       "sampleClinic": "Pasien, tiket, dan layanan klinik juga tetap ada. Produk yang dipilih di layanan dan paket perlu dipilih ulang.",
       "sampleEvery": "Produk di semua lokasi ikut dihapus, bukan hanya di lokasi yang sedang dibuka.",
       "clockButton": "Staf bisa absen masuk dengan tombol",
-      "clockButtonHint": "Matikan jika staf absen lewat aplikasi absensi. Tambah Jam tetap bisa dipakai, dan yang sudah absen masuk tetap bisa absen keluar."
+      "clockButtonHint": "Matikan jika staf absen lewat aplikasi absensi. Tambah Jam tetap bisa dipakai, dan yang sudah absen masuk tetap bisa absen keluar.",
+      "discounts": "Kategori Diskon",
+      "newDiscount": "Kategori Baru",
+      "editDiscount": "Ubah Kategori",
+      "discountName": "Nama kategori",
+      "discountsHint": "Beri nama sebuah tarif, misalnya VVIP, lalu pilih di profil pasien. Potongannya berlaku otomatis saat pembayaran.",
+      "noDiscounts": "Belum ada kategori diskon.",
+      "discountClients": "{n, plural, other {# pasien}}"
     },
     "errors": {
       "service_required": "Pilih setidaknya satu layanan.",
@@ -4982,7 +4994,7 @@
       "invalid_scale": "Tiap tingkat harus mulai lebih tinggi dari sebelumnya.",
       "profile_in_use": "Profil ini masih dipakai.",
       "invalid_break": "Istirahat harus berada di dalam jam kerja.",
-      "level_name_taken": "Nama tingkat akses itu sudah dipakai.",
+      "level_name_taken": "Nama itu sudah dipakai kategori lain.",
       "level_in_use": "Tingkat akses ini masih dipakai.",
       "level_owner": "Pemilik bisa melakukan semuanya dan tidak memakai tingkat akses.",
       "invalid_link": "Tautan harus diawali https://.",
@@ -5078,7 +5090,9 @@
       "calendar_id": "ID kalender berbentuk seperti alamat email.",
       "calendar_key": "Itu bukan file kunci service account dari Google.",
       "calendar_twice": "Kalender yang sama diisi dua kali. Masing-masing perlu kalendernya sendiri.",
-      "calendar_incomplete": "Untuk menyalakan, tambahkan file kunci dan minimal satu kalender."
+      "calendar_incomplete": "Untuk menyalakan, tambahkan file kunci dan minimal satu kalender.",
+      "level_not_found": "Kategori diskon tidak ditemukan.",
+      "level_name_required": "Beri nama kategorinya."
     },
     "page": "Halaman {page} dari {pages}",
     "line": {
@@ -8121,7 +8135,11 @@
         "export_taken": "Daftar diunduh",
         "clinics_given": "Lokasi yang boleh dibuka diubah",
         "clinics_separated": "Memisahkan semua lokasi",
-        "clinics_shared": "Menggabungkan lagi daftar semua lokasi"
+        "clinics_shared": "Menggabungkan lagi daftar semua lokasi",
+        "discount_level_edited": "Kategori diskon diubah",
+        "discount_level_added": "Kategori diskon ditambahkan",
+        "discount_level_off": "Kategori diskon dinonaktifkan",
+        "discount_level_on": "Kategori diskon diaktifkan"
       },
       "details": "Rincian",
       "about": "Pasien atau Tiket",

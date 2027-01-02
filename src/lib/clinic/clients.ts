@@ -8,6 +8,7 @@ import {
   clientPackages,
   clientPhotos,
   clients,
+  discountLevels,
   formResponses,
   historyTickets,
   loyaltyEntries,
@@ -52,6 +53,8 @@ export type ClientInput = {
   serviceDiscountBps?: number;
   productDiscountBps?: number;
   discountNote?: string | null;
+  /** The named discount they are in. Left out, they keep theirs; blank takes them out. */
+  discountLevelId?: string | null;
   /** Rates for single categories. Left out, they keep what they have. */
   categoryDiscounts?: CategoryDiscount[];
   /** The clinic's own number for them. Left out or blank keeps or allocates one. */
@@ -117,6 +120,7 @@ export function parseClient(input: ClientInput) {
     serviceDiscountBps: bps(input.serviceDiscountBps),
     productDiscountBps: bps(input.productDiscountBps),
     discountNote: input.discountNote === undefined ? undefined : blank(input.discountNote),
+    discountLevelId: input.discountLevelId === undefined ? undefined : blank(input.discountLevelId),
     categoryDiscounts: input.categoryDiscounts === undefined ? undefined : categoryRates(input.categoryDiscounts, bps),
     keyDates: input.keyDates === undefined ? undefined : keyDates(input.keyDates),
   };
@@ -126,6 +130,13 @@ function keyDates(list: Array<{ label: string; day: string }>) {
   const kept = list.map((d) => ({ label: d.label.trim().slice(0, 80), day: d.day })).filter((d) => d.label || d.day);
   if (kept.some((d) => !d.label || !/^\d{4}-\d{2}-\d{2}$/u.test(d.day))) throw new ClinicError("invalid_date");
   return kept.slice(0, 20);
+}
+
+/** Nobody is put in a discount that does not exist or was switched off. */
+async function assertLevelOn(tx: Database, id: string | null | undefined) {
+  if (!id) return;
+  const on = /^[0-9a-f-]{36}$/iu.test(id) && (await tx.$count(discountLevels, and(eq(discountLevels.id, id), isNull(discountLevels.archivedAt))));
+  if (!on) throw new ClinicError("invalid_discount");
 }
 
 /** A number typed by hand, for a clinic that brings its own card numbers. */
@@ -143,11 +154,12 @@ async function ownNumber(tx: Database, typed: string | null | undefined, client:
 /** Whether a save would change what a client pays. */
 export function changesDiscount(
   input: ClientInput,
-  before: { serviceDiscountBps: number; productDiscountBps: number; categoryDiscounts?: CategoryDiscount[] } = { serviceDiscountBps: 0, productDiscountBps: 0 },
+  before: { serviceDiscountBps: number; productDiscountBps: number; categoryDiscounts?: CategoryDiscount[]; discountLevelId?: string | null } = { serviceDiscountBps: 0, productDiscountBps: 0 },
 ) {
   return (
     (input.serviceDiscountBps ?? before.serviceDiscountBps) !== before.serviceDiscountBps ||
     (input.productDiscountBps ?? before.productDiscountBps) !== before.productDiscountBps ||
+    (input.discountLevelId === undefined ? false : (input.discountLevelId || null) !== (before.discountLevelId ?? null)) ||
     !sameRates(input.categoryDiscounts ?? before.categoryDiscounts ?? [], before.categoryDiscounts ?? [])
   );
 }
@@ -156,7 +168,7 @@ export function changesDiscount(
  * A client's unpaid tickets, held. Always before the client's own row, which
  * is the order closing a ticket takes them in.
  */
-async function lockOpenTickets(tx: Database, clientIds: string[]) {
+export async function lockOpenTickets(tx: Database, clientIds: string[]) {
   return tx
     .select({ id: tickets.id })
     .from(tickets)
@@ -192,6 +204,7 @@ export async function createClient(
   const values = parseClient(input);
   const branchId = options.branchId ?? MAIN_BRANCH_ID;
   await assertListed(tx, clients, [values.referredBy], branchId, "client_not_found");
+  await assertLevelOn(tx, values.discountLevelId);
   if (values.phone && !options.allowDuplicate) {
     const [twin] = await tx
       .select({ name: clients.firstName, last: clients.lastName, number: clients.clientNumber })
@@ -221,6 +234,7 @@ export async function updateClient(tx: Database, clientId: string, input: Client
   const open = await lockOpenTickets(tx, [clientId]);
   const [before] = await tx.select().from(clients).where(eq(clients.id, clientId)).for("update");
   if (!before) throw new ClinicError("client_not_found");
+  if (values.discountLevelId !== before.discountLevelId) await assertLevelOn(tx, values.discountLevelId);
   if (values.referredBy !== before.referredBy) await assertListed(tx, clients, [values.referredBy], before.branchId, "client_not_found");
   const clientNumber = (await ownNumber(tx, input.clientNumber, before)) ?? undefined;
   const [client] = await tx
@@ -295,7 +309,7 @@ export async function mergeClients(tx: Database, input: { keepId: string; mergeI
     return first[key] || second[key];
   };
   const home = from("address").find((c) => c.address || c.city || c.province || c.postalCode) ?? keep;
-  const hasDiscount = (c: typeof keep) => c.serviceDiscountBps + c.productDiscountBps > 0 || c.categoryDiscounts.length > 0;
+  const hasDiscount = (c: typeof keep) => c.serviceDiscountBps + c.productDiscountBps > 0 || c.categoryDiscounts.length > 0 || c.discountLevelId != null;
   const discount = from("discount").find(hasDiscount) ?? keep;
   await tx
     .update(clients)
@@ -320,6 +334,7 @@ export async function mergeClients(tx: Database, input: { keepId: string; mergeI
       serviceDiscountBps: discount.serviceDiscountBps,
       productDiscountBps: discount.productDiscountBps,
       discountNote: discount.discountNote,
+      discountLevelId: discount.discountLevelId,
       categoryDiscounts: discount.categoryDiscounts,
       keyDates: [...keep.keyDates, ...gone.keyDates.filter((d) => !keep.keyDates.some((k) => k.label === d.label && k.day === d.day))],
       referralCreditedAt: keep.referralCreditedAt ?? gone.referralCreditedAt,

@@ -1,7 +1,8 @@
-import { asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import type { Database } from "@/db/client";
 import {
   clients,
+  discountLevels,
   items,
   loyaltyRewards,
   promotions,
@@ -47,9 +48,17 @@ export async function standingDiscounts(
 ): Promise<Pick<DiscountContext, "client" | "membership">> {
   if (!clientId) return { client: null, membership: null };
   const [client] = await tx
-    .select({ service: clients.serviceDiscountBps, product: clients.productDiscountBps, note: clients.discountNote, categories: clients.categoryDiscounts })
+    .select({ service: clients.serviceDiscountBps, product: clients.productDiscountBps, note: clients.discountNote, categories: clients.categoryDiscounts, levelId: clients.discountLevelId })
     .from(clients)
     .where(eq(clients.id, clientId));
+  const [level] = client?.levelId
+    ? await tx.select().from(discountLevels).where(and(eq(discountLevels.id, client.levelId), isNull(discountLevels.archivedAt)))
+    : [];
+  // Their own rate or their level's, whichever is better for them. A rate set
+  // for one category on the patient still stands over both.
+  const service = Math.max(client?.service ?? 0, level?.serviceDiscountBps ?? 0);
+  const product = Math.max(client?.product ?? 0, level?.productDiscountBps ?? 0);
+  const fromLevel = level && level.serviceDiscountBps >= (client?.service ?? 0) && level.productDiscountBps >= (client?.product ?? 0);
   const membership = await runningMembership(tx, clientId);
   const rates = (kind: "service" | "product") =>
     new Map(client?.categories.filter((c) => c.kind === kind).map((c) => [c.categoryId, c.bps]));
@@ -63,9 +72,9 @@ export async function standingDiscounts(
   const spelled = (list: Array<{ id: string; categoryId: string | null }>, of: Map<string, number>) =>
     Object.fromEntries(list.map((row) => [row.id, of.get(row.categoryId!)!]));
   return {
-    client: client && (client.service || client.product || client.categories.length)
+    client: client && (service || product || client.categories.length)
       ? {
-          name: client.note, serviceBps: client.service, productBps: client.product,
+          name: fromLevel ? level.name : client.note, serviceBps: service, productBps: product,
           byService: spelled(serviceRows, serviceRates), byItem: spelled(itemRows, productRates),
         }
       : null,
