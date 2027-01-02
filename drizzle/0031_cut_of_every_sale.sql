@@ -1,0 +1,3 @@
+ALTER TABLE "clinic"."employee_pay" ADD COLUMN "cut_service_bps" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
+ALTER TABLE "clinic"."employee_pay" ADD COLUMN "cut_product_bps" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
+ALTER TABLE "clinic"."employee_pay" ADD CONSTRAINT "clinic_employee_pay_cut" CHECK ("clinic"."employee_pay"."cut_service_bps" between 0 and 10000 and "clinic"."employee_pay"."cut_product_bps" between 0 and 10000);

@@ -434,6 +434,12 @@ relax one without saying so explicitly.
   gift cards, packages, memberships, supplies, batches, then the pharmacy's sale
   number. Group checkout closes several tickets in that same order; a new lock
   goes in its place in the list, never at the end because it was written last.
+- **A cut of every sale is on top of commission** (`employee_pay.cut_service_bps`,
+  `cut_product_bps`): a share of every service and product line on a closed ticket,
+  whoever is named on it or nobody, after discounts and without tax. It is the
+  person's own, not a profile's, counts as commission for "wage or commission,
+  whichever is higher", and stands in a run's detail as `cutService`/`cutProduct`.
+  Only a cut an earlier run paid is ever taken back. The pharmacy till earns none.
 - **Several clinics are one business in one database.** Clients, services, the
   catalogue, prices, item minimums, suppliers, gift cards, packages, memberships,
   points, balances, payroll, settings, the timezone and every number series are

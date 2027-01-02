@@ -82,7 +82,14 @@ export type PayLine = {
   bonus?: number;
 };
 
-export type PaidLine = Pick<PayLine, "day" | "ticket" | "name" | "kind" | "base"> & { commission: number; bonus: number };
+/** A `cut` is somebody's share of a sale, whoever did or sold it. */
+export type PaidLine = Pick<PayLine, "day" | "ticket" | "name" | "base"> & {
+  kind: PayLine["kind"] | "cutService" | "cutProduct";
+  commission: number;
+  bonus: number;
+};
+
+export const isCut = (kind: string) => kind === "cutService" || kind === "cutProduct";
 
 /**
  * Commission on a period's lines, line by line and adding up.

@@ -5983,7 +5983,9 @@
         "service": "Layanan",
         "product": "Produk",
         "package": "Paket",
-        "membership": "Keanggotaan"
+        "membership": "Keanggotaan",
+        "cutService": "Bagian dari layanan",
+        "cutProduct": "Bagian dari produk"
       },
       "contact": {
         "phone": "Nomor telepon tidak valid",
@@ -7099,7 +7101,11 @@
         "pendingOvertime": "{count} pengajuan lembur masih menunggu dan tidak akan dibayar.",
         "openStretches": "{count} absen masuk belum ada absen pulang dan tidak akan dihitung.",
         "unlinked": "{count} orang yang absen tidak ada di daftar staf, jadi tidak akan digaji."
-      }
+      },
+      "cut": "Bagian dari setiap penjualan",
+      "cutHint": "Bagian dari setiap layanan dan produk yang dijual di kasir, siapa pun yang mengerjakan atau menjualnya. Dibayar di luar komisi. Kosongkan jika tidak ada.",
+      "cutServiceBps": "Semua layanan",
+      "cutProductBps": "Semua produk"
     },
     "order": {
       "one": "Pesanan",

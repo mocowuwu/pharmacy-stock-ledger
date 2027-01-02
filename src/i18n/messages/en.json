@@ -5983,7 +5983,9 @@
         "service": "Service",
         "product": "Product",
         "package": "Package",
-        "membership": "Membership"
+        "membership": "Membership",
+        "cutService": "Cut on a service",
+        "cutProduct": "Cut on a product"
       },
       "contact": {
         "phone": "Phone number does not look right",
@@ -7099,7 +7101,11 @@
         "pendingOvertime": "Overtime claims still waiting, which will not be paid: {count}.",
         "openStretches": "Check-ins with no check-out yet, which will not be counted: {count}.",
         "unlinked": "People who checked in but are not on the staff list, so will not be paid: {count}."
-      }
+      },
+      "cut": "Cut of every sale",
+      "cutHint": "A share of every service and product sold at checkout, whoever did or sold it. Paid on top of commission. Empty for none.",
+      "cutServiceBps": "All services",
+      "cutProductBps": "All products"
     },
     "order": {
       "one": "Order",

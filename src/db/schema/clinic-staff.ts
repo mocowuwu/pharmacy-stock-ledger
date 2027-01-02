@@ -90,12 +90,18 @@ export const employeePay = clinic.table(
     product: rule("product"),
     /** On selling a package or membership; doing the sessions pays separately. */
     packageSale: rule("package_sale"),
+    /** A share of every service and every product sale, whoever did or sold it. Basis points. */
+    cutServiceBps: integer("cut_service_bps").notNull().default(0),
+    cutProductBps: integer("cut_product_bps").notNull().default(0),
     updatedBy: uuid("updated_by")
       .notNull()
       .references(() => users.id),
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },
-  (t) => [check("clinic_employee_pay_hourly", sql`${t.hourly} is null or ${t.hourly} >= 0`)],
+  (t) => [
+    check("clinic_employee_pay_hourly", sql`${t.hourly} is null or ${t.hourly} >= 0`),
+    check("clinic_employee_pay_cut", sql`${t.cutServiceBps} between 0 and 10000 and ${t.cutProductBps} between 0 and 10000`),
+  ],
 );
 
 /** One service or product paid differently, for one person or for everybody. */
