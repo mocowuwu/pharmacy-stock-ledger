@@ -166,6 +166,12 @@ export async function saveTaxAction(...args: Args<typeof checkout.writeTax>) {
 export async function switchTaxAction(...args: Args<typeof checkout.switchTax>) {
   return change(async () => void (await checkout.switchTax(...args)));
 }
+export async function saveDiscountLevelAction(...args: Args<typeof checkout.writeDiscountLevel>) {
+  return change(async () => (await checkout.writeDiscountLevel(...args)).id);
+}
+export async function switchDiscountLevelAction(...args: Args<typeof checkout.switchDiscount>) {
+  return change(async () => void (await checkout.switchDiscount(...args)));
+}
 export async function balanceAction(...args: Args<typeof checkout.editBalance>) {
   return change(() => checkout.editBalance(...args));
 }

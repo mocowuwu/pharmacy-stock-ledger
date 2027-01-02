@@ -436,7 +436,7 @@ export async function readEmployeePay(userId: string) {
 export async function writeEmployeePay(input: EmployeePayInput) {
   await clinicWrite("clinic.payroll", async (tx, s) => { await assertMyStaff(tx, s, [input.userId]); return saveEmployeePay(tx, input, s.user.id, s.branch.id); }, (p) => ({
     action: "pay_saved", entityType: "employees", entityId: p.userId,
-    after: { hourly: p.hourly, fixed: p.fixed, higherOf: p.higherOf, profileId: p.profileId, service: p.service, product: p.product, packageSale: p.packageSale },
+    after: { hourly: p.hourly, fixed: p.fixed, higherOf: p.higherOf, profileId: p.profileId, service: p.service, product: p.product, packageSale: p.packageSale, cutServiceBps: p.cutServiceBps, cutProductBps: p.cutProductBps },
   }));
 }
 

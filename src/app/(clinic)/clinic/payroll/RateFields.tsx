@@ -13,7 +13,7 @@ import { PercentInput } from "../checkout/_parts/Discounts";
 export const NO_RULE: CommissionRule = { mode: "none", bps: 0, tiers: [] };
 export type Exception = ExceptionInput & { name: string };
 
-/** Nothing, one rate, or a scale that grows with what somebody sold. */
+/** Nothing, one rate, rupiah each, or a scale that grows with what somebody sold. */
 export function RuleField({ label, value, onChange }: { label: string; value: CommissionRule; onChange: (rule: CommissionRule) => void }) {
   const t = useTranslations();
   const scale = value.mode === "sliding" || value.mode === "stepped";
@@ -32,6 +32,12 @@ export function RuleField({ label, value, onChange }: { label: string; value: Co
           {COMMISSION_MODES.map((m) => <option key={m} value={m}>{t(`clinic.payroll.mode.${m}`)}</option>)}
         </select>
         {value.mode === "fixed" && <span className="inline-flex items-center gap-1 text-sm"><PercentInput bps={value.bps} className="w-24!" label={label} onChange={(bps) => onChange({ ...value, bps })} />%</span>}
+        {value.mode === "amount" && (
+          <span className="inline-flex items-center gap-2 text-sm">
+            Rp <MoneyInput value={value.amount ?? 0} label={label} className="w-40" onChange={(amount) => onChange({ ...value, amount: amount ?? 0 })} />
+            <span className="text-muted">{t("clinic.payroll.each")}</span>
+          </span>
+        )}
       </div>
       {scale && (
         <>

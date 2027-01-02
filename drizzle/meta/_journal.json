@@ -218,6 +218,20 @@
       "when": 1798830075649,
       "tag": "0030_daffy_warhawk",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1798870797898,
+      "tag": "0031_discount_levels",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1798908433952,
+      "tag": "0032_cut_of_every_sale",
+      "breakpoints": true
     }
   ]
 }

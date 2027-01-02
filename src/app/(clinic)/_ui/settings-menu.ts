@@ -18,7 +18,7 @@ export const SETTINGS_MENU: Array<{ key: string; items: SettingsEntry[] }> = [
   {
     key: "management", items: [
       { href: at, label: "clinic.settings.item.book", permissions: MANAGE, ...clinic },
-      page("look", MANAGE, clinic), page("lists", MANAGE, clinic), page("taxes", MANAGE, clinic), page("receipts", MANAGE, clinic), page("loyalty", MANAGE, clinic),
+      page("look", MANAGE, clinic), page("lists", MANAGE, clinic), page("taxes", MANAGE, clinic), page("discounts", MANAGE, clinic), page("receipts", MANAGE, clinic), page("loyalty", MANAGE, clinic),
       page("locations", MANAGE), page("menu", MANAGE), page("time-clock", MANAGE),
     ],
   },

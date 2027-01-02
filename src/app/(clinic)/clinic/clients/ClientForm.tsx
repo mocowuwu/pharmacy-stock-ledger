@@ -12,11 +12,13 @@ import { Check } from "../../_ui/fields";
 import { Icon } from "../../_ui/icons";
 import { Panel, Refusal, SaveBar } from "../../_ui/parts";
 import { iconButton, neutral, outline, primary, plain } from "../../_ui/styles";
+import { formatRateBps } from "@/lib/format/money";
 import { PercentInput } from "../checkout/_parts/Discounts";
 
 /** Words the clinic already uses, offered while typing: two spellings are two categories. */
 type Named = Array<{ id: string; name: string }>;
-type Words = { categories: string[]; sources: string[]; discountable: { service: Named; product: Named } };
+type Level = { id: string; name: string; serviceDiscountBps: number; productDiscountBps: number; off: boolean };
+type Words = { categories: string[]; sources: string[]; discountable: { service: Named; product: Named }; levels: Level[] };
 
 export function ClientForm({ id, initial, referrer, words, mayPrice, mayNumber }: {
   id: string | null; initial: ClientInput; referrer: PickedClient | null; words: Words;
@@ -75,6 +77,18 @@ export function ClientForm({ id, initial, referrer, words, mayPrice, mayNumber }
         <Panel title={t("clinic.client.discount")}>
           <p className="px-5 pb-2.5 text-sm text-muted">{t("clinic.client.discountHint")}</p>
           <div className={grid}>
+            {words.levels.some((l) => !l.off || l.id === form.discountLevelId) && (
+              <div className="sm:col-span-3 sm:max-w-sm">
+                <Field label={t("clinic.client.discountLevel")}>
+                  <select value={form.discountLevelId ?? ""} onChange={(e) => setForm({ ...form, discountLevelId: e.target.value })} className={inputClass}>
+                    <option value="">{t("clinic.client.noDiscountLevel")}</option>
+                    {words.levels.filter((l) => !l.off || l.id === form.discountLevelId).map((l) => (
+                      <option key={l.id} value={l.id}>{t(l.off ? "clinic.client.levelOff" : "clinic.client.levelOption", { name: l.name, services: formatRateBps(l.serviceDiscountBps), products: formatRateBps(l.productDiscountBps) })}</option>
+                    ))}
+                  </select>
+                </Field>
+              </div>
+            )}
             <Field label={t("clinic.client.offServices")}><PercentInput bps={form.serviceDiscountBps ?? 0} label={t("clinic.client.offServices")} onChange={(serviceDiscountBps) => setForm({ ...form, serviceDiscountBps })} /></Field>
             <Field label={t("clinic.client.offProducts")}><PercentInput bps={form.productDiscountBps ?? 0} label={t("clinic.client.offProducts")} onChange={(productDiscountBps) => setForm({ ...form, productDiscountBps })} /></Field>
             {text("discountNote")}

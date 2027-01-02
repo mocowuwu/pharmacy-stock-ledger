@@ -507,6 +507,27 @@ export const packageItems = clinic.table(
   ],
 );
 
+/** A named rate, such as VVIP, that any number of patients can be put in. */
+export const discountLevels = clinic.table(
+  "discount_levels",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    serviceDiscountBps: integer("service_discount_bps").notNull().default(0),
+    productDiscountBps: integer("product_discount_bps").notNull().default(0),
+    /** Switched off: it takes nothing off anybody, and is offered to nobody new. */
+    archivedAt: ts("archived_at"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("clinic_discount_levels_name_idx").on(sql`lower(${t.name})`).where(sql`${t.archivedAt} is null`),
+    check(
+      "clinic_discount_levels_rates",
+      sql`${t.serviceDiscountBps} between 0 and 10000 and ${t.productDiscountBps} between 0 and 10000`,
+    ),
+  ],
+);
+
 /** Pharmacy items inside a package. No foreign key to the item: see the top. */
 export const packageProducts = clinic.table(
   "package_products",
@@ -558,6 +579,8 @@ export const clients = clinic.table(
       .$type<Array<{ kind: "service" | "product"; categoryId: string; bps: number }>>()
       .notNull()
       .default([]),
+    /** The named rate they are in. The better of it and their own is taken. */
+    discountLevelId: uuid("discount_level_id").references(() => discountLevels.id),
     /** Why they have it: "family of staff", "VIP". */
     discountNote: text("discount_note"),
     /** Days worth remembering beside a birthday: an anniversary, a surgery. */

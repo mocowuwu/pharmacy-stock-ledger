@@ -2845,7 +2845,7 @@
           "discounts": {
             "title": "Discounts and promotions",
             "steps": {
-              "1": "A client's own discount is set in their profile and comes off by itself. Untick it on the ticket to leave it out. A service or product category can have its own rate there, which replaces the general one.",
+              "1": "A client's own discount is set in their profile and comes off by itself. Untick it on the ticket to leave it out. A service or product category can have its own rate there, which replaces the general one. A patient in a discount category, such as VVIP, gets its rate the same way: choose the category on the profile; the rates are set in Settings, Discount Categories.",
               "2": "Tick a promotion under Order Summary. If it does not apply, the screen says why.",
               "3": "If your account may change prices, you can also take a percentage or an amount off one line or the whole ticket."
             }
@@ -4518,7 +4518,11 @@
       "edit": "Edit Client",
       "lastVisitTitle": "Last Visit",
       "basic": "Basic Information",
-      "contact": "Contact Preferences"
+      "contact": "Contact Preferences",
+      "discountLevel": "Discount category",
+      "noDiscountLevel": "None",
+      "levelOption": "{name} (services {services}, products {products})",
+      "levelOff": "{name} (switched off)"
     },
     "ticket": {
       "title": "Appointment",
@@ -4822,7 +4826,8 @@
         "attendance": "Attendance Locations",
         "dashboards": "Dashboards",
         "timeclock": "Time Clock",
-        "calendar": "Google Calendar"
+        "calendar": "Google Calendar",
+        "discounts": "Discount Categories"
       },
       "typeNumber": "Appointment type {n}",
       "addType": "Add New Type",
@@ -4840,7 +4845,14 @@
       "sampleClinic": "Clinic clients, tickets and services stay too. Products chosen on services and packages have to be chosen again.",
       "sampleEvery": "The products of every location are cleared, not only those of the one that is open.",
       "clockButton": "Staff can clock in with a button",
-      "clockButtonHint": "Turn this off if staff check in with the attendance app. Add Hours still works, and someone already clocked in can still clock out."
+      "clockButtonHint": "Turn this off if staff check in with the attendance app. Add Hours still works, and someone already clocked in can still clock out.",
+      "discounts": "Discount Categories",
+      "newDiscount": "New Category",
+      "editDiscount": "Edit Category",
+      "discountName": "Category name",
+      "discountsHint": "Give a rate a name, such as VVIP, then choose it on a patient's profile. It comes off by itself at checkout.",
+      "noDiscounts": "No discount categories yet.",
+      "discountClients": "{n, plural, one {# patient} other {# patients}}"
     },
     "errors": {
       "service_required": "Choose at least one service.",
@@ -4982,7 +4994,7 @@
       "invalid_scale": "Each step has to start higher than the one before.",
       "profile_in_use": "Someone still uses this profile.",
       "invalid_break": "The break has to fall inside the working hours.",
-      "level_name_taken": "An access level already has that name.",
+      "level_name_taken": "Another category already has that name.",
       "level_in_use": "Someone is still on this access level.",
       "level_owner": "The owner can do everything and has no access level.",
       "invalid_link": "The link has to start with https://.",
@@ -5078,7 +5090,9 @@
       "calendar_id": "A calendar ID looks like an email address.",
       "calendar_key": "That is not the key file Google gives for a service account.",
       "calendar_twice": "The same calendar is entered twice. Each one needs its own.",
-      "calendar_incomplete": "To switch this on, add the key file and at least one calendar."
+      "calendar_incomplete": "To switch this on, add the key file and at least one calendar.",
+      "level_not_found": "That discount category was not found.",
+      "level_name_required": "Give the category a name."
     },
     "page": "Page {page} of {pages}",
     "line": {
@@ -5983,7 +5997,9 @@
         "service": "Service",
         "product": "Product",
         "package": "Package",
-        "membership": "Membership"
+        "membership": "Membership",
+        "cutService": "Cut on a service",
+        "cutProduct": "Cut on a product"
       },
       "contact": {
         "phone": "Phone number does not look right",
@@ -7041,9 +7057,12 @@
       "rateKind": "How {name} is paid",
       "asPercent": "percent",
       "asAmount": "Rp each",
+      "each": "each",
+      "amountEach": "{amount} each",
       "mode": {
         "none": "No commission",
         "fixed": "One rate",
+        "amount": "Fixed rupiah",
         "sliding": "Sliding scale",
         "stepped": "Stepped scale"
       },
@@ -7099,7 +7118,11 @@
         "pendingOvertime": "Overtime claims still waiting, which will not be paid: {count}.",
         "openStretches": "Check-ins with no check-out yet, which will not be counted: {count}.",
         "unlinked": "People who checked in but are not on the staff list, so will not be paid: {count}."
-      }
+      },
+      "cut": "Cut of every sale",
+      "cutHint": "A share of every service and product sold at checkout, whoever did or sold it. Paid on top of commission. Empty for none.",
+      "cutServiceBps": "All services",
+      "cutProductBps": "All products"
     },
     "order": {
       "one": "Order",
@@ -8121,7 +8144,11 @@
         "export_taken": "List exported",
         "clinics_given": "Locations somebody may open changed",
         "clinics_separated": "Kept the locations separate",
-        "clinics_shared": "Shared the lists between the locations again"
+        "clinics_shared": "Shared the lists between the locations again",
+        "discount_level_edited": "Discount category edited",
+        "discount_level_added": "Discount category added",
+        "discount_level_off": "Discount category switched off",
+        "discount_level_on": "Discount category switched on"
       },
       "details": "Details",
       "about": "Client or Ticket",

@@ -5,6 +5,7 @@ import {
   batches,
   clients,
   clinicTaxes,
+  discountLevels,
   giftCardEntries,
   giftCards,
   items,
@@ -41,6 +42,7 @@ import {
 import { priceOfPackage } from "@/lib/clinic/catalogue";
 import { dayRange } from "@/lib/clinic/book";
 import { editClosedTicket, type ClosedEdit } from "@/lib/clinic/closed";
+import { saveDiscountLevel, switchDiscountLevel } from "@/lib/clinic/discount-levels";
 import { ClinicError } from "@/lib/clinic/errors";
 import { activeRewards } from "@/lib/clinic/loyalty";
 import { loadOptions } from "@/lib/clinic/options";
@@ -382,6 +384,39 @@ export async function switchTax(id: string, off: boolean) {
       return tax;
     },
     (tax) => ({ action: off ? "tax_off" : "tax_on", entityType: "taxes", entityId: tax.id, after: { name: tax.name } }),
+  );
+}
+
+/* --------------------------------------------------------- discount levels */
+
+export async function listDiscountLevels() {
+  const { db } = await clinicRead("clinic.manage");
+  return db
+    .select({
+      id: discountLevels.id, name: discountLevels.name, serviceDiscountBps: discountLevels.serviceDiscountBps,
+      productDiscountBps: discountLevels.productDiscountBps, archivedAt: discountLevels.archivedAt,
+      clients: sql<number>`(select count(*) from clinic.clients c where c.discount_level_id = "clinic"."discount_levels"."id" and c.merged_into is null)::int`,
+    })
+    .from(discountLevels)
+    .orderBy(sql`${discountLevels.archivedAt} is not null`, asc(discountLevels.name));
+}
+
+export async function writeDiscountLevel(input: Parameters<typeof saveDiscountLevel>[1]) {
+  return clinicWrite(
+    "clinic.manage",
+    async (tx) => saveDiscountLevel(tx, input),
+    (level) => ({
+      action: input.id ? "discount_level_edited" : "discount_level_added", entityType: "discount_levels", entityId: level.id,
+      after: { name: level.name, serviceDiscountBps: level.serviceDiscountBps, productDiscountBps: level.productDiscountBps },
+    }),
+  );
+}
+
+export async function switchDiscount(id: string, off: boolean) {
+  return clinicWrite(
+    "clinic.manage",
+    async (tx) => switchDiscountLevel(tx, id, off),
+    (level) => ({ action: off ? "discount_level_off" : "discount_level_on", entityType: "discount_levels", entityId: level.id, after: { name: level.name } }),
   );
 }
 

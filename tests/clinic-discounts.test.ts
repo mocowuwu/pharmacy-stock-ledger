@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { createTestDb, type TestDb } from "./helpers/db";
 import { seedClinic } from "./helpers/clinic";
 import { MAIN_BRANCH_ID } from "@/lib/branches/ids";
+import { saveDiscountLevel, switchDiscountLevel } from "@/lib/clinic/discount-levels";
 import {
   categories, clinicSettings, giftCards, items, services, loyaltyEntries, membershipPeriods, memberships, sales, settings, taxRates, ticketDiscounts,
   ticketLines, tickets,
@@ -546,5 +547,37 @@ describe("a client's own rate for a category", () => {
 
   it("still gives way to a better membership", () => {
     expect(off({ client, membership: { name: "Gold", serviceBps: 1_500, productBps: 0 } })).toEqual([0.2, 0.15, 0.15, 0.05, 0]);
+  });
+});
+
+describe("a named discount category", () => {
+  const level = (name: string, serviceDiscountBps: number, id: string | null = null) =>
+    inTx((tx) => saveDiscountLevel(tx, { id, name, serviceDiscountBps, productDiscountBps: 0 }));
+
+  it("comes off for its patients, never stacked on their own rate, and follows a change to the category", async () => {
+    const service = await c.service({ price: 200_000 });
+    const vvip = await level("VVIP", 2_000);
+    const client = await withDiscount("Dewi", 1_000);
+    await inTx((tx) => updateClient(tx, client.id, { firstName: "Dewi", discountLevelId: vvip.id }, c.ownerId));
+    const t = await desk(client.id, [did(service.id)]);
+    expect([t.discount, t.total]).toEqual([40_000, 160_000]);
+
+    await level("VVIP", 3_000, vvip.id);
+    const off = async () =>
+      (await db.select().from(ticketLines).where(eq(ticketLines.ticketId, t.id))).reduce((sum, l) => sum + l.discount, 0);
+    expect(await off()).toBe(60_000);
+
+    await inTx((tx) => switchDiscountLevel(tx, vvip.id, true));
+    expect(await off()).toBe(20_000);
+  });
+
+  it("does not share a name with another running one, and a stopped one takes nobody new", async () => {
+    const gold = await level("Gold", 500);
+    await expect(level("gold", 700)).rejects.toMatchObject({ code: "level_name_taken" });
+    await inTx((tx) => switchDiscountLevel(tx, gold.id, true));
+    const client = await withDiscount("Eka", 0);
+    await expect(
+      inTx((tx) => updateClient(tx, client.id, { firstName: "Eka", discountLevelId: gold.id }, c.ownerId)),
+    ).rejects.toMatchObject({ code: "invalid_discount" });
   });
 });

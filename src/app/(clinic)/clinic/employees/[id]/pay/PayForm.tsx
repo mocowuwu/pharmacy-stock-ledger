@@ -7,6 +7,7 @@ import type { EmployeePayInput } from "@/lib/clinic/payroll";
 import { savePayAction } from "../../../actions";
 import { ExceptionFields, NO_RULE, RuleFields, type Exception } from "../../../payroll/RateFields";
 import { Check, MoneyInput } from "../../../../_ui/fields";
+import { PercentInput } from "../../../checkout/_parts/Discounts";
 import { SaveLine } from "../../../../_ui/OptionForm";
 import { Panel } from "../../../../_ui/parts";
 import type { Named } from "../../../../_ui/pickers";
@@ -18,6 +19,7 @@ export function PayForm({ userId, pay, profiles, services, exceptions }: {
   const [form, setForm] = useState({
     hourly: pay?.hourly ?? null, fixed: pay?.fixed ?? 0, higherOf: pay?.higherOf ?? false, profileId: pay?.profileId ?? null,
     service: pay?.service ?? NO_RULE, product: pay?.product ?? NO_RULE, packageSale: pay?.packageSale ?? NO_RULE, exceptions,
+    cutServiceBps: pay?.cutServiceBps ?? 0, cutProductBps: pay?.cutProductBps ?? 0,
   });
   const [dirty, setDirty] = useState(false);
   const set = (change: Partial<typeof form>) => { setForm({ ...form, ...change }); setDirty(true); };
@@ -39,6 +41,18 @@ export function PayForm({ userId, pay, profiles, services, exceptions }: {
             </select>
           </Field>
           {!form.profileId && <RuleFields value={form} onChange={set} />}
+        </div>
+      </Panel>
+      <Panel title={t("clinic.payroll.cut")}>
+        <div className="flex flex-col gap-3 px-5 pb-5">
+          <p className="text-sm">{t("clinic.payroll.cutHint")}</p>
+          <div className="grid grid-cols-1 gap-x-4 gap-y-3.5 sm:grid-cols-2">
+            {(["cutServiceBps", "cutProductBps"] as const).map((key) => (
+              <Field key={key} label={t(`clinic.payroll.${key}`)}>
+                <span className="flex items-center gap-1 text-sm"><PercentInput bps={form[key]} className="w-24!" label={t(`clinic.payroll.${key}`)} onChange={(bps) => set({ [key]: bps })} />%</span>
+              </Field>
+            ))}
+          </div>
         </div>
       </Panel>
       <Panel title={t("clinic.payroll.exceptions")}>

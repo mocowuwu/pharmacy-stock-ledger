@@ -54,6 +54,14 @@ describe("commission", () => {
     expect(payLines([line({ backbar: 20_000, backbarAfter: true, bonus: 5_000 })], rules(fixed(4000)))[0]).toMatchObject({ commission: 20_000, bonus: 5_000 });
     expect(payLines([line({ backbar: 90_000, backbarAfter: true })], rules(fixed(4000)))[0].commission).toBe(0);
   });
+  it("pays fixed rupiah for each one sold, and takes it back on a refund", () => {
+    const each = rules({ mode: "amount", bps: 0, amount: 25_000, tiers: [] });
+    const paid = payLines([line({ base: 300_000, units: 2, bonus: 1_000 }), line({ base: -150_000, units: -1 })], each);
+    expect(paid.map((p) => p.commission)).toEqual([50_000, -25_000]);
+    expect(paid[0].bonus).toBe(2_000);
+    expect(cleanRule({ mode: "amount", bps: 500, amount: 25_000, tiers })).toEqual({ mode: "amount", bps: 0, amount: 25_000, tiers: [] });
+    expect(() => cleanRule({ mode: "amount", bps: 0, amount: -1, tiers: [] })).toThrow(ClinicError);
+  });
   it("pays an exception by itself, outside the scale", () => {
     const paid = payLines([
       line({ base: 900_000 }), line({ base: 900_000, exception: { percent: true, value: 500 } }), line({ base: 0, units: 2, flat: 15_000 }),
@@ -215,5 +223,58 @@ describe("the clock button", () => {
   it("is on until the clinic switches it off", () => {
     expect(readOptions({}).timeClock.button).toBe(true);
     expect(readOptions({ timeClock: { button: false } }).timeClock.button).toBe(false);
+  });
+});
+
+describe("a cut of every sale", () => {
+  let db: TestDb;
+  let close: () => Promise<void>;
+  let c: Awaited<ReturnType<typeof seedClinic>>;
+  const ex = () => db as unknown as Executor;
+  const inTx = <T>(run: (tx: Executor) => Promise<T>) => db.transaction((tx) => run(tx as unknown as Executor));
+  const day = today();
+  const none = { mode: "none" as const, bps: 0, tiers: [] };
+
+  beforeAll(async () => {
+    ({ db, close } = await createTestDb());
+    c = await seedClinic(ex());
+    await db.insert(settings).values({ id: 1 }).onConflictDoNothing();
+  });
+  afterAll(async () => { await close(); });
+
+  const save = (userId: string, over: object = {}) =>
+    inTx((tx) => saveEmployeePay(tx, {
+      userId, hourly: null, fixed: 0, higherOf: false, profileId: null, service: none, product: none, packageSale: none, exceptions: [], ...over,
+    }, c.ownerId, MAIN_BRANCH_ID));
+  const of = async (userId: string) => (await calculatePay(ex(), day, day)).find((p) => p.userId === userId);
+
+  it("pays it on other people's work, on top of their commission, and takes a refund back", async () => {
+    await save(c.dewi, { cutServiceBps: 500, cutProductBps: 100 });
+    await save(c.rani, { service: fixed(4000), product: fixed(1000) });
+    const service = await c.service({ price: 200_000 });
+    const itemId = await c.item("Krim", 100_000);
+    await c.stock(itemId, 10);
+    const id = await inTx(async (tx) => {
+      const t = await openTransaction(tx, { branchId: MAIN_BRANCH_ID, clientId: null }, c.ownerId);
+      await saveCheckoutLines(tx, {
+        ticketId: t.id, services: [],
+        extras: [
+          { kind: "service", serviceId: service.id, employeeId: c.rani, qty: 1 },
+          // Nobody named on the product: the cut is still owed.
+          { kind: "product", itemId, employeeId: null, qty: 1 },
+        ],
+      }, { id: c.ownerId, mayPrice: true });
+      await closeTicket(tx, { ticketId: t.id, payments: [{ tender: "tunai", amount: 300_000 }] }, { id: c.ownerId });
+      return t.id;
+    });
+    expect(await of(c.rani)).toMatchObject({ commission: 80_000, total: 80_000 });
+    expect(await of(c.dewi)).toMatchObject({ commission: 11_000, serviceSales: 0, productSales: 0, total: 11_000 });
+
+    const lines = await db.select().from(ticketLines).where(eq(ticketLines.ticketId, id));
+    const cream = lines.find((l) => l.kind === "product")!;
+    await inTx((tx) => refundLine(tx, { ticketId: id, lineId: cream.id, qty: 1, amount: 100_000, tender: "tunai", reason: "Salah" }, { id: c.ownerId }));
+    expect(await of(c.dewi)).toMatchObject({ commission: 10_000 });
+
+    await expect(save(c.dewi, { cutServiceBps: 10_001 })).rejects.toThrow(ClinicError);
   });
 });

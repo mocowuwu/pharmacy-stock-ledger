@@ -13,7 +13,8 @@ import { ClinicError } from "./errors";
 import { paidDays, type PaidDay } from "./hours";
 import { addMonths } from "./memberships";
 import { loadOptions, type ClinicOptions } from "./options";
-import { payLines, wageFor, type PayLine } from "./pay";
+import { isCut, payLines, wageFor, type PaidLine, type PayLine } from "./pay";
+import { applyRateBps } from "@/lib/format/money";
 import { entryMinutes } from "./timeclock";
 import { lineShares } from "./totals";
 import { groupBy } from "@/lib/format/group";
@@ -56,6 +57,8 @@ async function ratesOf(tx: Database) {
       pay.userId,
       {
         hourly: pay.hourly, fixed: pay.fixed, higherOf: pay.higherOf,
+        // Their own, whatever profile the other rates come from.
+        cutServiceBps: pay.cutServiceBps, cutProductBps: pay.cutProductBps,
         service: (profile ?? pay).service, product: (profile ?? pay).product, packageSale: (profile ?? pay).packageSale,
       },
     ]),
@@ -88,8 +91,27 @@ async function visitValues(tx: Database, itemIds: string[]): Promise<Map<string,
   return out;
 }
 
-/** Every line somebody is paid commission for in these days, by person. */
-async function earnedLines(tx: Database, from: string, to: string, options: ClinicOptions["payroll"], scope: PayScope): Promise<Map<string, PayLine[]>> {
+type CutHolder = { userId: string; cutServiceBps: number; cutProductBps: number };
+const cutKey = (userId: string, line: Pick<PaidLine, "ticket" | "kind" | "name">) => `${userId}|${line.ticket}|${line.kind}|${line.name}`;
+
+/** The cuts earlier runs paid: only these can be taken back. */
+async function paidCuts(tx: Database, holders: readonly CutHolder[]): Promise<Set<string>> {
+  if (holders.length === 0) return new Set();
+  const rows = await tx
+    .select({ userId: payrollLines.userId, detail: payrollLines.detail })
+    .from(payrollLines)
+    .innerJoin(payrolls, eq(payrolls.id, payrollLines.payrollId))
+    .where(and(isNull(payrolls.voidedAt), inArray(payrollLines.userId, holders.map((h) => h.userId))));
+  return new Set(rows.flatMap((r) => (r.detail as PaidLine[]).filter((d) => isCut(d.kind)).map((d) => cutKey(r.userId, d))));
+}
+
+/**
+ * Every line somebody is paid commission for in these days, by person, and the
+ * cuts of those who earn one on every sale.
+ */
+async function earnedLines(
+  tx: Database, from: string, to: string, options: ClinicOptions["payroll"], scope: PayScope, holders: readonly CutHolder[],
+): Promise<{ earned: Map<string, PayLine[]>; cuts: Map<string, PaidLine[]> }> {
   // Money taken back for a visit nobody was paid for takes nothing back.
   const paidBefore = sql`exists (select 1 from clinic.payrolls p where p.voided_at is null and (p.branch_id is null or p.branch_id = "clinic"."tickets"."branch_id") and ${localDay(tickets.closedAt)} between p.from_day and p.to_day)`;
   const here = scope ? eq(tickets.branchId, scope) : undefined;
@@ -102,10 +124,10 @@ async function earnedLines(tx: Database, from: string, to: string, options: Clin
       .select({ refund: refunds, day: sql<string>`${localDay(refunds.createdAt)}::text`, ticket: tickets })
       .from(refunds)
       .innerJoin(tickets, eq(tickets.id, refunds.ticketId))
-      .where(and(between(refunds.createdAt, from, to), isNotNull(refunds.employeeId), here, or(inRange, paidBefore))),
+      .where(and(between(refunds.createdAt, from, to), here, or(inRange, paidBefore))),
   ]);
   const all = new Map<string, TicketRow>([...closed, ...back.map((b) => b.ticket)].map((t) => [t.id, t]));
-  if (all.size === 0) return new Map();
+  if (all.size === 0) return { earned: new Map(), cuts: new Map() };
   const ids = [...all.keys()];
   const saleIds = [...all.values()].flatMap((t) => (t.saleId ? [t.saleId] : []));
 
@@ -162,6 +184,8 @@ async function earnedLines(tx: Database, from: string, to: string, options: Clin
       : null;
     return {
       net,
+      /** What a cut is a share of: after discounts and without tax. */
+      sale: visit ?? net,
       line: {
         ticket: dayOf.get(ticket.id)!.number, name: line.name,
         kind: line.kind === "service" ? ("service" as const) : line.kind === "product" ? ("product" as const) : ("package" as const),
@@ -177,23 +201,48 @@ async function earnedLines(tx: Database, from: string, to: string, options: Clin
 
   const out = new Map<string, PayLine[]>();
   const add = (employeeId: string, line: PayLine) => out.set(employeeId, [...(out.get(employeeId) ?? []), line]);
+  const paid = await paidCuts(tx, holders);
+  const cuts = new Map<string, PaidLine[]>();
+  /** `earlier`: from before these days, so there is only something to take back if it was paid. */
+  const cut = (line: LineRow, ticket: TicketRow, day: string, sale: (holder: string) => number, earlier: boolean) => {
+    if (line.kind !== "service" && line.kind !== "product") return;
+    for (const holder of holders) {
+      const bps = line.kind === "service" ? holder.cutServiceBps : holder.cutProductBps;
+      if (bps === 0) continue;
+      const base = sale(holder.userId);
+      const entry: PaidLine = {
+        day, ticket: dayOf.get(ticket.id)!.number, name: line.name,
+        kind: line.kind === "service" ? "cutService" : "cutProduct", base, commission: applyRateBps(base, bps), bonus: 0,
+      };
+      if (base === 0 || (earlier && !paid.has(cutKey(holder.userId, entry)))) continue;
+      cuts.set(holder.userId, [...(cuts.get(holder.userId) ?? []), entry]);
+    }
+  };
   for (const ticket of closed) {
     const sign = ticket.status === "voided" ? -1 : 1;
     const day = sign === 1 ? dayOf.get(ticket.id)!.closed : dayOf.get(ticket.id)!.ended!;
     for (const line of byTicket.get(ticket.id) ?? []) {
-      if (!line.employeeId || line.kind === "gift_card" || line.kind === "credit") continue;
-      const { line: paid } = describe(ticket, line, line.employeeId);
-      add(line.employeeId, { ...paid, day, base: sign * paid.base, units: sign * paid.units });
+      if (line.kind === "gift_card" || line.kind === "credit") continue;
+      cut(line, ticket, day, (holder) => sign * describe(ticket, line, holder).sale, sign === -1);
+      if (!line.employeeId) continue;
+      const { line: own } = describe(ticket, line, line.employeeId);
+      add(line.employeeId, { ...own, day, base: sign * own.base, units: sign * own.units });
     }
   }
   for (const { refund, day, ticket } of back) {
     const line = byTicket.get(ticket.id)?.find((l) => l.id === refund.lineId);
     if (!line || line.kind === "gift_card" || line.kind === "credit") continue;
-    const { line: paid, net } = describe(ticket, line, refund.employeeId!);
-    const part = net > 0 ? Math.min(1, refund.net / net) : 0;
-    add(refund.employeeId!, { ...paid, day, base: -Math.round(paid.base * part), units: -paid.units * part });
+    const part = (net: number) => (net > 0 ? Math.min(1, refund.net / net) : 0);
+    const closedOn = dayOf.get(ticket.id)!.closed;
+    cut(line, ticket, day, (holder) => {
+      const of = describe(ticket, line, holder);
+      return -Math.round(of.sale * part(of.net));
+    }, closedOn < from || closedOn > to);
+    if (!refund.employeeId) continue;
+    const { line: own, net } = describe(ticket, line, refund.employeeId);
+    add(refund.employeeId, { ...own, day, base: -Math.round(own.base * part(net)), units: -own.units * part(net) });
   }
-  return out;
+  return { earned: out, cuts };
 }
 
 /**
@@ -246,10 +295,17 @@ export async function payrollWarnings(tx: Database, from: string, to: string, sc
 
 export async function calculatePay(tx: Database, from: string, to: string, scope: PayScope = null): Promise<PayrollPerson[]> {
   const options = (await loadOptions(tx, scope ?? MAIN_BRANCH_ID)).payroll;
-  const [people, rates, earned, hours, tips] = [
-    await tx.select().from(clinicEmployees).where(eq(clinicEmployees.contractor, false)).orderBy(asc(clinicEmployees.displayName)),
-    await ratesOf(tx),
-    await earnedLines(tx, from, to, options, scope),
+  const rates = await ratesOf(tx);
+  const people = await tx.select().from(clinicEmployees).where(eq(clinicEmployees.contractor, false)).orderBy(asc(clinicEmployees.displayName));
+  // Their own clinic's sales only, while the clinics are kept separate.
+  const holders = people.flatMap((person) => {
+    const r = rates.get(person.userId);
+    return r && homeIs(scope, person.branchId) && (r.cutServiceBps > 0 || r.cutProductBps > 0)
+      ? [{ userId: person.userId, cutServiceBps: r.cutServiceBps, cutProductBps: r.cutProductBps }]
+      : [];
+  });
+  const [{ earned, cuts }, hours, tips] = [
+    await earnedLines(tx, from, to, options, scope, holders),
     await workedDays(tx, from, to),
     await tx
       .select({ userId: ticketTips.employeeId, amount: sql<string>`sum(${ticketTips.amount})` })
@@ -266,7 +322,7 @@ export async function calculatePay(tx: Database, from: string, to: string, scope
       const rate = own ? agreed : { ...agreed, hourly: null, fixed: 0, higherOf: false };
       const worked = (own ? (hours.get(person.userId) ?? []) : []).map((d) => ({ day: daysBetween(from, d.day), minutes: d.minutes }));
       const { regularMinutes, overtimeMinutes, wage } = wageFor(worked, rate.hourly, options.overtime);
-      const detail = payLines(earned.get(person.userId) ?? [], rate);
+      const detail = [...payLines(earned.get(person.userId) ?? [], rate), ...(cuts.get(person.userId) ?? [])];
       const sum = (kind: string | null, pick: "base" | "commission" | "bonus") =>
         detail.filter((d) => !kind || d.kind === kind).reduce((total, d) => total + d[pick], 0);
       const commission = sum(null, "commission");
@@ -378,6 +434,11 @@ export function cleanRule(rule: CommissionRule): CommissionRule {
     if (!share(rule.bps)) throw new ClinicError("invalid_percent");
     return { mode: "fixed", bps: rule.bps, tiers: [] };
   }
+  if (rule.mode === "amount") {
+    const amount = rule.amount ?? 0;
+    if (!Number.isSafeInteger(amount) || amount < 0) throw new ClinicError("invalid_amount");
+    return { mode: "amount", bps: 0, amount, tiers: [] };
+  }
   const tiers = [...rule.tiers].sort((a, b) => a.from - b.from);
   if (tiers.length === 0 || tiers.length > 12) throw new ClinicError("invalid_scale");
   if (tiers[0].from !== 0 || new Set(tiers.map((t) => t.from)).size !== tiers.length) throw new ClinicError("invalid_scale");
@@ -410,6 +471,8 @@ export async function archivePayProfile(tx: Database, id: string) {
 export type ExceptionInput = { serviceId?: string | null; itemId?: string | null; percent: boolean; value: number };
 export type EmployeePayInput = PayRules & {
   userId: string; hourly: number | null; fixed: number; higherOf: boolean; profileId: string | null; exceptions: ExceptionInput[];
+  /** A share of every sale, in basis points. Left out is none. */
+  cutServiceBps?: number; cutProductBps?: number;
 };
 
 export async function saveEmployeePay(tx: Database, input: EmployeePayInput, actorId: string, branchId: string) {
@@ -423,7 +486,10 @@ export async function saveEmployeePay(tx: Database, input: EmployeePayInput, act
     const [had] = await tx.select({ id: employeePay.profileId }).from(employeePay).where(eq(employeePay.userId, input.userId));
     if (had?.id !== profile.id) await assertListed(tx, payProfiles, [profile.id], branchId, "not_found");
   }
+  const { cutServiceBps = 0, cutProductBps = 0 } = input;
+  if (!share(cutServiceBps) || !share(cutProductBps)) throw new ClinicError("invalid_percent");
   const values = {
+    cutServiceBps, cutProductBps,
     hourly: input.hourly, fixed: input.fixed, higherOf: input.higherOf && input.hourly != null, profileId: input.profileId,
     ...cleanRules(input), updatedBy: actorId, updatedAt: new Date(),
   };
