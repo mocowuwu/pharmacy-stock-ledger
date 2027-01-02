@@ -113,7 +113,8 @@ export function payLines(
       if (line.flat != null) out[i].commission = each(line.flat, line.units);
       else if (line.exception) {
         out[i].commission = line.exception.percent ? applyRateBps(base, line.exception.value) : each(line.exception.value, line.units);
-      } else pool.push({ i, base });
+      } else if (rule.mode === "amount") out[i].commission = each(rule.amount, line.units);
+      else pool.push({ i, base });
     });
 
     const total = commissionOn(rule, pool.reduce((sum, p) => sum + p.base, 0));

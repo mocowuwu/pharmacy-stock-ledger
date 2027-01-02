@@ -54,6 +54,14 @@ describe("commission", () => {
     expect(payLines([line({ backbar: 20_000, backbarAfter: true, bonus: 5_000 })], rules(fixed(4000)))[0]).toMatchObject({ commission: 20_000, bonus: 5_000 });
     expect(payLines([line({ backbar: 90_000, backbarAfter: true })], rules(fixed(4000)))[0].commission).toBe(0);
   });
+  it("pays fixed rupiah for each one sold, and takes it back on a refund", () => {
+    const each = rules({ mode: "amount", bps: 0, amount: 25_000, tiers: [] });
+    const paid = payLines([line({ base: 300_000, units: 2, bonus: 1_000 }), line({ base: -150_000, units: -1 })], each);
+    expect(paid.map((p) => p.commission)).toEqual([50_000, -25_000]);
+    expect(paid[0].bonus).toBe(2_000);
+    expect(cleanRule({ mode: "amount", bps: 500, amount: 25_000, tiers })).toEqual({ mode: "amount", bps: 0, amount: 25_000, tiers: [] });
+    expect(() => cleanRule({ mode: "amount", bps: 0, amount: -1, tiers: [] })).toThrow(ClinicError);
+  });
   it("pays an exception by itself, outside the scale", () => {
     const paid = payLines([
       line({ base: 900_000 }), line({ base: 900_000, exception: { percent: true, value: 500 } }), line({ base: 0, units: 2, flat: 15_000 }),

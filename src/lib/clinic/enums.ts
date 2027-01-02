@@ -160,14 +160,17 @@ export type MembershipState = (typeof MEMBERSHIP_STATES)[number];
 
 /* ------------------------------------------------------------------- staff */
 
-export const COMMISSION_MODES = ["none", "fixed", "sliding", "stepped"] as const;
+export const COMMISSION_MODES = ["none", "fixed", "amount", "sliding", "stepped"] as const;
 /**
- * `fixed` is one rate. With `sliding` the bracket reached sets the rate for
+ * `fixed` is one rate, and `amount` is whole rupiah for each one sold,
+ * whatever was paid for it. With `sliding` the bracket reached sets the rate for
  * everything sold; with `stepped` each bracket's rate is paid on its own slice.
  */
 export type CommissionRule = {
   mode: (typeof COMMISSION_MODES)[number];
   bps: number;
+  /** Rupiah each, only for `amount`. */
+  amount?: number;
   tiers: Array<{ from: number; bps: number }>;
 };
 

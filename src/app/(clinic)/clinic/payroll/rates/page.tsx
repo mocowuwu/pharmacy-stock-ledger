@@ -19,7 +19,7 @@ export default async function RatesPage() {
   await requirePermission("clinic.payroll");
   const t = await getTranslations();
   const { people, profiles, general, services } = await readRates();
-  const rule = (r: CommissionRule | undefined) => (!r || r.mode === "none" ? "–" : r.mode === "fixed" ? `${r.bps / 100}%` : `${Math.min(...r.tiers.map((x) => x.bps)) / 100}–${Math.max(...r.tiers.map((x) => x.bps)) / 100}%`);
+  const rule = (r: CommissionRule | undefined) => (!r || r.mode === "none" ? "–" : r.mode === "fixed" ? `${r.bps / 100}%` : r.mode === "amount" ? t("clinic.payroll.amountEach", { amount: formatMoney(r.amount ?? 0) }) : `${Math.min(...r.tiers.map((x) => x.bps)) / 100}–${Math.max(...r.tiers.map((x) => x.bps)) / 100}%`);
   return (
     <>
       <TitleBar title={t("clinic.nav.payroll")} tabs={payrollTabs(t)} />

@@ -7041,9 +7041,12 @@
       "rateKind": "Cara komisi {name} dihitung",
       "asPercent": "persen",
       "asAmount": "Rp per item",
+      "each": "per item",
+      "amountEach": "{amount} per item",
       "mode": {
         "none": "Tanpa komisi",
         "fixed": "Satu tarif",
+        "amount": "Rupiah tetap",
         "sliding": "Skala geser",
         "stepped": "Skala bertingkat"
       },
