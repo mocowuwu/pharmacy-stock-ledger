@@ -7055,9 +7055,12 @@
       "rateKind": "How {name} is paid",
       "asPercent": "percent",
       "asAmount": "Rp each",
+      "each": "each",
+      "amountEach": "{amount} each",
       "mode": {
         "none": "No commission",
         "fixed": "One rate",
+        "amount": "Fixed rupiah",
         "sliding": "Sliding scale",
         "stepped": "Stepped scale"
       },

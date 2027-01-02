@@ -378,6 +378,11 @@ export function cleanRule(rule: CommissionRule): CommissionRule {
     if (!share(rule.bps)) throw new ClinicError("invalid_percent");
     return { mode: "fixed", bps: rule.bps, tiers: [] };
   }
+  if (rule.mode === "amount") {
+    const amount = rule.amount ?? 0;
+    if (!Number.isSafeInteger(amount) || amount < 0) throw new ClinicError("invalid_amount");
+    return { mode: "amount", bps: 0, amount, tiers: [] };
+  }
   const tiers = [...rule.tiers].sort((a, b) => a.from - b.from);
   if (tiers.length === 0 || tiers.length > 12) throw new ClinicError("invalid_scale");
   if (tiers[0].from !== 0 || new Set(tiers.map((t) => t.from)).size !== tiers.length) throw new ClinicError("invalid_scale");
