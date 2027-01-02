@@ -1,4 +1,5 @@
 import { exportResponse } from "@/lib/clinic/export-route";
+import { isCut } from "@/lib/clinic/pay";
 import { paperOf } from "@/lib/dal/branches";
 import { readPayroll } from "@/lib/dal/clinic/staff";
 import { isUuid } from "@/lib/format/ids";
@@ -37,7 +38,7 @@ export async function GET(request: Request, { params }: RouteContext<"/clinic/pa
               { label: t("clinic.report.col.employee"), width: 26 }, { label: t("clinic.payroll.line.day"), width: 12 }, { label: t("clinic.payroll.line.ticket"), width: 14 }, { label: t("clinic.payroll.line.what"), width: 34 },
               { label: t("clinic.payroll.line.base"), ...money }, { label: t("clinic.payroll.line.commission"), ...money }, { label: t("clinic.payroll.line.bonus"), ...money },
             ],
-            rows: run.people.flatMap((p) => p.detail.map((d) => [p.name, d.day, d.ticket, d.name, d.base, d.commission, d.bonus])),
+            rows: run.people.flatMap((p) => p.detail.map((d) => [p.name, d.day, d.ticket, isCut(d.kind) ? `${d.name} · ${t("clinic.payroll.cut")}` : d.name, d.base, d.commission, d.bonus])),
           },
         ],
         notes: [t("clinic.payroll.noTax")],

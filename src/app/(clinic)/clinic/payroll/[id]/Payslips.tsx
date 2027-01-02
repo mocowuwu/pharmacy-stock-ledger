@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition, type ReactNode } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import type { PayrollRun } from "@/lib/dal/clinic/staff";
+import { isCut } from "@/lib/clinic/pay";
 import { formatMoney } from "@/lib/format/money";
 import { dropPayrollAction, redoPayrollAction } from "../../actions";
 import type { Failure } from "../../result";
@@ -90,6 +91,9 @@ export function Payslips({ run, people, letterhead }: {
 
 function Slip({ person: p }: { person: Person }) {
   const t = useTranslations();
+  const cut = p.detail.reduce((sum, d) => sum + (isCut(d.kind) ? d.commission : 0), 0);
+  // Paid the wage in place of commission, the cut was not paid either.
+  const shownCut = p.commission === 0 && p.wage > 0 ? 0 : cut;
   const line = (label: string, value: string, strong = false) => <div className={`flex justify-between gap-3 py-1.5 ${strong ? "border-t border-rule font-medium" : ""}`}><dt className={strong ? "" : "text-muted"}>{label}</dt><dd className="tabular">{value}</dd></div>;
   return (
     <dl className="text-sm print:max-w-md">
@@ -99,7 +103,8 @@ function Slip({ person: p }: { person: Person }) {
       {p.fixed !== 0 && line(t("clinic.payroll.fixed"), signed(p.fixed))}
       {line(t("clinic.payroll.serviceSales"), signed(p.serviceSales))}
       {line(t("clinic.payroll.productSales"), signed(p.productSales))}
-      {line(t("clinic.payroll.commission"), signed(p.commission))}
+      {line(t("clinic.payroll.commission"), signed(p.commission - shownCut))}
+      {shownCut !== 0 && line(t("clinic.payroll.cut"), signed(shownCut))}
       {p.bonus !== 0 && line(t("clinic.payroll.bonus"), signed(p.bonus))}
       {line(t("clinic.payroll.col.withheld"), signed(p.tips))}
       {line(t("clinic.payroll.col.total"), signed(p.total), true)}
@@ -120,7 +125,7 @@ function Lines({ person: p }: { person: Person }) {
         <tbody>
           {p.detail.map((d, i) => (
             <tr key={i} className="border-b border-rule">
-              <td className="py-2 pr-3 whitespace-nowrap">{shortDay(d.day, locale)}</td><td className="tabular pr-3">{d.ticket}</td><td className="pr-3">{d.name}</td>
+              <td className="py-2 pr-3 whitespace-nowrap">{shortDay(d.day, locale)}</td><td className="tabular pr-3">{d.ticket}</td><td className="pr-3">{d.name}{isCut(d.kind) && <span className="text-muted"> · {t("clinic.payroll.cut")}</span>}</td>
               <td className="tabular pr-3 text-right">{signed(d.base)}</td><td className="tabular pr-3 text-right">{signed(d.commission)}</td><td className="tabular text-right">{d.bonus ? signed(d.bonus) : ""}</td>
             </tr>
           ))}
